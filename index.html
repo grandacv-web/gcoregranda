@@ -34,7 +34,7 @@
      arquivo de propósito — ver _checarNovaVersaoSistema() mais abaixo, que lê só os
      primeiros KB do HTML publicado (sem baixar o arquivo de 2MB+ inteiro) pra comparar com
      este valor e avisar quem estiver com o navegador aberto que tem versão nova. -->
-<script>const APP_BUILD_VERSION='2026-11-26.18';</script>
+<script>const APP_BUILD_VERSION='2026-11-30.7';</script>
 <script>
 // ── Arquivos no Cloudinary com o NOME ORIGINAL (2026-10-27, a pedido do usuário: "ao baixar não
 // distorcer nem mudar o nome do arquivo") ──
@@ -940,7 +940,7 @@ table.fx-t{font-size:.74rem;font-weight:400}
 .gx-bar{position:relative;height:9px;background:#f1f5f9;border-radius:10px;margin-top:4px;overflow:visible}
 .gx-bar>div{height:100%;border-radius:10px}
 .gx-bar>i{position:absolute;top:-3px;width:3px;height:15px;background:#0f172a;border-radius:2px}
-.gx-trim{margin-top:10px;padding:8px 10px;background:#f8fafc;border-radius:8px;font-size:.72rem;color:#334155}
+.gx-prev-alerta{margin-top:8px;font-size:.72rem;color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:6px 9px;line-height:1.4}.gx-trim{margin-top:10px;padding:8px 10px;background:#f8fafc;border-radius:8px;font-size:.72rem;color:#334155}
 .gx-destaque{background:linear-gradient(90deg,#fef3c7,#fff7ed);border:1px solid #fde68a;border-radius:9px;padding:7px 11px;font-size:.74rem;color:#92400e;margin:4px 0 8px}
 .gx-t td,.gx-t th{font-size:.74rem}
 .gx-funil{display:flex;align-items:stretch;gap:4px;overflow-x:auto;padding:6px 0}
@@ -60137,16 +60137,15 @@ function _gxNoPeriodo(iso,y,m){
 function _gxPeriodoTxt(y,m){return m?(MESES_PT[m].charAt(0)+MESES_PT[m].slice(1).toLowerCase()+'/'+y):('Ano '+y);}
 // ── 2) Previsão ──
 function _gxPrevisao(y,m,todos){
+  // Regra nova (2026-11-26, ver _crmPrevisaoMesParcelas): pessimista = vendido + ganhos a emitir
+  // fechados há até 30 dias; realista = + negócios previstos pro mês × conversão do vendedor;
+  // otimista = + 100% dos previstos pro mês.
   const vendido=getVendasMesTodos(y,m,null);
-  const aguard=crmEmpresas.filter(e=>_crmGanhoAguardandoEmissao(e)).reduce((s,e)=>s+(e.propostaValorLiquido||0),0);
-  const taxaTime=_crmTaxaConversaoHistorica(null);
-  const taxaDe=resp=>{let t=null;try{t=resp?_crmTaxaConversaoHistorica(resp):null;}catch(e){}return t!=null?t:(taxaTime!=null?taxaTime:0);};
-  const abertos=crmEmpresas.filter(e=>!e.fechamento);
-  const quentes=abertos.filter(e=>e.etapa==='quentes').reduce((s,e)=>s+(e.propostaValorLiquido||0)*taxaDe(e.responsavel),0);
-  const funilPond=abertos.reduce((s,e)=>s+(e.propostaValorLiquido||0)*taxaDe(e.responsavel),0);
+  const p=m?_crmPrevisaoMesParcelas(crmEmpresas,y,m):{aguard:0,prevPond:0,prevTotal:0,nDoMes:0,ganhosParados:[],semPrev:[],taxaTime:null};
+  const aguard=p.aguard,quentes=p.prevPond,funilPond=p.prevTotal;
   const pess=vendido+aguard,real=pess+quentes,otim=pess+funilPond;
   const meta=todos.reduce((s,v)=>s+getMetaMesTodos(y,m,v),0);
-  return{vendido,aguard,quentes,funilPond,pess,real,otim,meta,taxaTime};
+  return{vendido,aguard,quentes,funilPond,pess,real,otim,meta,taxaTime:p.taxaTime,nDoMes:p.nDoMes,semPrev:p.semPrev,ganhosParados:p.ganhosParados};
 }
 // ── 7) Tempo de venda ──
 function _gxTempos(){
@@ -60228,11 +60227,15 @@ function gcRenderGeralExtras(y,m,todos){
       const q0=Math.floor((m-1)/3)*3+1;let qVend=0,qMeta=0;
       for(let i=q0;i<q0+3;i++){qMeta+=todos.reduce((s,v)=>s+getMetaMes(y,i,v),0);if(i<m)qVend+=getVendasMes(y,i,null);}
       const qPrev=qVend+pv.real;
-      prevEl.innerHTML=_gxCard('🔮 Previsão de Fechamento — '+_gxPeriodoTxt(y,m),`Vendido ${fmtR(pv.vendido)} · ganhos aguardando emissão ${fmtR(pv.aguard)} · conversão do time ${pv.taxaTime!=null?_gxPct(pv.taxaTime*100,0):'—'}`,
-        barra('Pessimista',pv.pess,'#94a3b8','vendido + ganhos a emitir')+
-        barra('Realista',pv.real,'#2563eb','+ Quentes × conversão')+
-        barra('Otimista',pv.otim,'#16a34a','+ funil inteiro × conversão')+
-        `<div style="font-size:.7rem;color:#64748b;margin-top:10px">▮ risco preto = meta do mês (${fmtR(pv.meta)})</div>`+
+      const _pl=(n,a,b)=>n+' '+(n===1?a:b);
+      const _nomes=l=>l.slice(0,6).map(x=>_ppEsc(x.nome)).join(', ')+(l.length>6?` e mais ${l.length-6}`:'');
+      const alertas=(pv.semPrev&&pv.semPrev.length?`<div class="gx-prev-alerta">⚠️ ${_pl(pv.semPrev.length,'negócio em QUENTES está','negócios em QUENTES estão')} sem previsão de fechamento válida e ${pv.semPrev.length===1?'ficou':'ficaram'} fora da conta (${fmtR(pv.semPrev.reduce((s,x)=>s+x.valor,0))}): ${_nomes(pv.semPrev)}.</div>`:'')+
+        (pv.ganhosParados&&pv.ganhosParados.length?`<div class="gx-prev-alerta">⚠️ ${_pl(pv.ganhosParados.length,'ganho está','ganhos estão')} há mais de ${CRM_GANHO_PREVISAO_DIAS} dias sem emissão e ${pv.ganhosParados.length===1?'ficou':'ficaram'} fora da conta (${fmtR(pv.ganhosParados.reduce((s,x)=>s+x.valor,0))}): ${_nomes(pv.ganhosParados)}.</div>`:'');
+      prevEl.innerHTML=_gxCard('🔮 Previsão de Fechamento — '+_gxPeriodoTxt(y,m),`Vendido ${fmtR(pv.vendido)} · ganhos aguardando emissão ${fmtR(pv.aguard)} · ${_pl(pv.nDoMes||0,'negócio previsto','negócios previstos')} para o mês · conversão do time ${pv.taxaTime!=null?_gxPct(pv.taxaTime*100,0):'—'}`,
+        barra('Pessimista',pv.pess,'#94a3b8',`vendido + ganhos a emitir (até ${CRM_GANHO_PREVISAO_DIAS} dias)`)+
+        barra('Realista',pv.real,'#2563eb','+ previstos para o mês × conversão')+
+        barra('Otimista',pv.otim,'#16a34a','+ todos os previstos para o mês')+
+        `<div style="font-size:.7rem;color:#64748b;margin-top:10px">▮ risco preto = meta do mês (${fmtR(pv.meta)})</div>`+alertas+
         `<div class="gx-trim"><b>${q0===1?'1º':q0===4?'2º':q0===7?'3º':'4º'} trimestre:</b> vendido ${fmtR(qVend)} nos meses anteriores + previsão realista do mês = <b>${fmtR(qPrev)}</b>${qMeta>0?` de ${fmtR(qMeta)} (<b style="color:${qPrev>=qMeta?'#16a34a':'#e0245e'}">${_gxPct(qPrev/qMeta*100,0)}</b>)`:''}</div>`,'margin-bottom:0');
     }
   }
@@ -64987,6 +64990,76 @@ async function _crmCriarTarefaEnvioProposta(e){
   }catch(err){console.error('Erro ao criar tarefa automática de envio de proposta:',err);}
   _refreshTarefasBadge();
 }
+// ══ PREVISÃO DE FECHAMENTO NO CARD (2026-11-26, a pedido do Clabonde: "mais assertividade" na
+// previsão do mês) — e.previsaoFechamento = 'AAAA-MM' (mês em que o vendedor prevê fechar).
+// Obrigatório ao entrar em QUENTES (ver trava em crmMoverEtapa) e editável pela pílula 📅 no
+// cabeçalho do card. A previsão do mês (_gxPrevisao / pílula "provável" do funil) só conta
+// negócio em aberto cuja previsão é o mês corrente; QUENTES sem previsão válida ficam de fora
+// e aparecem como alerta. Ganho sem emissão só entra se fechado há até 30 dias.
+function _crmMesKey(y,m){return y+'-'+String(m).padStart(2,'0');}
+function _crmMesAtualKey(){const d=new Date();return _crmMesKey(d.getFullYear(),d.getMonth()+1);}
+function _crmPrevFechTxt(k){if(!k||!/^\d{4}-\d{2}$/.test(k))return'';const a=k.slice(0,4),mm=+k.slice(5,7);return MESES_PT[mm].slice(0,3)+'/'+a.slice(2);}
+function _crmPrevFechValida(e){return !!(e&&e.previsaoFechamento&&e.previsaoFechamento>=_crmMesAtualKey());}
+function _crmPrevFechPendente(e){return !!(e&&!e.fechamento&&e.etapa==='quentes'&&!_crmPrevFechValida(e));}
+const CRM_GANHO_PREVISAO_DIAS=30;
+function _crmPrevisaoMesParcelas(lista,y,m){
+  const mk=_crmMesKey(y,m),lim=Date.now()-CRM_GANHO_PREVISAO_DIAS*86400000;
+  let taxaTime=null;try{taxaTime=_crmTaxaConversaoHistorica(null);}catch(err){}
+  const taxaDe=r=>{let t=null;try{t=r?_crmTaxaConversaoHistorica(r):null;}catch(err){}return t!=null?t:(taxaTime!=null?taxaTime:0);};
+  let aguard=0,prevPond=0,prevTotal=0,nDoMes=0;const ganhosParados=[],semPrev=[];
+  (lista||[]).forEach(e=>{
+    const v=e.propostaValorLiquido||0;
+    if(_crmGanhoAguardandoEmissao(e)){
+      if(Date.parse((e.fechamento&&e.fechamento.em)||'')>=lim)aguard+=v;else ganhosParados.push({id:e.id,nome:e.nome||'—',valor:v});
+      return;
+    }
+    if(e.fechamento)return;
+    if(e.previsaoFechamento===mk){nDoMes++;prevTotal+=v;prevPond+=v*taxaDe(e.responsavel);}
+    else if(_crmPrevFechPendente(e))semPrev.push({id:e.id,nome:e.nome||'—',valor:v});
+  });
+  return{aguard,prevPond,prevTotal,nDoMes,ganhosParados,semPrev,taxaTime};
+}
+let _crmPrevFechCtx=null;
+function _crmAbrirPrevFech(id,etapaDestino){
+  const e=crmEmpresas.find(x=>x.id===id);if(!e)return;
+  _crmPrevFechCtx={id,etapaDestino:etapaDestino||null};
+  const d=new Date();let opts='';
+  for(let i=0;i<12;i++){const dd=new Date(d.getFullYear(),d.getMonth()+i,1);const k=_crmMesKey(dd.getFullYear(),dd.getMonth()+1);opts+=`<option value="${k}" ${k===e.previsaoFechamento?'selected':''}>${MESES_PT[dd.getMonth()+1]}/${dd.getFullYear()}</option>`;}
+  const sub=etapaDestino
+    ?'Para colocar o negócio em QUENTES, informe o mês em que ele deve fechar. É isso que entra na previsão do mês.'
+    :'Mês em que o negócio deve fechar. Só os negócios previstos para o mês corrente entram na previsão do mês.';
+  const html=`<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div><div style="font-size:.7rem;font-weight:800;color:var(--ink4);text-transform:uppercase">📅 Previsão de fechamento</div><div style="font-size:1rem;font-weight:800">${_ppEsc(e.nome||'—')}</div><div style="font-size:.72rem;color:var(--ink4);margin-top:2px">${sub}</div></div>${_ppFechar('crm-prevfech-modal')}</div>
+    <div class="fg" style="margin-top:14px"><label style="font-size:.76rem;font-weight:700">Deve fechar em <span class="r">*</span></label><select class="fc" id="crm-prevfech-mes"><option value="">Selecione o mês</option>${opts}</select></div>
+    <div id="crm-prevfech-erro" style="color:#dc2626;font-size:.74rem;font-weight:700;min-height:1em"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px"><button type="button" onclick="document.getElementById('crm-prevfech-modal').remove()" style="${_ppBtn};background:#94a3b8">Cancelar</button><button type="button" onclick="_crmConfirmarPrevFech()" style="${_ppBtn};background:#0369a1">📅 Confirmar</button></div>`;
+  _ppModal('crm-prevfech-modal',html,440);
+}
+async function _crmConfirmarPrevFech(){
+  const ctx=_crmPrevFechCtx;if(!ctx)return;
+  const k=(document.getElementById('crm-prevfech-mes')||{}).value||'';
+  if(!k){const er=document.getElementById('crm-prevfech-erro');if(er)er.textContent='Selecione o mês.';return;}
+  const e=crmEmpresas.find(x=>x.id===ctx.id);
+  const md=document.getElementById('crm-prevfech-modal');if(md)md.remove();
+  _crmPrevFechCtx=null;
+  if(!e)return;
+  const antes=e.previsaoFechamento||'';
+  if(antes!==k){
+    e.previsaoFechamento=k;
+    e.atualizadoEm=new Date().toISOString();
+    e.previsaoFechamentoEm=e.atualizadoEm;
+    e.previsaoFechamentoPor=(usuarioLogado&&usuarioLogado.nomeExibicao)||'—';
+    if(!e.timeline)e.timeline=[];
+    e.timeline.push({id:'pcm_'+Date.now()+'_'+Math.random().toString(36).slice(2,7),texto:antes?`Previsão de fechamento: ${_crmPrevFechTxt(antes)} → ${_crmPrevFechTxt(k)}`:`Previsão de fechamento definida: ${_crmPrevFechTxt(k)}`,autor:e.previsaoFechamentoPor,em:e.atualizadoEm,sistema:true});
+  }
+  if(ctx.etapaDestino){
+    window._crmPularConfirmFila=true;
+    try{await crmMoverEtapa(e.id,ctx.etapaDestino);}finally{window._crmPularConfirmFila=false;}
+    return;
+  }
+  if(antes===k)return;
+  try{if(_crmCardAtualId===e.id)_crmRenderCard(e);renderCrmKanban();}catch(err){console.error(err);}
+  try{if(window._fbSaveCrmEmpresa)await window._fbSaveCrmEmpresa(e);toast('📅 Previsão de fechamento: '+_crmPrevFechTxt(k),'tok');}catch(err){console.error(err);toast('Erro ao salvar — confira a internet e tente de novo','terr');}
+}
 async function crmMoverEtapa(id,etapaKey){
   const e=crmEmpresas.find(x=>x.id===id);
   if(!e||e.etapa===etapaKey)return;
@@ -65030,6 +65103,9 @@ async function crmMoverEtapa(id,etapaKey){
   // Checklist "O que orçar" (2026-10-08) — entrar na etapa ORÇAMENTO exige dizer quais produtos
   // orçar. Abre a janela e só move depois de confirmar (ver _crmAbrirChecklistOrc/_crmCkConfirmar).
   if(etapaKey==='orcamento'&&!window._crmChecklistOrcOk&&typeof _crmAbrirChecklistOrc==='function'){_crmAbrirChecklistOrc(e,etapaKey,'mover');return;}
+  // Previsão de fechamento obrigatória ao entrar em QUENTES (2026-11-26) — abre a janela e só
+  // move depois de confirmar (ver _crmAbrirPrevFech/_crmConfirmarPrevFech).
+  if(etapaKey==='quentes'&&!e.fechamento&&!_crmPrevFechValida(e)){_crmAbrirPrevFech(e.id,etapaKey);return;}
   const labelAntiga=(etapas.find(x=>x.key===e.etapa)||{}).label||e.etapa||'—';
   const labelNova=(etapas.find(x=>x.key===etapaKey)||{}).label||etapaKey;
   const _etapaAnteriorKey=e.etapa,_entradaAnterior=e.etapaEntradaEm||null;
@@ -66285,7 +66361,7 @@ function _crmPedirMotivoAtualizacaoProposta(e,nomeArquivo){
     m.innerHTML=`<div style="background:#fff;border-radius:14px;padding:20px 22px;width:480px;max-width:96vw;box-shadow:0 10px 40px rgba(0,0,0,.25)">
       <div style="font-size:1rem;font-weight:800;color:#0f172a">📝 O que atualizou nessa proposta?</div>
       <div style="font-size:.76rem;color:#64748b;margin:4px 0 12px">${esc(e.nome||'')} já tem proposta${ult&&ult.anexadoEm?' (última em '+_fmtDataHora(ult.anexadoEm)+(ult.valorBruto?' · Bruto R$ '+_fmtValorPdf(ult.valorBruto):'')+')':''}. Conte o que mudou — fica registrado no histórico do negócio.${nomeArquivo?'<br>Novo arquivo: <b>'+esc(nomeArquivo)+'</b>':''}</div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${['Valor/desconto','Quantidade/medidas','Troca de material','Prazo de entrega','Inclusão de item','Retirada de item','Frete/instalação','Pedido do cliente'].map(t=>`<button type="button" data-chip="${t}" style="background:#f1f5f9;border:1px solid #e2e8f0;border-radius:20px;padding:4px 10px;font-size:.7rem;font-weight:700;color:#334155;cursor:pointer">${t}</button>`).join('')}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${['Valor/desconto','Quantidade/medidas','Troca de material','Prazo de entrega','Inclusão de item','Retirada de item','Frete/instalação','Pedido do cliente'].map(t=>`<button type="button" data-chip="${t}" style="background:#f1f5f9;border:1px solid #e2e8f0;border-radius:20px;padding:4px 10px;font-size:.7rem;font-weight:700;color:#334155;cursor:pointer">${t}</button>`).join('')}<button type="button" data-chip="Aprovado" data-sem2p="1" style="background:#dcfce7;border:1px solid #86efac;border-radius:20px;padding:4px 10px;font-size:.7rem;font-weight:800;color:#166534;cursor:pointer">✅ Aprovado</button></div>
       <textarea id="crm-prop-motivo-txt" class="no-upper" rows="4" placeholder="Ex.: cliente pediu desconto de 5% e retirou o totem da fachada" style="width:100%;box-sizing:border-box;border:1.5px solid #e5e7eb;border-radius:8px;padding:9px 11px;font-size:.84rem;font-family:inherit;resize:vertical"></textarea>
       <div id="crm-prop-motivo-err" style="font-size:.72rem;color:#dc2626;min-height:16px;margin-top:4px"></div>
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px">
@@ -66297,7 +66373,7 @@ function _crmPedirMotivoAtualizacaoProposta(e,nomeArquivo){
     const fim=v=>{m.remove();resolve(v);};
     m.addEventListener('click',ev=>{
       const b=ev.target.closest('button');if(!b)return;
-      if(b.dataset.chip){ta.value=(ta.value.trim()?ta.value.trim()+'; ':'')+b.dataset.chip+': ';ta.focus();return;}
+      if(b.dataset.chip){/* (2026-11-30, Clabonde) chip ✅ Aprovado entra sem ': ' — já basta pra salvar */ta.value=(ta.value.trim()?ta.value.trim()+'; ':'')+b.dataset.chip+(b.dataset.sem2p?'':': ');ta.focus();return;}
       if(b.dataset.a==='cancel')return fim(null);
       if(b.dataset.a==='ok'){const v=ta.value.trim();if(v.length<5){m.querySelector('#crm-prop-motivo-err').textContent='Descreva o que mudou (pelo menos algumas palavras).';ta.focus();return;}fim(v);}
     });
@@ -66744,6 +66820,11 @@ function _crmRenderCard(e){
   if(e.sedeCidade||e.sedeUf)badges.push(`<span style="background:#f1f5f9;color:#475569;border-radius:20px;padding:2px 10px;font-size:.68rem;font-weight:700">📍 ${[e.sedeCidade,e.sedeUf].filter(Boolean).join('/')}</span>`);
   if(e.responsavel)badges.push(`<span style="background:#eef2ff;color:#4338ca;border-radius:20px;padding:2px 10px;font-size:.68rem;font-weight:700">🧑‍💼 ${e.responsavel}</span>`);
   if(e.tipoNegocio)badges.push(`<span style="background:#fef3c7;color:#92400e;border-radius:20px;padding:2px 10px;font-size:.68rem;font-weight:700">💼 ${e.tipoNegocio}</span>`);
+  if(!e.fechamento){
+    const _pfOk=_crmPrevFechValida(e),_pfPend=_crmPrevFechPendente(e);
+    const _pfTxt=_pfOk?'Fecha em '+_crmPrevFechTxt(e.previsaoFechamento):(e.previsaoFechamento?'Previsão vencida ('+_crmPrevFechTxt(e.previsaoFechamento)+')':(_pfPend?'Sem previsão de fechamento':'Definir previsão'));
+    badges.push(`<span onclick="_crmAbrirPrevFech('${e.id}')" title="Previsão de fechamento — clique para ${e.previsaoFechamento?'alterar':'definir'}" style="cursor:pointer;white-space:nowrap;background:${_pfPend?'#fee2e2':(_pfOk?'#e0f2fe':'#f1f5f9')};color:${_pfPend?'#b91c1c':(_pfOk?'#0369a1':'#64748b')};border-radius:20px;padding:2px 10px;font-size:.68rem;font-weight:700">📅 ${_pfTxt}${_pfPend?' ⚠️':''}</span>`);
+  }
   if(e.propostaValorBruto>0)badges.push(`<span title="Valor bruto${e.propostaValorLiquido>0?' · Líquido R$ '+_fmtValorPdf(e.propostaValorLiquido):''}" style="background:#dcfce7;color:#15803d;border-radius:20px;padding:2px 10px;font-size:.68rem;font-weight:800">💰 R$ ${_fmtValorPdf(e.propostaValorBruto)}</span>`);
   document.getElementById('crm-card-badges').innerHTML=badges.join('');
   _crmCardRenderCabecalhoExtra(e);
@@ -69956,11 +70037,14 @@ function _crmxPrevisaoHtml(base){
     const emNeg=abertos.reduce((s,e)=>s+(e.propostaValorLiquido||0),0);
     let taxaTime=null;try{taxaTime=_crmTaxaConversaoHistorica(null);}catch(err){}
     const taxa=r=>{let t=null;try{t=r?_crmTaxaConversaoHistorica(r):null;}catch(err){}return t!=null?t:(taxaTime!=null?taxaTime:0);};
-    const pond=abertos.reduce((s,e)=>s+(e.propostaValorLiquido||0)*taxa(e.responsavel),0);
+    // Mesma regra da previsão de Gráficos (2026-11-26, ver _crmPrevisaoMesParcelas): só ganhos
+    // recentes a emitir + negócios previstos pro mês × conversão — nunca o funil inteiro.
+    const _pp=_crmPrevisaoMesParcelas(abertos.concat(crmEmpresas.filter(e=>_crmGanhoAguardandoEmissao(e)&&(!vend||vendedorMatch(e.responsavel,vend)))),y,m);
+    const pond=_pp.aguard+_pp.prevPond;void taxa;
     let meta=0;try{meta=vend?getMetaMesTodos(y,m,vend):_crmNomesEquipe().reduce((s,v)=>s+(getMetaMesTodos(y,m,v)||0),0);}catch(err){}
     const falta=Math.max(0,meta-vendido);
     const pv=meta?Math.min(100,vendido/meta*100):0,pp=meta?Math.min(100,(vendido+pond)/meta*100):0;
-    return`<details class="crmx-prevd"><summary title="Clique pra ver o detalhe">📈 <b>${MESES_PT[m].charAt(0)+MESES_PT[m].slice(1).toLowerCase()}</b> · vendido <b style="color:#16a34a">${fmtR(vendido)}</b> · provável <b style="color:#0369a1">${fmtR(vendido+pond)}</b>${meta?(falta?` · falta <b style="color:#dc2626">${fmtR(falta)}</b>`:' · <b style="color:#16a34a">🎯 meta batida</b>'):''}${meta?`<span class="crmx-bar crmx-bar-mini"><i style="width:${pp}%;background:#bae6fd"></i><i style="width:${pv}%;background:#16a34a"></i></span>`:''}</summary><div class="crmx-prev" title="Provável = vendido no mês + funil em aberto ponderado pela taxa de conversão histórica de cada vendedor">
+    return`<details class="crmx-prevd"><summary title="Clique pra ver o detalhe">📈 <b>${MESES_PT[m].charAt(0)+MESES_PT[m].slice(1).toLowerCase()}</b> · vendido <b style="color:#16a34a">${fmtR(vendido)}</b> · provável <b style="color:#0369a1">${fmtR(vendido+pond)}</b>${meta?(falta?` · falta <b style="color:#dc2626">${fmtR(falta)}</b>`:' · <b style="color:#16a34a">🎯 meta batida</b>'):''}${meta?`<span class="crmx-bar crmx-bar-mini"><i style="width:${pp}%;background:#bae6fd"></i><i style="width:${pv}%;background:#16a34a"></i></span>`:''}</summary><div class="crmx-prev" title="Provável = vendido no mês + ganhos a emitir (até 30 dias) + negócios com previsão de fechamento no mês, ponderados pela taxa de conversão histórica de cada vendedor">
       <span>📈 <b>${MESES_PT[m].charAt(0)+MESES_PT[m].slice(1).toLowerCase()}</b>${vend?' · '+_crmxEsc(vend):' · equipe'}</span>
       <span>Vendido <b style="color:#16a34a">${fmtR(vendido)}</b></span>
       <span>Em negociação <b>${fmtR(emNeg)}</b></span>
@@ -70948,7 +71032,7 @@ async function auto1RelatorioPdf(){
   const pct=v=>meta>0?Math.round(v/meta*100)+'%':'—';
   tabela(['Indicador','Valor','% da meta'],[
     ['Vendido (líquido)',fmtR(vend),pct(vend)],['Meta do mês',fmtR(meta),''],
-    ...(pv?[['Previsão pessimista (vendido + ganhos a emitir)',fmtR(pv.pess),pct(pv.pess)],['Previsão realista (+ Quentes × conversão)',fmtR(pv.real),pct(pv.real)],['Previsão otimista (+ funil × conversão)',fmtR(pv.otim),pct(pv.otim)]]:[])
+    ...(pv?[['Previsão pessimista (vendido + ganhos a emitir até 30 dias)',fmtR(pv.pess),pct(pv.pess)],['Previsão realista (+ previstos para o mês × conversão)',fmtR(pv.real),pct(pv.real)],['Previsão otimista (+ todos os previstos para o mês)',fmtR(pv.otim),pct(pv.otim)]]:[])
   ],{1:{halign:'right',fontStyle:'bold'},2:{halign:'right'}});
   // 2) Fechamentos dos últimos 7 dias
   const desde=Date.now()-7*86400000;const E=typeof crmEmpresas!=='undefined'?crmEmpresas:[];
@@ -76096,7 +76180,11 @@ function _orc5FaixaCard(e){
   // salvar: envia o valor pro card (só depois de salvo com sucesso)
   if(typeof orc2Salvar==='function'){const _o=orc2Salvar;orc2Salvar=async function(){
     const r=await _o.apply(this,arguments);
-    try{const d=orc2.doc;if(d&&d.id&&orc2.salvos[d.id]&&orc2.salvos[d.id].atualizadoEm===d.atualizadoEm&&d.crm&&d.crm.id){await _orc5EnviarParaCrm(d);_orc5AtualizarBarra();}}catch(e){console.error('orc5 crm',e);toast('Orçamento salvo, mas não foi possível atualizar o card do CRM','twar');}
+    try{const d=orc2.doc;if(d&&d.id&&orc2.salvos[d.id]&&orc2.salvos[d.id].atualizadoEm===d.atualizadoEm&&d.crm&&d.crm.id){
+      // (2026-11-30, Clabonde: "essa salvação de orçamento ser mais rápida") no salvamento automático o card do CRM é
+      // atualizado em segundo plano — o "Salvo" aparece assim que o orçamento grava. PDF/mover/fechar esperam terminar.
+      const p=(async()=>{try{await _orc5EnviarParaCrm(d);_orc5AtualizarBarra();}catch(e){console.error('orc5 crm',e);toast('Orçamento salvo, mas não foi possível atualizar o card do CRM','twar');}})();
+      window._orcCrmSyncP=p;if(!window._orcAutoEmCurso)await p;}}catch(e){console.error('orc5 crm',e);toast('Orçamento salvo, mas não foi possível atualizar o card do CRM','twar');}
     return r;};}
   // card do CRM: faixa do orçamento do GCore no topo da aba Proposta
   if(typeof _crmRenderCard==='function'){const _o=_crmRenderCard;_crmRenderCard=function(e){const r=_o.apply(this,arguments);try{const tab=document.getElementById('crm-tab-proposta');const old=document.getElementById('orc5-faixa-card');if(old)old.remove();const h=_orc5FaixaCard(e);if(tab&&h)tab.insertAdjacentHTML('afterbegin',h);}catch(err){console.error('orc5 card',err);}return r;};}
@@ -76600,7 +76688,8 @@ function _orcavAbrir(e,destKey){
     </button>`;}).join('');
   modal.innerHTML=`<div style="background:#fff;border-radius:14px;padding:20px 22px;max-width:620px;width:100%;max-height:92vh;overflow:auto">
     <div style="font-size:1rem;font-weight:800;color:#101B3D">🎯 Avaliar o orçamento — ${_orcavEsc(e.nome||'')}</div>
-    <div style="font-size:.76rem;color:#64748b;margin:4px 0 12px">Dê a nota do orçamentista. O card segue aprovado — se precisar, você volta ele depois.</div>
+    <div style="font-size:.76rem;color:#64748b;margin:4px 0 12px">Dê a nota do orçamentista. Tudo é salvo automaticamente — pode fechar e continuar depois. O card só vai para aprovado quando você marcar que finalizou.</div>
+    <div id="orcav-salvo" style="font-size:.72rem;font-weight:700;color:#15803d;margin:-6px 0 10px;min-height:1em"></div>
     ${_orcavPend.correcao?`<div style="background:#fef2f2;border:1px solid #fca5a5;border-radius:10px;padding:8px 12px;font-size:.76rem;color:#991b1b;margin-bottom:10px">🔁 Este orçamento já levou nota FORA antes. Se agora estiver certo, não conta ponto. Se vier fora de novo, conta mais um 0.</div>`:''}
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
       <label style="font-size:.76rem;font-weight:700;color:#334155">Orçamentista</label>
@@ -76625,13 +76714,86 @@ function _orcavAbrir(e,destKey){
     </div>
     <div id="orcav-nota" style="margin-top:12px;font-size:.82rem;font-weight:800;color:#101B3D;min-height:1.2em"></div>
     <div id="orcav-erro" style="font-size:.78rem;color:#dc2626;margin-top:6px;min-height:1em"></div>
+    <label id="orcav-fim-box" style="display:flex;align-items:center;gap:8px;margin-top:10px;border:1.5px solid #cbd5e1;border-radius:10px;padding:9px 12px;font-size:.8rem;font-weight:800;color:#101B3D;cursor:pointer;background:#f8fafc"><input type="checkbox" id="orcav-fim" onchange="_orcavFimMudou()" style="width:17px;height:17px;accent-color:#15803d;flex-shrink:0">Finalizei a avaliação deste orçamento</label>
     <div style="display:flex;gap:8px;margin-top:8px">
-      <button type="button" onclick="_orcavCancelar()" class="dash-btn-conf" style="background:#94a3b8;flex:1">Cancelar</button>
+      <button type="button" onclick="_orcavCancelar()" class="dash-btn-conf" style="background:#94a3b8;flex:1">💾 Fechar e continuar depois</button>
       <button type="button" id="orcav-ok" onclick="_orcavConfirmar()" class="dash-btn-conf" style="background:#101B3D;flex:2">Escolha uma opção</button>
     </div>
   </div>`;
   document.body.appendChild(modal);
-  _orcavPend.evid=[];_orcavEvidRender();
+  _orcavPend.evid=[];
+  try{_orcavRascRestaurar(e);}catch(err){console.warn('rascunho avaliação',err);}
+  _orcavEvidRender();_orcavFimMudou();
+  modal.addEventListener('input',ev=>{if(ev.target&&ev.target.id!=='orcav-fim')_orcavRascAgendar();});
+  modal.addEventListener('change',ev=>{if(ev.target&&ev.target.id!=='orcav-fim')_orcavRascAgendar();});
+}
+// ── (2026-11-30, Clabonde) RASCUNHO AUTOMÁTICO da avaliação: "não ser obrigado a começar e terminar na
+// mesma hora". Tudo que é preenchido (orçamentista, nota, erros, comentário, evidências) é salvo sozinho
+// no card (e.avalOrcRascunho, no banco — abre igual em qualquer computador) e no navegador (cópia na hora).
+// Fechar a janela NÃO perde nada e o card fica na REVISÃO. Só vai para aprovado com "Finalizei" marcado.
+let _orcavRascTimer=null;
+function _orcavRascLsKey(id){return'gcore_orcav_rasc_'+id;}
+function _orcavRascMontar(){
+  const p=_orcavPend;if(!p)return null;
+  return{em:new Date().toISOString(),por:(usuarioLogado&&usuarioLogado.nomeExibicao)||'—',
+    quem:document.getElementById('orcav-quem')?.value||'',res:p.res||'',
+    erros:[...document.querySelectorAll('#orcav-modal .orcav-erro:checked')].map(x=>x.value),
+    com:document.getElementById('orcav-com')?.value||'',
+    evid:(p.evid||[]).filter(x=>x.url).map(x=>({url:x.url,nome:x.nome}))};
+}
+function _orcavRascTemAlgo(d){return!!(d&&(d.res||d.com.trim()||d.erros.length||d.evid.length));}
+function _orcavRascSalvarJa(){
+  clearTimeout(_orcavRascTimer);_orcavRascTimer=null;
+  const p=_orcavPend;if(!p)return;const d=_orcavRascMontar();if(!d)return;
+  const e=crmEmpresas.find(x=>x.id===p.id);if(!e)return;
+  if(!_orcavRascTemAlgo(d)&&!e.avalOrcRascunho)return;
+  try{localStorage.setItem(_orcavRascLsKey(p.id),JSON.stringify(d));}catch(err){}
+  e.avalOrcRascunho=d;
+  const st=document.getElementById('orcav-salvo');
+  _crmSalvarEmpresaObj(e).then(()=>{if(st&&document.body.contains(st)){const t=new Date(d.em);st.style.color='#15803d';st.textContent='💾 Salvo automaticamente às '+String(t.getHours()).padStart(2,'0')+':'+String(t.getMinutes()).padStart(2,'0');}})
+    .catch(()=>{if(st&&document.body.contains(st)){st.style.color='#b45309';st.textContent='⚠️ Sem conexão — salvo só neste computador por enquanto';}});
+}
+function _orcavRascAgendar(){
+  clearTimeout(_orcavRascTimer);
+  const st=document.getElementById('orcav-salvo');if(st){st.style.color='#64748b';st.textContent='Salvando…';}
+  _orcavRascTimer=setTimeout(_orcavRascSalvarJa,1200);
+}
+function _orcavRascRestaurar(e){
+  let d=e.avalOrcRascunho||null;
+  try{const l=JSON.parse(localStorage.getItem(_orcavRascLsKey(e.id))||'null');if(l&&(!d||Date.parse(l.em)>Date.parse(d.em)))d=l;}catch(err){}
+  if(!d||!_orcavRascTemAlgo(d))return;
+  const sel=document.getElementById('orcav-quem');
+  if(sel&&d.quem&&[...sel.options].some(o=>o.value===d.quem))sel.value=d.quem;
+  document.querySelectorAll('#orcav-modal .orcav-erro').forEach(c=>{c.checked=(d.erros||[]).includes(c.value);});
+  const ta=document.getElementById('orcav-com');if(ta)ta.value=d.com||'';
+  _orcavPend.evid=(d.evid||[]).filter(x=>x&&x.url).map(x=>({url:x.url,nome:x.nome,prev:x.url}));
+  if(d.res&&ORCAV_RES[d.res])_orcavEscolher(d.res,true);
+  const st=document.getElementById('orcav-salvo');
+  if(st){const t=new Date(d.em);st.style.color='#1d4ed8';st.textContent='📝 Avaliação retomada de onde parou ('+String(t.getDate()).padStart(2,'0')+'/'+String(t.getMonth()+1).padStart(2,'0')+' às '+String(t.getHours()).padStart(2,'0')+':'+String(t.getMinutes()).padStart(2,'0')+')';}
+}
+function _orcavRascLimpar(e){
+  try{localStorage.removeItem(_orcavRascLsKey(e.id));}catch(err){}
+  if(e&&e.avalOrcRascunho!==undefined)e.avalOrcRascunho=null;
+}
+function _orcavFimMudou(){
+  const bt=document.getElementById('orcav-ok'),fim=document.getElementById('orcav-fim')?.checked,p=_orcavPend;if(!bt||!p)return;
+  const box=document.getElementById('orcav-fim-box');
+  if(box){box.style.borderColor=fim?'#86efac':'#cbd5e1';box.style.background=fim?'#f0fdf4':'#f8fafc';}
+  const pronto=!!(fim&&p.res);
+  bt.style.background=pronto?'#101B3D':'#94a3b8';bt.style.cursor=pronto?'pointer':'not-allowed';
+  if(!p.res)bt.textContent='Escolha uma opção';
+  else bt.textContent=fim?'Salvar e mover para '+_orcavLabel(_orcavAlvo(p)):'Marque "Finalizei" para aprovar';
+}
+// sobe a evidência logo que entra, pra ela ficar no rascunho (abre em qualquer computador)
+async function _orcavEvidSubirUma(x){
+  if(x.url||x.subindo||!x.file)return;
+  if(!cfg.cld_cloud||!cfg.cld_preset)return;
+  x.subindo=true;
+  try{const fd=new FormData();fd.append('file',x.file,x.nome);fd.append('upload_preset',cfg.cld_preset);fd.append('folder','gcore_orc_avaliacao');
+    const r=await fetch(`https://api.cloudinary.com/v1_1/${cfg.cld_cloud}/image/upload`,{method:'POST',body:fd});const d=await r.json();
+    if(d&&d.secure_url){x.url=d.secure_url;try{if(typeof _cldRegistrarUpload==='function')_cldRegistrarUpload(x.file.size);}catch(e){}
+      if(_orcavPend&&(_orcavPend.evid||[]).includes(x))_orcavRascAgendar();}
+  }catch(err){console.warn('evidência (rascunho)',err);}finally{x.subindo=false;}
 }
 // ── (2026-11-24, Clabonde) EVIDÊNCIAS na avaliação do orçamento: prints colados (Ctrl+V) ou escolhidos ──
 const ORCAV_EVID_MAX=10,ORCAV_EVID_MB=8;
@@ -76643,10 +76805,10 @@ function _orcavEvidArquivos(lista){
     if(f.size>ORCAV_EVID_MB*1024*1024){toast('"'+(f.name||'imagem')+'" passa de '+ORCAV_EVID_MB+' MB','terr');return;}
     if(p.evid.length>=ORCAV_EVID_MAX){toast('Máximo de '+ORCAV_EVID_MAX+' evidências','twar');return;}
     const nome=f.name&&!/^image\.(png|jpe?g)$/i.test(f.name)?f.name:`evidencia_${z(d.getDate())}-${z(d.getMonth()+1)}_${z(d.getHours())}h${z(d.getMinutes())}m${z(d.getSeconds())}s${lista.length>1?'_'+(k+1):''}.${((f.type.split('/')[1])||'png').replace('jpeg','jpg')}`;
-    p.evid.push({file:f,nome,prev:URL.createObjectURL(f)});n++;});
+    const x={file:f,nome,prev:URL.createObjectURL(f)};p.evid.push(x);n++;_orcavEvidSubirUma(x);});
   _orcavEvidRender();if(n)toast(n>1?n+' evidências adicionadas':'Evidência adicionada','tok');
 }
-function _orcavEvidTirar(i){const p=_orcavPend;if(!p||!p.evid)return;const x=p.evid.splice(i,1)[0];try{URL.revokeObjectURL(x.prev);}catch(e){}_orcavEvidRender();}
+function _orcavEvidTirar(i){const p=_orcavPend;if(!p||!p.evid)return;const x=p.evid.splice(i,1)[0];try{if(x.file)URL.revokeObjectURL(x.prev);}catch(e){}_orcavEvidRender();_orcavRascAgendar();}
 function _orcavEvidRender(){
   const box=document.getElementById('orcav-evid'),p=_orcavPend;if(!box||!p)return;const l=p.evid||[];
   box.innerHTML=(l.length?l.map((x,i)=>`<div style="position:relative;width:76px;height:56px;border-radius:8px;overflow:hidden;border:1px solid #cbd5e1;background:#fff"><img src="${x.prev}" alt="" style="width:100%;height:100%;object-fit:cover;cursor:zoom-in" onclick="_orcavEvidVer('${x.prev}','${_orcavEsc(x.nome).replace(/'/g,'')}')"><button type="button" onclick="_orcavEvidTirar(${i})" title="Tirar" style="position:absolute;top:2px;right:2px;width:18px;height:18px;border-radius:50%;border:none;background:rgba(15,23,42,.75);color:#fff;font-size:.62rem;line-height:18px;padding:0;cursor:pointer">✕</button></div>`).join(''):'')
@@ -76669,9 +76831,10 @@ document.addEventListener('paste',function(ev){
 });
 async function _orcavEvidSubir(){
   const p=_orcavPend,l=(p&&p.evid)||[];if(!l.length)return[];
-  if(!cfg.cld_cloud||!cfg.cld_preset)throw new Error('o envio de imagens (Cloudinary) não está configurado');
   const out=[];
   for(const x of l){
+    if(x.url){out.push({url:x.url,nome:x.nome});continue;}
+    if(!cfg.cld_cloud||!cfg.cld_preset)throw new Error('o envio de imagens (Cloudinary) não está configurado');
     const fd=new FormData();fd.append('file',x.file,x.nome);fd.append('upload_preset',cfg.cld_preset);fd.append('folder','gcore_orc_avaliacao');
     const r=await fetch(`https://api.cloudinary.com/v1_1/${cfg.cld_cloud}/image/upload`,{method:'POST',body:fd});const d=await r.json();
     if(!d||!d.secure_url)throw new Error((d&&d.error&&d.error.message)||'falha no envio');
@@ -76681,7 +76844,7 @@ async function _orcavEvidSubir(){
   return out;
 }
 function _orcavEvidHtml(l){if(!Array.isArray(l)||!l.length)return'';return`<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:5px">${l.map(x=>`<img src="${_orcavEsc(x.url)}" alt="" title="${_orcavEsc(x.nome||'evidência')} — clique pra ver" onclick="event.stopPropagation();_orcavEvidVer('${_orcavEsc(x.url)}','${_orcavEsc(x.nome||'').replace(/'/g,'')}')" style="width:64px;height:48px;object-fit:cover;border-radius:6px;border:1px solid #cbd5e1;cursor:zoom-in">`).join('')}</div>`;}
-function _orcavEscolher(k){
+function _orcavEscolher(k,restaurando){
   const p=_orcavPend;if(!p)return;
   p.res=k;
   const e=crmEmpresas.find(x=>x.id===p.id);
@@ -76698,14 +76861,26 @@ function _orcavEscolher(k){
   if(k==='nao_conta')nEl.textContent='Este orçamento não entra na conta da assertividade.';
   else if(nota==null)nEl.textContent='Correção aprovada — não conta ponto (só o erro anterior conta).';
   else nEl.innerHTML=`Nota deste orçamento: <span style="color:${nota>=ORCAV_META?'#15803d':'#dc2626'}">${nota}%</span>${p.ciclo.atrasado&&k!=='vermelho'?' <span style="font-weight:600;color:#64748b">(perdeu '+ORCAV_PEN_ATRASO+' pontos pelo prazo)</span>':''}`;
-  const alvo=_orcavAlvo(p);
-  document.getElementById('orcav-ok').textContent='Salvar e mover para '+_orcavLabel(alvo);
   document.getElementById('orcav-erro').textContent='';
+  _orcavFimMudou();
+  if(!restaurando)_orcavRascAgendar();
 }
 // 2026-11-12 (pedido do Guilherme): a nota não devolve mais o card sozinha — "eu só dou a nota e faço meu
 // comentário e ele vai pra aprovado direto; depois, se eu julgar necessário, eu volto".
 function _orcavAlvo(p){return p.dest;}
 function _orcavCancelar(){
+  try{if(_orcavPend)_orcavRascSalvarJa();}catch(err){console.warn('rascunho avaliação',err);}
+  // evidência que ainda estava subindo quando fechou: termina de subir e entra no rascunho
+  try{const pd=_orcavPend,falta=((pd&&pd.evid)||[]).filter(x=>!x.url&&x.file);
+    if(falta.length){const id=pd.id;
+      Promise.all(falta.map(x=>x.subindo?new Promise(r=>{const t=setInterval(()=>{if(!x.subindo){clearInterval(t);r();}},300);}):_orcavEvidSubirUma(x))).then(()=>{
+        const add=falta.filter(x=>x.url).map(x=>({url:x.url,nome:x.nome}));if(!add.length)return;
+        const e=crmEmpresas.find(y=>y.id===id);if(!e||e.etapa!=='revisao_orcamento')return;
+        const d=e.avalOrcRascunho||{em:'',por:(usuarioLogado&&usuarioLogado.nomeExibicao)||'—',quem:'',res:'',erros:[],com:'',evid:[]};
+        d.evid=[...(d.evid||[]),...add];d.em=new Date().toISOString();e.avalOrcRascunho=d;
+        try{localStorage.setItem(_orcavRascLsKey(id),JSON.stringify(d));}catch(err){}
+        _crmSalvarEmpresaObj(e).catch(()=>{});});}
+  }catch(err){console.warn('evidências rascunho',err);}
   const m=document.getElementById('orcav-modal');if(m)m.remove();
   _orcavPend=null;
   try{renderCrmKanban();}catch(err){}
@@ -76715,6 +76890,8 @@ async function _orcavConfirmar(){
   const erro=document.getElementById('orcav-erro');
   const e=crmEmpresas.find(x=>x.id===p.id);if(!e){_orcavCancelar();return;}
   if(!p.res){erro.textContent='Escolha uma das opções.';return;}
+  if(!document.getElementById('orcav-fim')?.checked){erro.textContent='Marque "Finalizei a avaliação deste orçamento" para aprovar. Se ainda não terminou, feche — fica tudo salvo.';return;}
+  clearTimeout(_orcavRascTimer);_orcavRascTimer=null;
   const quem=document.getElementById('orcav-quem')?.value||'';
   const erros=[...document.querySelectorAll('#orcav-modal .orcav-erro:checked')].map(x=>x.value);
   const com=(document.getElementById('orcav-com')?.value||'').trim();
@@ -76738,8 +76915,10 @@ async function _orcavConfirmar(){
     conta,nota,correcao:!!p.correcao,atrasado:!!p.ciclo.atrasado,msUteis:p.ciclo.msUteis,
     iniEm:p.ciclo.ini!=null?new Date(p.ciclo.ini).toISOString():null,fimEm:p.ciclo.fim!=null?new Date(p.ciclo.fim).toISOString():null,prazoDu:ORCAV_PRAZO_DU};
   const r=ORCAV_RES[p.res];
+  const rascAntes=e.avalOrcRascunho||null;
   if(!Array.isArray(e.avalOrc))e.avalOrc=[];
   e.avalOrc.push(reg);
+  e.avalOrcRascunho=null;
   if(!e.timeline)e.timeline=[];
   const txtNota=nota==null?'não conta':'nota '+nota+'%';
   e.timeline.push({id:'pcm_'+Date.now()+'_'+Math.random().toString(36).slice(2,7),texto:`🎯 Avaliação do orçamento${quem?' ('+quem+')':''}: ${r.ic} ${r.t} · ${txtNota}${reg.atrasado&&conta&&p.res!=='vermelho'?' · fora do prazo':''}${erros.length?' · erro: '+erros.map(k=>(ORCAV_ERROS.find(x=>x[0]===k)||[k,k])[1]).join(', '):''}${com?' — '+com:''}${evid.length?' · 📎 '+evid.length+' '+(evid.length===1?'evidência':'evidências'):''}`,autor:por,em:agora,sistema:true});
@@ -76756,9 +76935,11 @@ async function _orcavConfirmar(){
     if(e.etapa==='revisao_orcamento'){
       e.avalOrc=e.avalOrc.filter(x=>x.id!==reg.id);
       e.timeline=e.timeline.filter(x=>!(x.em===agora&&String(x.texto).indexOf('🎯 Avaliação do orçamento')===0));
-      toast('A avaliação não foi salva porque o card não saiu da revisão.','twar');
-    }else{try{await _crmSalvarEmpresaObj(e);}catch(err){}}
-  }else toast(`🎯 Avaliação salva: ${r.ic} ${r.t}${nota!=null?' · '+nota+'%':''}`,'tok');
+      e.avalOrcRascunho=rascAntes; // não saiu da revisão: o rascunho continua lá
+      try{await _crmSalvarEmpresaObj(e);}catch(err){}
+      toast('A avaliação não foi finalizada porque o card não saiu da revisão — o rascunho continua salvo.','twar');
+    }else{_orcavRascLimpar(e);try{await _crmSalvarEmpresaObj(e);}catch(err){}}
+  }else{_orcavRascLimpar(e);toast(`🎯 Avaliação salva: ${r.ic} ${r.t}${nota!=null?' · '+nota+'%':''}`,'tok');}
 }
 function _orcavAbrirDoCard(id){
   const e=crmEmpresas.find(x=>x.id===id);if(!e||e.etapa!=='revisao_orcamento')return;
@@ -84387,6 +84568,8 @@ window.chImprimirAtrasados=function(){
 
 // ── Abrir chamado ──
 function _chPrazoDe(prio,base){const d=_addDiasUteis(base||hojeIso(),(CH_PRIO[prio]||CH_PRIO.NORMAL).d);return _isoLocal(d);}
+// (2026-11-30) usado pelo botão flutuante 📣 (abrir chamado de qualquer tela)
+window._chPodeAbrirPub=function(){return _chPodeAbrir();};
 window.chNovo=function(){
   if(!_chPodeAbrir()){toast('Só Supervisor ou acima abre chamado.','terr');return;}
   // (2026-11-17, a pedido do usuário: "não perguntar qual setor tá abrindo chamado, já tem que identificar o setor do
@@ -97811,7 +97994,7 @@ const ORC_CONDS_PAG=['50% ENTRADA + 1 PARCELA 30 DIAS','50% ENTRADA + 2 PARCELAS
     const m=motivo(d);if(m){status('novo',m);if(/conexão/.test(m))agendar(8000);return;}
     if(d.id&&orc2.salvos[d.id]&&sem(orc2.salvos[d.id])===sem(d)){status('ok','☁️ Tudo salvo');return;}
     salvando=true;status('novo','Salvando…');window._orcAutoQuieto=Date.now()+4000;
-    try{await orc2Salvar();}catch(e){console.warn('salvamento automático',e);}
+    window._orcAutoEmCurso=true;try{await orc2Salvar();}catch(e){console.warn('salvamento automático',e);}finally{window._orcAutoEmCurso=false;}
     salvando=false;ultimo=Date.now();
     const ok=d.id&&orc2.salvos[d.id]&&sem(orc2.salvos[d.id])===sem(d);
     if(ok){const h=new Date();let cid=false;try{cid=_munValidar(_orcxVal('orcx-cidade'),_orcxVal('orcx-uf')).ok===false;}catch(e){}
@@ -97820,7 +98003,8 @@ const ORC_CONDS_PAG=['50% ENTRADA + 1 PARCELA 30 DIAS','50% ENTRADA + 2 PARCELAS
     if(deNovo||!ok){deNovo=false;agendar(ok?ATRASO:8000);}
   }
   function agendar(ms){clearTimeout(tm);tm=setTimeout(autoSalvar,ms||ATRASO);}
-  window._orcAutoSalvarAgora=async function(){if(tm){clearTimeout(tm);await autoSalvar();}else if(salvando){await new Promise(r=>{const iv=setInterval(()=>{if(!salvando){clearInterval(iv);r();}},150);});}};
+  window._orcAutoSalvarAgora=async function(){if(tm){clearTimeout(tm);await autoSalvar();}else if(salvando){await new Promise(r=>{const iv=setInterval(()=>{if(!salvando){clearInterval(iv);r();}},150);});}
+    try{if(window._orcCrmSyncP)await window._orcCrmSyncP;}catch(e){}};
   {const _g=_orc2GuardarRascunho;_orc2GuardarRascunho=function(){const r=_g.apply(this,arguments);try{if(orc2.view==='editor'&&orc2.doc&&!salvando){status('novo','✏️ Alterado…');agendar();}}catch(e){}return r;};}
   // os avisos do salvar ficam quietos no automático (erro continua aparecendo)
   {const _t=toast;toast=function(msg,cls){if(window._orcAutoQuieto&&Date.now()<window._orcAutoQuieto&&cls!=='terr'&&/Orçamento salvo|fora do comum|abaixo do que as obras/.test(String(msg||'')))return;return _t.apply(this,arguments);};}
@@ -101133,10 +101317,14 @@ function _projIndMover(){
       const h=tg&&tg.parentElement&&tg.parentElement.parentElement;
       if(!v||v.parentElement!==pReal)return;
       pReal._ordOcup=true;
+      // (2026-11-30, Clabonde) "Anexar proposta" logo abaixo dos valores, antes do histórico
+      let ancH=v;{const dr=pReal.querySelector(':scope > .crm-prop-drop'),inp=document.getElementById('crm-card-proposta-pdf-input'),st=document.getElementById('crm-card-proposta-pdf-status');
+        var seq=[dr,inp,st].filter(x=>x&&x.parentElement===pReal);
+        if(dr&&seq[0]===dr){dr.style.margin='0 0 6px';let ant=v;seq.forEach(x=>{if(ant.nextElementSibling!==x)ant.insertAdjacentElement('afterend',x);ant=x;});ancH=ant;}}
       if(h&&h.parentElement===pReal){
         if(!h.id){h.id='crm-prop-historico';h.style.borderTop='none';h.style.marginTop='0';h.style.paddingTop='0';
           h.style.borderBottom='1px solid var(--border-lt)';h.style.paddingBottom='12px';h.style.marginBottom='12px';}
-        if(v.nextElementSibling!==h)v.insertAdjacentElement('afterend',h);
+        if(ancH.nextElementSibling!==h)ancH.insertAdjacentElement('afterend',h);
       }
       ['orcav-bloco','gm-crm-bloco'].forEach(id=>{const b=document.getElementById(id);
         if(b&&b.parentElement===pReal){b.style.marginTop='10px';}});
@@ -102420,8 +102608,8 @@ ${modelos()||'(nenhum)'}`;
 </script>
 <script>
 // ══ CRM: mudar o card de etapa pede o PORQUÊ (2026-11-26, Clabonde) ══
-// • Pra FRENTE, com destino em PROPOSTA APRESENTADA ou depois (proposta apresentada, follow-up, quentes…):
-//   obrigatório responder "O que falta para fechar o negócio?".
+// • Pra FRENTE, com destino DEPOIS de PROPOSTA APRESENTADA (follow-up, quentes…): obrigatório responder
+//   "O que falta para fechar o negócio?". (2026-11-30, Clabonde) Entrar em PROPOSTA APRESENTADA não pergunta mais.
 // • Pra TRÁS (qualquer etapa anterior, menos ORÇAMENTO): obrigatório responder "Por que voltou para a etapa X?".
 //   Voltar pra ORÇAMENTO continua como já era (janela "O que vai alterar" / devolução da revisão).
 // A resposta entra na linha do tempo do card (como comentário de quem moveu, logo junto do "Etapa alterada") e fica
@@ -102437,7 +102625,7 @@ ${modelos()||'(nenhum)'}`;
       const et=_crmEtapas(),io=et.findIndex(x=>x.key===e.etapa),id=et.findIndex(x=>x.key===dest),ip=et.findIndex(x=>x.key==='proposta_apresentada');
       if(io<0||id<0||io===id)return null;
       const lab=(et[id].label||dest);
-      if(id>io&&ip>=0&&id>=ip)return{tipo:'frente',pergunta:'O que falta para fechar o negócio?',ph:'Ex.: cliente aguardando aprovação da diretoria; quer desconto de 5%; falta mandar o projeto revisado…',lab};
+      if(id>io&&ip>=0&&id>ip)return{tipo:'frente',pergunta:'O que falta para fechar o negócio?',ph:'Ex.: cliente aguardando aprovação da diretoria; quer desconto de 5%; falta mandar o projeto revisado…',lab};
       if(id<io&&dest!=='orcamento')return{tipo:'volta',pergunta:'Por que voltou para a etapa '+lab+'?',ph:'Ex.: cliente pediu pra rever o escopo; decisor mudou; projeto foi cancelado e reabriu…',lab};
     }catch(err){}
     return null;
@@ -102732,6 +102920,94 @@ ${modelos()||'(nenhum)'}`;
       _prodVGAbrirListaPedidos('🔧 '+s.label+' — pedidos com item pendente',lista);
     }catch(e){console.error('lista do setor',e);toast('Não consegui montar a lista agora','terr');}
   };
+})();
+</script>
+<style>
+/* ── Botão flutuante "Abrir chamado" (2026-11-30, a pedido do usuário: abrir chamado rápido numa janelinha,
+   sem sair da tela onde está) ── */
+#gc-ch-fab{position:fixed;right:22px;bottom:22px;z-index:150;display:none;align-items:center;gap:0;width:auto;height:52px;min-width:52px;padding:0 15px;border:none;border-radius:26px;background:#1d4ed8;color:#fff;font-family:inherit;font-size:.82rem;font-weight:700;cursor:pointer;box-shadow:0 8px 22px rgba(29,78,216,.35);transition:background .2s,box-shadow .2s;white-space:nowrap}
+#gc-ch-fab .gc-ch-fab-i{font-size:1.25rem;line-height:1}
+#gc-ch-fab .gc-ch-fab-t{max-width:0;overflow:hidden;opacity:0;transition:max-width .25s ease,opacity .2s ease,margin .25s ease}
+#gc-ch-fab:hover{background:#1e40af;box-shadow:0 10px 26px rgba(29,78,216,.45)}
+#gc-ch-fab:hover .gc-ch-fab-t{max-width:140px;opacity:1;margin-left:8px}
+body.gc-ch-fab-on #gc-ch-fab{display:flex}
+body.gc-ch-fab-on .toast{bottom:88px}
+body.gc-ch-fab-on #nat-aviso{bottom:88px}
+@media(max-width:760px){#gc-ch-fab{right:14px;bottom:14px;height:48px;min-width:48px;padding:0 13px}body.gc-ch-fab-on .toast,body.gc-ch-fab-on #nat-aviso{bottom:74px}}
+@media print{#gc-ch-fab{display:none!important}}
+</style>
+<button type="button" id="gc-ch-fab" title="Abrir chamado" aria-label="Abrir chamado" onclick="gcChFabAbrir()"><span class="gc-ch-fab-i">📣</span><span class="gc-ch-fab-t">Abrir chamado</span></button>
+<script>
+// Botão flutuante de chamado: aparece só pra quem pode abrir chamado (Supervisor ou acima), depois do login.
+// Abre o MESMO formulário de Ferramentas → Chamados (window.chNovo), por cima da tela atual — nada muda de lugar.
+(function(){
+  function pode(){try{return typeof usuarioLogado!=='undefined'&&!!usuarioLogado&&typeof window._chPodeAbrirPub==='function'&&window._chPodeAbrirPub();}catch(e){return false;}}
+  function atualizar(){try{document.body.classList.toggle('gc-ch-fab-on',pode());}catch(e){}}
+  window.gcChFabAbrir=function(){
+    if(!pode()||typeof window.chNovo!=='function'){toast('Só Supervisor ou acima abre chamado.','terr');return;}
+    window.chNovo();
+  };
+  setInterval(atualizar,2000);
+  document.addEventListener('DOMContentLoaded',atualizar);
+})();
+</script>
+<script>
+// ══ ORÇAMENTO → ELEVAÇÃO "POR NOSSA CONTA" OBRIGA TIPO + QUANTIDADE + DIÁRIAS (2026-11-30, Guilherme) ══
+// "se a pergunta está respondida como ELEVAÇÃO POR NOSSA CONTA não deixar elaborar valores sem que o usuário decida
+// qual tipo de elevação e quantos dias, obrigar isso pra ele não esquecer".
+// Com elevação = Por nossa conta (e instalação por nossa conta ou ainda não respondida) fica bloqueado:
+// fechar a janela dos Operacionais (✓ Pronto), abrir o 💰 Resumo (desconto/condições/aprovação) e gerar o PDF.
+// O salvamento continua normal (o automático não pode parar). Saída: preencher, ou mudar pra cliente / não precisa.
+(function(){
+  'use strict';
+  function pendencias(){
+    const d=typeof orc2!=='undefined'&&orc2&&orc2.doc;if(!d||d.tipo==='produto')return[];
+    const o=d.operacionais||{},e=o.escopo||{};
+    const el=e.elev==='sim'?'nossa':e.elev;if(el!=='nossa')return[];
+    const inst=e.inst||(o.instConta==='NÃO'?'cliente':'');if(inst&&inst!=='nossa')return[];
+    const cp=o.campos||{};
+    const val=id=>{const x=document.getElementById(id);return x?x.value:(cp[id]==null?'':String(cp[id]));};
+    const num=id=>parseFloat(String(val(id)||'').replace(',','.'))||0;
+    const money=id=>{const s=String(val(id)||'').replace(/[^\d,.-]/g,'');if(!s)return 0;return s.indexOf(',')>=0?parseFloat(s.replace(/\./g,'').replace(',','.'))||0:parseFloat(s)||0;};
+    const f=[];let usadas=0;
+    [1,2,3].forEach(n=>{const t=val('orcx-el-tipo-'+n);if(!t||t==='NENHUM')return;usadas++;
+      const q='Elevação '+(n===1?'':n+'ª ')+'('+t.toLowerCase()+')';
+      if(!(num('orcx-el-qtd-'+n)>0))f.push(q+': informe a quantidade');
+      if(t==='PTA'){if(!(money('orcx-el-pta-'+n)>0))f.push(q+': informe o valor da PTA');}
+      else if(!(num('orcx-el-dias-'+n)>=1))f.push(q+': informe quantas diárias');});
+    if(!usadas)f.unshift('Elevação por nossa conta: escolha o tipo (munck, guindaste, andaime…)');
+    return f;
+  }
+  window._orcElevPendencias=pendencias;
+  function barrar(onde){
+    const f=pendencias();if(!f.length)return false;
+    toast('🏗️ '+f[0]+(f.length>1?' (+'+(f.length-1)+')':'')+' — obrigatório antes de '+onde,'terr');
+    try{aviso();const b=document.getElementById('orcx-b-elev');if(b){b.classList.add('oxe-pisca');setTimeout(()=>b.classList.remove('oxe-pisca'),1600);b.scrollIntoView({behavior:'smooth',block:'center'});}}catch(x){}
+    return true;
+  }
+  function aviso(){
+    const b=document.getElementById('orcx-b-elev');if(!b)return;let a=document.getElementById('oxe-aviso');
+    const f=pendencias();
+    if(!f.length){if(a)a.remove();b.classList.remove('oxe-falta');return;}
+    if(!a){a=document.createElement('div');a.id='oxe-aviso';const t=b.querySelector('.orcx-bloco-t');if(t)t.after(a);else b.prepend(a);}
+    a.innerHTML='⚠️ Obrigatório (elevação por nossa conta):<br>'+f.map(x=>'• '+x).join('<br>');b.classList.add('oxe-falta');
+  }
+  window._orcElevAviso=aviso;
+  // trocar de aba / fechar a janela dos Operacionais
+  if(typeof orc2SetAba==='function'){const _a=orc2SetAba;orc2SetAba=function(a){
+    try{const atual=orc2&&orc2.aba;const princ=orc2&&orc2.doc&&orc2.doc.tipo==='operacionais'?'operacionais':'produtos';
+      const saindoOps=atual==='operacionais'&&a!=='operacionais'&&princ!=='operacionais';
+      if((a==='resumo'||saindoOps)&&barrar(a==='resumo'?'abrir o Resumo/valores':'fechar os Operacionais'))return;}catch(e){console.warn('elevação obrigatória',e);}
+    return _a.apply(this,arguments);};}
+  if(typeof orc2Pdf==='function'){const _p=orc2Pdf;orc2Pdf=async function(){try{_orc2PuxarOperacionais();}catch(e){}if(barrar('gerar o PDF'))return;return _p.apply(this,arguments);};}
+  // aviso vermelho dentro do bloco Elevação, sempre atualizado
+  if(typeof orcxAtualizarVisibilidade==='function'){const _v=orcxAtualizarVisibilidade;orcxAtualizarVisibilidade=function(){const r=_v.apply(this,arguments);try{aviso();}catch(e){}return r;};}
+  const st=document.createElement('style');st.textContent=`
+    #oxe-aviso{background:#fef2f2;border:1.5px solid #fca5a5;color:#b91c1c;border-radius:8px;padding:8px 10px;font-size:.76rem;font-weight:700;margin:0 0 10px;line-height:1.45}
+    .orcx-bloco.oxe-falta{border-color:#f87171!important;box-shadow:0 0 0 2px #fee2e2}
+    .orcx-bloco.oxe-pisca{animation:oxePisca .4s ease 3}
+    @keyframes oxePisca{50%{box-shadow:0 0 0 5px #fca5a5}}`;
+  document.head.appendChild(st);
 })();
 </script>
 </body>
