@@ -34,7 +34,7 @@
      arquivo de propósito — ver _checarNovaVersaoSistema() mais abaixo, que lê só os
      primeiros KB do HTML publicado (sem baixar o arquivo de 2MB+ inteiro) pra comparar com
      este valor e avisar quem estiver com o navegador aberto que tem versão nova. -->
-<script>const APP_BUILD_VERSION='2026-11-30.16';</script>
+<script>const APP_BUILD_VERSION='2026-11-30.29';</script>
 <script>
 // ── Arquivos no Cloudinary com o NOME ORIGINAL (2026-10-27, a pedido do usuário: "ao baixar não
 // distorcer nem mudar o nome do arquivo") ──
@@ -5405,7 +5405,7 @@ select.fc{cursor:pointer}
   <!-- Body -->
   <div style="display:flex;flex:1;overflow:hidden">
     <!-- Sidebar -->
-    <div style="width:190px;flex-shrink:0;background:#f8fafc;border-right:1.5px solid var(--border);padding:12px 8px;display:flex;flex-direction:column;gap:4px;overflow-y:auto">
+    <div id="cfg-menu-side" style="width:190px;flex-shrink:0;background:#f8fafc;border-right:1.5px solid var(--border);padding:12px 8px;display:flex;flex-direction:column;gap:4px;overflow-y:auto">
       <button class="cfg-menu-btn active" data-sec="conta" onclick="setCfgSec('conta',this)">👤 Minha Conta</button>
       <button class="cfg-menu-btn admin-only" data-sec="email" onclick="setCfgSec('email',this)">📧 E-mail</button>
       <button class="cfg-menu-btn admin-only" data-sec="cloud" onclick="setCfgSec('cloud',this)">☁️ Cloudinary</button>
@@ -12446,6 +12446,19 @@ async function incluirVendaNaFinalizacao(os,pedidoId){
 // substitui o combo nativo (select ou input+datalist) usado pra escolher Categoria/Tipo do
 // Pedido em Editar Valores e Venda Manual. Guarda o valor de verdade num input escondido
 // (hiddenId) — todo código que já lia esse id continua funcionando sem mais nada mudar.
+function _renderCardPickerTipos(hiddenId,wrapId,valorAtual,marcaK){
+  const cats=marcaK?_catsDaMarca(marcaK):null;
+  let lista=cats?cats.concat(['OUTRO']):getTiposPedido().concat(['OUTRO']);
+  if(valorAtual&&!lista.includes(valorAtual))lista=[valorAtual].concat(lista);
+  _renderCardPicker(hiddenId,wrapId,lista,valorAtual);
+  const wrap=document.getElementById(wrapId);if(!wrap)return;
+  const porVal={};wrap.querySelectorAll('.rc').forEach(e=>{porVal[e.dataset.val]=e;});
+  const grupos=cats?[[(MARCAS_PEDIDO.find(m=>m.k===marcaK)||{}).nome||'',lista.filter(c=>c!=='OUTRO')],['',['OUTRO']]]:_tiposPedidoAgrupados(lista.filter(c=>c!=='OUTRO')).concat([['',['OUTRO']]]);
+  const frag=document.createDocumentFragment();
+  grupos.forEach(([g,ts])=>{if(!ts.length)return;if(g){const h=document.createElement('div');h.style.cssText='flex-basis:100%;font-size:.64rem;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:.06em;margin:4px 0 -2px';h.textContent=g;frag.appendChild(h);}
+    ts.forEach(t=>{const e=porVal[t];if(e){if(cats&&t!=='OUTRO'&&!cats.includes(t))e.title='Categoria antiga';frag.appendChild(e);}});});
+  wrap.innerHTML='';wrap.appendChild(frag);
+}
 function _renderCardPicker(hiddenId,wrapId,opcoes,valorAtual){
   const wrap=document.getElementById(wrapId),hidden=document.getElementById(hiddenId);
   if(!wrap||!hidden)return;
@@ -12458,6 +12471,7 @@ function _renderCardPicker(hiddenId,wrapId,opcoes,valorAtual){
 function _cardPickClick(hiddenId,wrapId,el){
   const hidden=document.getElementById(hiddenId);
   if(hidden)hidden.value=el.dataset.val;
+  if(hiddenId==='ev-categoria'){const oi=document.getElementById('ev-cat-outro');if(oi)oi.style.display=el.dataset.val==='OUTRO'?'':'none';}
   const wrap=document.getElementById(wrapId);
   if(wrap)wrap.querySelectorAll('.rc').forEach(e=>{
     const isSel=e===el;
@@ -12582,7 +12596,9 @@ async function editarValoresPedido(pedidoId){
   // melhor de mudar" — mesmo estilo .rc-row/.rc já usado no Tipo do Pedido da Emissão, ver
   // _renderCardPicker()). O input#ev-categoria continua existindo (escondido) só pra não
   // quebrar gi('ev-categoria') em salvarValoresPedido().
-  _renderCardPicker('ev-categoria','ev-categoria-wrap',getTiposPedido(),p.tipoPedido||'');
+  {const mk=_marcaPedidoDe(p);_renderCardPickerTipos('ev-categoria','ev-categoria-wrap',p.tipoPedido||'',mk==='OUTROS'?'':mk);
+   let oi=document.getElementById('ev-cat-outro');if(!oi){oi=document.createElement('input');oi.id='ev-cat-outro';oi.className='evx-in no-upper';oi.placeholder='OUTRO: descreva o que é *';oi.style.marginTop='8px';document.getElementById('ev-categoria-wrap').insertAdjacentElement('afterend',oi);}
+   oi.value=p.tipoPedidoOutro||'';oi.style.display=(p.tipoPedido==='OUTRO')?'':'none';}
   // Tipo do Pedido: texto livre se veio da planilha importada/venda manual — aqui "tipo"
   // historicamente guarda a categoria do produto pra esses registros específicos (ver
   // isComercialPedido()), cartões clicáveis (TC) se emitido pelo fluxo normal do sistema —
@@ -12682,6 +12698,7 @@ async function uploadEvPdf(input){
 async function salvarValoresPedido(){
   const p=pedidos.find(x=>x.id===_editValId);
   if(!p){toast('Pedido não encontrado','terr');return;}
+  if((document.getElementById('ev-categoria')?.value||'')==='OUTRO'&&!String(document.getElementById('ev-cat-outro')?.value||'').trim()){toast('Categoria OUTRO: descreva o que é','terr');return;}
   const _snapEv=_histSnapPedido(p); // Histórico de Pedidos (2026-09-24)
   // Pedido em PDF obrigatório (2026-08-28, a pedido do usuário: "sem ele não é possível
   // emitir um pedido") — mesma trava aplicada em TODAS as telas que gravam um pedido
@@ -12829,7 +12846,8 @@ async function salvarValoresPedido(){
   // Categoria agora é independente do Tipo (2026-07-22) — não sobrescreve mais uma a outra,
   // ver comentário em editarValoresPedido().
   const novaCategoria=gi('ev-categoria');
-  if(novaCategoria)p.tipoPedido=novaCategoria;
+  if(novaCategoria==='OUTRO'){const d=String(document.getElementById('ev-cat-outro')?.value||'').toUpperCase().trim();p.tipoPedidoOutro=d;}
+  if(novaCategoria){p.tipoPedido=novaCategoria;if(novaCategoria!=='OUTRO')delete p.tipoPedidoOutro;if(!p.marcaPedido){const mk=_marcaPedidoDe(p);if(mk!=='OUTROS')p.marcaPedido=mk;}}
   _histRegistrarEdicao(p,_snapEv,'valores');
   closeM('mo-ev');
   await savePedidoFS(p);
@@ -12875,7 +12893,7 @@ function abrirVendaManual(){
   }
   const dlVend=document.getElementById('vm-vend-list');
   if(dlVend)dlVend.innerHTML=getVendedores().map(v=>`<option value="${v}">`).join('');
-  _renderCardPicker('vm-cat','vm-cat-wrap',getTiposPedido(),'');
+  _renderCardPickerTipos('vm-cat','vm-cat-wrap','');
   _updVendaManualLiq();
   openM('mo-venda-manual');
 }
@@ -13178,14 +13196,14 @@ async function openEmissao(eid2){
       return null;
     }).filter(Boolean).sort((a,b)=>a.idx-b.idx);
     ed={tipo:p.tipo||_qualidadeTipoDefault(),resp:p.responsavel,cli:p.cliente,emails:[...(p.emails||[])],email_comprador:p.email_comprador||(p.emails||[])[0]||'',email_engenheiro:p.email_engenheiro||(p.emails||[])[1]||'',email_financeiro:p.email_financeiro||'',job:p.job,prazo:p.prazo,os:p.os,obs:p.obs,obsAba:{...(p.obsAba||{})},
-      etapa:p.etapa,tipoPedido:p.tipoPedido||'',vtotal:toFmtEd(v['Valor Bruto']||v['Valor Total']),vmed:toFmtEd(inst['Valor da Medição']),vart:toFmtEd(proj['Valor da ART']),vlaudo:toFmtEd(proj['Valor do Laudo Técnico']),
+      etapa:p.etapa,tipoPedido:p.tipoPedido||'',marcaPedido:p.marcaPedido||'',tipoPedidoOutro:p.tipoPedidoOutro||'',vtotal:toFmtEd(v['Valor Bruto']||v['Valor Total']),vmed:toFmtEd(inst['Valor da Medição']),vart:toFmtEd(proj['Valor da ART']),vlaudo:toFmtEd(proj['Valor do Laudo Técnico']),
       // i_tipo/medicao/f_tipo liam a chave errada (v['Instalação']/v['Medição Técnica']/
       // v['Frete'] nunca são gravadas — ver _buildPedidoBaseDoEd, que grava em
       // inst['Tipo de Instalação']/inst['Medição Técnica']/fr['Modalidade do Frete']) — sempre
       // caíam no valor-padrão, resetando pra "Não tem instalação"/"Não"/"Por nossa conta"
       // mesmo quando o pedido tinha instalação/medição/frete configurados diferente.
       i_tipo:inst['Tipo de Instalação']||'Não tem instalação',vinst:toFmtEd(inst['Valor da Instalação']),vmob:toFmtEd(inst['Valor da Mobilização']),vrem:toFmtEd(inst['Valor da Remoção']),remocao:inst['Valor da Remoção']?'Sim':'',
-      f_tipo:fr['Modalidade do Frete']||'Por nossa conta',fmod:v['Modalidade Logística']||'',vfrete:toFmtEd(fr['Valor do Frete']),frete_chumb:fr['Frete do Chumbador']||'',vfrete_chumb:fr['Valor do Frete do Chumbador']?toFmtEd(fr['Valor do Frete do Chumbador']):'',
+      f_tipo:fr['Modalidade do Frete']||'Por nossa conta',fmod:v['Modalidade Logística']||'',vfrete:toFmtEd(fr['Valor do Frete']),frete_chumb:fr['Frete do Chumbador']||'',frete_so_chumb:fr['Só Frete do Chumbador']==='Sim',vfrete_chumb:fr['Valor do Frete do Chumbador']?toFmtEd(fr['Valor do Frete do Chumbador']):'',
       // Modalidade das Elevações (2026-08-24) — pedidos salvos ANTES desta mudança não têm
       // v['Modalidade das Elevações'], só o Sim/Não antigo; como o valor sempre foi obrigatório
       // quando Sim (só existia "por conta da Granda" antes), reabrir um pedido antigo com
@@ -13435,6 +13453,7 @@ function _validarAbaRaw(id){
     // comissão — ver ed.tipo acima). Categoria já tinha o "*" visual desde sempre mas nunca
     // foi de fato bloqueada aqui — dava pra emitir pedido sem categoria nenhuma.
     if(!ed.tipoPedido)erros.push('Categoria de Pedido não selecionada');
+    else if(ed.tipoPedido==='OUTRO'&&!String(ed.tipoPedidoOutro||'').trim())erros.push('Categoria OUTRO: descreva o que é');
   }
   if(id==='valores'&&!_tipoDispensaValores(ed.tipo)){
     if(!ed.vtotal)erros.push('Valor total do pedido não informado');
@@ -13984,6 +14003,7 @@ const _EM_ZERAR={rc_inst:[['vinst','em-vi'],['vmob','em-vm'],['vrem','em-vr']],r
 function _emZerarOp(cls,val){
   const z=_EM_ZERAR[cls];if(!z)return;
   const zera=cls.indexOf('rc_')===0?val!=='Por nossa conta':val==='Não';if(!zera)return;
+  if(cls==='rc_frt'&&ed.frete_so_chumb)_emFreteSoChumb(false);
   let tinha=false;z.forEach(([k,id])=>{if(moneyToNum(ed[k]||'0')>0)tinha=true;ed[k]='';const el=document.getElementById(id);if(el)el.value='';});
   if(tinha&&cls.indexOf('rc_')===0)toast('Valor zerado: '+(cls==='rc_inst'?'instalação':cls==='rc_frt'?'frete':'elevações')+' '+(/cliente/.test(val)?'por conta do cliente':'não tem neste pedido'),'tinf');
   try{updLiq();}catch(e){}
@@ -14035,6 +14055,7 @@ function updCond(){
   const vsegR=document.getElementById('vseg-row');if(vsegR)vsegR.style.display=ed.iseg==='Sim'?'':'none';
   const chumbR=document.getElementById('chumb-row');if(chumbR)chumbR.style.display=ed.chumbador==='Sim'?'':'none';
   const frchR=document.getElementById('frchumb-row');if(frchR)frchR.style.display=ed.frete_chumb==='Sim'?'':'none';
+  if(ed.frete_chumb!=='Sim'&&ed.frete_so_chumb)_emFreteSoChumb(false);
   const cnpjArt=document.getElementById('fg-cnpj-art');if(cnpjArt)cnpjArt.style.display=ed.art==='Sim'?'block':'none';
   const vmedR=document.getElementById('vmed-row');if(vmedR)vmedR.style.display=ed.medicao==='Sim'?'':'none';
   const vartR=document.getElementById('vart-row');if(vartR)vartR.style.display=ed.art==='Sim'?'':'none';
@@ -14180,10 +14201,7 @@ function _renderStepBase(id){
       <div id="em-emails-sug-box"></div><datalist id="em-emails-sug"></datalist>
       <div class="fg"><label>5. Observações</label><textarea class="fc" id="em-obs">${ed.obs||''}</textarea></div>
       <div class="fg"><label>6. Categoria de Pedido <span class="r">*</span></label>
-        <select class="fc" id="em-tped" onchange="ed.tipoPedido=this.value">
-          <option value="">Selecione a categoria...</option>
-          ${getTiposPedido().map(t=>`<option ${ed.tipoPedido===t?'selected':''}>${t}</option>`).join('')}
-        </select>
+        <div id="em-tped-box">${_emCatHtml()}</div>
       </div>
     </div>`;
   }else if(id==='valores'){
@@ -14221,14 +14239,16 @@ function _renderStepBase(id){
             <div class="fg"><label>Modalidade Logística</label>
               <select class="fc" id="em-fm" onchange="ed.fmod=this.value;atualizaPrazo()"><option value="">Selecione...</option>${['Dedicado','Fracionado'].map(m=>`<option ${ed.fmod===m?'selected':''}>${m}</option>`).join('')}</select>
             </div>
-            <div class="fg"><label>Valor do Frete <span class="r">*</span></label><input class="fc" id="em-vf" value="${ed.vfrete||''}" placeholder="R$ 0,00" oninput="fmtMoney(this);updLiq();_checarValorPdf(this,'vfrete','DE FRETE')"></div>
+            <div class="fg"><label>Valor do Frete <span class="r">*</span></label><input class="fc" id="em-vf" value="${ed.vfrete||''}" placeholder="R$ 0,00" ${_emSoChumb()?'readonly style="background:#f1f5f9" title="Igual ao frete do chumbador (só tem frete do chumbador)"':''} oninput="fmtMoney(this);updLiq();_checarValorPdf(this,'vfrete','DE FRETE')"></div>
           </div>
           <div class="fg"><label>Tem frete para chumbador? <span class="r">*</span></label>
             <div class="tg-grp">${rTG('tg_frchumb','Sim','Sim',ed.frete_chumb,true)}${rTG('tg_frchumb','Não','Não',ed.frete_chumb,false)}</div>
           </div>
           <div id="frchumb-row" style="display:${ed.frete_chumb==='Sim'?'':'none'}">
-            <div class="fg"><label>Valor do frete do chumbador <span class="r">*</span></label><input class="fc" id="em-vfch" value="${ed.vfrete_chumb||''}" placeholder="R$ 0,00" oninput="fmtMoney(this);ed.vfrete_chumb=this.value">
+            <div class="fg"><label>Valor do frete do chumbador <span class="r">*</span></label><input class="fc" id="em-vfch" value="${ed.vfrete_chumb||''}" placeholder="R$ 0,00" oninput="fmtMoney(this);ed.vfrete_chumb=this.value;_emSoChumbSync()">
               <div style="font-size:.7rem;color:var(--ink4);margin-top:4px">🔩 Quanto do Valor do Frete acima é da entrega do chumbador (vai separado, antes da obra). Não soma de novo no pedido — só separa o budget do Planejamento.</div>
+              <label style="display:flex;align-items:center;gap:8px;margin-top:10px;padding:8px 12px;border:1.5px solid ${_emSoChumb()?'#00bac7':'#e5e7eb'};background:${_emSoChumb()?'#f0fdfe':'#fff'};border-radius:10px;cursor:pointer;font-size:.78rem;font-weight:600;color:#0f172a" id="em-frch-so-lb"><input type="checkbox" id="em-frch-so" ${_emSoChumb()?'checked':''} onchange="_emFreteSoChumb(this.checked)" style="width:16px;height:16px"> Só tem frete do chumbador (não tem frete da obra)</label>
+              <div style="font-size:.68rem;color:var(--ink4);margin-top:3px">Marcando, o Valor do Frete fica igual ao do chumbador e todo o frete vai pro pedido do chumbador.</div>
             </div>
           </div>
         </div>
@@ -16246,7 +16266,7 @@ function _buildPedidoBaseDoEd(){
   const fr={};
   if(ed.f_tipo)fr['Modalidade do Frete']=ed.f_tipo;
   if(ed.vfrete&&_emOpValendo('frete'))fr['Valor do Frete']=fmtV(moneyToNum(ed.vfrete));
-  if(ed.f_tipo==='Por nossa conta'&&ed.frete_chumb){fr['Frete do Chumbador']=ed.frete_chumb;if(ed.frete_chumb==='Sim'&&ed.vfrete_chumb)fr['Valor do Frete do Chumbador']=fmtV(moneyToNum(ed.vfrete_chumb));}
+  if(ed.f_tipo==='Por nossa conta'&&ed.frete_chumb){fr['Frete do Chumbador']=ed.frete_chumb;if(ed.frete_chumb==='Sim'&&ed.vfrete_chumb)fr['Valor do Frete do Chumbador']=fmtV(moneyToNum(ed.vfrete_chumb));if(ed.frete_chumb==='Sim'&&_emSoChumb())fr['Só Frete do Chumbador']='Sim';}
   if(ed.fmod)fr['Modalidade Logística']=ed.fmod;
   const fend=[ed.fcep?'CEP '+ed.fcep:'',ed.flog,ed.fnum_e,ed.fcomp,ed.fbairro,[ed.fcidade,ed.fuf].filter(Boolean).join('/')].filter(Boolean).join(', ');
   if(fend)fr['Endereço de Entrega']=fend;
@@ -16267,7 +16287,7 @@ function _buildPedidoBaseDoEd(){
   // emitidos ao mesmo tempo sem OS digitada, os dois calculariam o MESMO número (mesma
   // contagem local de pedidos carregados), gerando OS duplicada. salvarRascunhoConselho()
   // NÃO passa por essa validação — um rascunho pode ficar com os:'' até ser completado.
-  const p={id:editing||uid(),os:ed.os,tipo:ed.tipo,tipoPedido:ed.tipoPedido||'',responsavel:ed.resp,
+  const p={id:editing||uid(),os:ed.os,tipo:ed.tipo,tipoPedido:ed.tipoPedido||'',marcaPedido:ed.marcaPedido||'',tipoPedidoOutro:ed.tipoPedido==='OUTRO'?(ed.tipoPedidoOutro||''):'',responsavel:ed.resp,
     cliente:ed.cli,nomeFantasia:ed.fantasia||'',emails:[ed.email_comprador,ed.email_engenheiro].filter(Boolean),email_comprador:ed.email_comprador||'',email_engenheiro:ed.email_engenheiro||'',email_financeiro:ed.email_financeiro||'',job:ed.job,prazo:ed.prazo,
     // emissaoEm (2026-08-28, a pedido do usuário: "a emissao so é considerada no dia e
     // hora que apertou o botao emitir este pedido") — antes era carimbado já na 1ª vez
@@ -16680,6 +16700,7 @@ async function submit(){
   // Categoria de Pedido (campo 8, ed.tipoPedido) ≠ Tipo do Pedido (campo 1, ed.tipo, já
   // validado acima) — ver mesma nota em validarAba().
   if(!ed.tipoPedido)erros.push({msg:'Categoria de Pedido não selecionada',aba:idxDados,label:'Dados Gerais'});
+  else if(ed.tipoPedido==='OUTRO'&&!String(ed.tipoPedidoOutro||'').trim())erros.push({msg:'Categoria OUTRO: descreva o que é',aba:idxDados,label:'Dados Gerais'});
   // OS duplicado (2026-07-22) — só valida se for pedido novo OU se o OS mudou em relação ao
   // que já estava salvo (reabrir o mesmo pedido pra editar sem trocar o OS nunca deve travar
   // aqui, mesmo que esse OS já bata com uma linha da planilha — isso é esperado, ver
@@ -18624,17 +18645,74 @@ function getTiposPedido(){
   ];
 }
 
+// (2026-11-30, pedido do Guilherme: "organizar essas categorias pq virou uma zona") — as categorias de pedido
+// aparecem AGRUPADAS por família e em ordem alfabética dentro de cada grupo, em todo lugar que se escolhe categoria.
+// Só muda a exibição: o nome gravado no pedido continua exatamente o mesmo (não quebra Faturamento por Cliente etc.).
+// Categoria nova cadastrada cai sozinha no grupo certo pelo nome; se não casar com nenhum, vai pra "Outros".
+// (2026-11-30, pedido do Guilherme) Categoria de Pedido POR MARCA: BK, Bob's e Popeyes têm lista fechada própria
+// + "OUTRO" (aí o vendedor descreve o que é, em p.tipoPedidoOutro). Demais clientes seguem com a lista cadastrada
+// (getTiposPedido) + OUTRO. p.tipoPedido continua sendo o texto da categoria — tudo que já lê esse campo
+// (Faturamento por Cliente, gráficos, CMV, regras de tarefa) segue funcionando; pedido antigo não é renomeado.
+// p.marcaPedido guarda a marca escolhida (BK/BOBS/PLK/OUTROS). Marca é sugerida pelo Cliente/Fantasia/JOB.
+const MARCAS_PEDIDO=[
+  {k:'BK',nome:'Burger King',re:/BURGER|\bBK\b|ESTRADA DO MONTEIRO/,cats:['LOJA NOVA ZAMP','LOJA NOVA FRANQUEADO','LOJA REFORMA BK É FOGO','MANUTENÇÃO']},
+  {k:'BOBS',nome:"Bob's",re:/BOB'?S\b|\bBOBS/,cats:['LOJA SHOPPING','LOJA DRIVE','QUIOSQUE BASIC','QUIOSQUE STANDARD']},
+  {k:'PLK',nome:'Popeyes',re:/POPEYE|\bPLK\b/,cats:['LOJA SHOPPING']},
+];
+function _marcaPedidoDetectar(...txts){const t=txts.map(x=>String(x||'').toUpperCase()).join(' ');const m=MARCAS_PEDIDO.find(m=>m.re.test(t));return m?m.k:'OUTROS';}
+function _marcaPedidoDe(p){return(p&&p.marcaPedido)||_marcaPedidoDetectar(p&&p.cliente,p&&p.nomeFantasia,p&&p.job);}
+function _catsDaMarca(k){const m=MARCAS_PEDIDO.find(m=>m.k===k);return m?m.cats.slice():null;}
+// Texto da categoria pra mostrar (OUTRO vira "OUTRO — descrição")
+function _catPedidoTxt(p){const c=(p&&p.tipoPedido)||'';return c==='OUTRO'&&p.tipoPedidoOutro?'OUTRO — '+p.tipoPedidoOutro:c;}
+// Todas as categorias que existem (lista cadastrada + listas das marcas + OUTRO) — pra filtros/regras
+function _todasCategoriasPedido(){const set=new Set(getTiposPedido());MARCAS_PEDIDO.forEach(m=>m.cats.forEach(c=>set.add(c)));set.add('OUTRO');return[...set];}
+function _emCatEsc(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');}
+function _emCatHtml(){
+  if(!ed.marcaPedido)ed.marcaPedido=_marcaPedidoDetectar(ed.cli,ed.fantasia,ed.job,document.getElementById('em-job')?.value);
+  const mk=ed.marcaPedido,cats=_catsDaMarca(mk),at=ed.tipoPedido||'';
+  const pills=[...MARCAS_PEDIDO.map(m=>[m.k,m.nome]),['OUTROS','Outros clientes']].map(([k,n])=>`<button type="button" onclick="_emCatMarca('${k}')" style="border:1.5px solid ${mk===k?'#243e80':'#e5e7eb'};background:${mk===k?'#243e80':'#fff'};color:${mk===k?'#fff':'#374151'};border-radius:999px;padding:6px 14px;font-size:.76rem;font-weight:700;cursor:pointer">${n}</button>`).join('');
+  let opts;
+  if(cats){const lst=cats.concat(['OUTRO']);if(at&&!lst.includes(at))lst.unshift(at);
+    opts=lst.map(c=>`<option value="${_emCatEsc(c)}" ${at===c?'selected':''}>${c==='OUTRO'?'OUTRO (descrever)':_emCatEsc(c)}${cats.includes(c)||c==='OUTRO'?'':' (antiga)'}</option>`).join('');}
+  else opts=_tiposPedidoOptions(at)+`<option value="OUTRO" ${at==='OUTRO'?'selected':''}>OUTRO (descrever)</option>`;
+  return`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${pills}</div>
+    <select class="fc" id="em-tped" onchange="ed.tipoPedido=this.value;_emCatRender()"><option value="">Selecione a categoria...</option>${opts}</select>
+    ${at==='OUTRO'?`<input class="fc" id="em-tped-outro" style="margin-top:6px" placeholder="O que é? Descreva a categoria *" value="${_emCatEsc(ed.tipoPedidoOutro||'')}" oninput="ed.tipoPedidoOutro=this.value.toUpperCase().trim()">`:''}`;
+}
+function _emCatRender(){const b=document.getElementById('em-tped-box');if(b)b.innerHTML=_emCatHtml();}
+function _emCatMarca(k){ed.marcaPedido=k;const c=_catsDaMarca(k);if(ed.tipoPedido&&ed.tipoPedido!=='OUTRO'&&!(c?c:getTiposPedido()).includes(ed.tipoPedido))ed.tipoPedido='';_emCatRender();}
+
+const TIPOS_PEDIDO_GRUPOS=[
+  ['🏪 Quiosques',t=>/^QUIOSQUE/.test(t)],
+  ['🏬 Lojas',t=>/^LOJA|SHOPPING|H[IÍ]BRID/.test(t)],
+  ['🚗 Concessionárias',t=>/CONCESSION/.test(t)],
+  ['🪧 Totens e fachada',t=>/TOTEM|LETRA|EXTERNO|PAIN[EÉ]IS|LONA|FACHADA/.test(t)],
+  ['🛋 Itens internos',t=>/BK [EÉ] FOGO|COROA|BALC[AÃ]O|INTERNO/.test(t)],
+  ['🔧 Manutenção e reforma',t=>/MANUTEN|REFORMA|RETROFIT/.test(t)],
+];
+function _tiposPedidoAgrupados(lista){
+  const tipos=(lista||getTiposPedido()).slice(),grupos=TIPOS_PEDIDO_GRUPOS.map(g=>[g[0],[]]),outros=[];
+  tipos.forEach(t=>{const T=String(t).toUpperCase();const i=TIPOS_PEDIDO_GRUPOS.findIndex(g=>g[1](T));(i>=0?grupos[i][1]:outros).push(t);});
+  if(outros.length)grupos.push(['📦 Outros',outros]);
+  grupos.forEach(g=>g[1].sort((a,b)=>String(a).localeCompare(String(b),'pt-BR')));
+  return grupos.filter(g=>g[1].length);
+}
+function _tiposPedidoOptions(atual){
+  const esc=v=>String(v).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+  return _tiposPedidoAgrupados().map(([g,ts])=>`<optgroup label="${esc(g)}">${ts.map(t=>`<option value="${esc(t)}" ${atual===t?'selected':''}>${esc(t)}</option>`).join('')}</optgroup>`).join('');
+}
+
 function renderTiposPedido(){
   const el=document.getElementById('cfg-tipos-list');if(!el)return;
   const tipos=getTiposPedido();
   if(!tipos.length){el.innerHTML='<p style="font-size:.75rem;color:var(--ink4)">Nenhuma categoria cadastrada.</p>';return;}
-  el.innerHTML=tipos.map(t=>{
+  el.innerHTML=_tiposPedidoAgrupados(tipos).map(([g,ts])=>`<div style="flex-basis:100%;font-size:.66rem;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:.06em;margin:6px 0 0">${g} <span style="color:#94a3b8;font-weight:600">· ${ts.length}</span></div>`+ts.map(t=>{
     const tEsc=t.replace(/'/g,"\\'");
     return `<span style="display:inline-flex;align-items:center;gap:6px;background:#f1f5f9;border:1.5px solid #e5e7eb;border-radius:20px;padding:6px 8px 6px 14px;font-size:.78rem;font-weight:600;color:#374151">
       ${t}
       <button onclick="removeTipoPedido('${tEsc}')" title="Remover" style="background:#fff;border:1px solid #e5e7eb;border-radius:50%;width:18px;height:18px;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:.65rem;color:#dc2626;padding:0;line-height:1">✕</button>
     </span>`;
-  }).join('');
+  }).join('')).join('');
 }
 
 function addTipoPedido(){
@@ -28527,7 +28605,7 @@ function renderRegrasTarefasAuto(){
   const selTipo=document.getElementById('cfg-regra-tipo');
   if(selTipo)selTipo.innerHTML='<option value="">Qualquer</option>'+Object.keys(TC).map(t=>`<option value="${t}">${t}</option>`).join('');
   const selCat=document.getElementById('cfg-regra-categoria');
-  if(selCat)selCat.innerHTML='<option value="">Qualquer</option>'+getTiposPedido().map(c=>`<option value="${c}">${c}</option>`).join('');
+  if(selCat)selCat.innerHTML='<option value="">Qualquer</option>'+_tiposPedidoAgrupados(_todasCategoriasPedido()).map(([g,ts])=>`<optgroup label="${g}">${ts.map(c=>`<option value="${_emCatEsc(c)}">${_emCatEsc(c)}</option>`).join('')}</optgroup>`).join('');
   const selResp=document.getElementById('cfg-regra-responsavel');
   if(selResp)selResp.innerHTML='<option value="">Sem responsável definido</option>'+getNomesUsuarios().map(n=>`<option value="${n}">${n}</option>`).join('');
   const el=document.getElementById('cfg-regras-tarefas-list');if(!el)return;
@@ -42589,7 +42667,13 @@ let _lpGrupoFiltro='';
 let _lpUltimoComentadoId='';
 let _lpGruposAbertos={atrasado:true,risco:true,incompleto:true,emdia:false,concluido:false};
 let _lpPainelTopo='';
-function lpSetGrupoFiltro(g){_lpGrupoFiltro=_lpGrupoFiltro===g?'':g;if(_lpGrupoFiltro)_lpGruposAbertos[g]=true;lpRenderAtivo();}
+// (2026-11-30, pedido do Guilherme) "Atrasados de fato": prazo final já VENCEU e ainda tem etapa NÃO concluída
+// (fica de fora quem só vai atrasar e quem já fez todas as etapas e está só aguardando finalização).
+function _lpAtrasadoDeFato(x,hoje){
+  if(!x||!x.ok||x.concluido)return false;const s=x._grp||_lpGrupoDe(x,hoje);if(!s||!s.passou)return false;
+  const o=_lpOnde(x,hoje);return!!(o&&o.idx>=0);
+}
+function lpSetGrupoFiltro(g){_lpGrupoFiltro=_lpGrupoFiltro===g?'':g;if(_lpGrupoFiltro&&g!=='atrfato')_lpGruposAbertos[g]=true;lpRenderAtivo();}
 function lpToggleGrupo(g){_lpGruposAbertos[g]=!_lpGruposAbertos[g];lpRenderAtivo();}
 function lpTogglePainelTopo(k){_lpPainelTopo=_lpPainelTopo===k?'':k;lpRenderAtivo();}
 function _lpDuTxt(n){return n+' '+(n===1?'dia útil':'dias úteis');}
@@ -42607,13 +42691,14 @@ function _lpTopoCompactoHtml(infos,hoje,ex){
   // aviso vermelho") — topo enxuto: UMA linha de resumo clicável (filtra a lista) + UMA linha de painéis
   // neutros. Cor só no número/bolinha. Os painéis abrem igual antes (mesmos cálculos, nada gravado).
   const c={atrasado:0,risco:0,emdia:0,passou:0,vai:0,concluido:0,incompleto:0};
-  infos.forEach(x=>{const s=_lpGrupoDe(x,hoje);c[s.g]++;if(s.passou)c.passou++;if(s.vai)c.vai++;});
+  let nFato=0;infos.forEach(x=>{const s=_lpGrupoDe(x,hoje);c[s.g]++;if(s.passou)c.passou++;if(s.vai)c.vai++;x._grp=s;if(_lpAtrasadoDeFato(x,hoje))nFato++;});
   const ativos=c.atrasado+c.risco+c.emdia;
   const seg=(g,n,lbl,cor,tit)=>`<button type="button" class="lpx-sum-i${_lpGrupoFiltro===g?' on':''}" onclick="lpSetGrupoFiltro('${g}')" title="${_plEsc(tit||'Mostrar só estes pedidos')}"><i style="background:${cor}"></i><b>${n}</b> ${lbl}</button>`;
   const titAtr=[c.passou?`${c.passou} ${_plural(c.passou,'já venceu','já venceram')}`:'',c.vai?`${c.vai} com etapa atrasada que ameaça o prazo final`:''].filter(Boolean).join(' · ')||'Nenhum';
   let h=`<div class="lpx-sum">`
     +`<button type="button" class="lpx-sum-i${!_lpGrupoFiltro?' on':''}" onclick="_lpGrupoFiltro='';lpRenderAtivo()" title="Mostrar todos"><b>${ativos}</b> em andamento</button>`
     +seg('atrasado',c.atrasado,'com atraso','#ef4444',titAtr)
+    +seg('atrfato',nFato,'atrasados de fato','#991b1b','Prazo final já venceu e ainda tem etapa não concluída (não conta quem só vai atrasar nem quem já terminou tudo e só falta finalizar)')
     +(c.risco?seg('risco',c.risco,'em risco','#f59e0b'):'')
     +seg('emdia',c.emdia,'em dia','#22c55e')
     +(c.concluido?seg('concluido',c.concluido,_plural(c.concluido,'concluído','concluídos'),'#94a3b8'):'')
@@ -42680,7 +42765,8 @@ function _lpCompactaHtmlV2(infos,hoje){
   const _pzDe=x=>(x.ok?x.calc.prazoIso:_normPrazoIso(x.p.prazo))||'9999-99-99';
   let todos=infos.slice();
   todos.forEach(x=>{x._grp=_lpGrupoDe(x,hoje);});
-  if(_lpGrupoFiltro)todos=todos.filter(x=>x._grp&&x._grp.g===_lpGrupoFiltro);
+  if(_lpGrupoFiltro==='atrfato')todos=todos.filter(x=>_lpAtrasadoDeFato(x,hoje));
+  else if(_lpGrupoFiltro)todos=todos.filter(x=>x._grp&&x._grp.g===_lpGrupoFiltro);
   todos.sort((a,b)=>_pzDe(a).localeCompare(_pzDe(b))||String(a.p.os||'').localeCompare(String(b.p.os||''),'pt-BR',{numeric:true}));
   const grupos={todos};
   const defs=[['todos','']];
@@ -51819,6 +51905,25 @@ function _chumbAtualizarTelas(pid){
 // vendido pra frete de chumbador e o budget é 30% menos igual a regra pros demais"). O valor é uma
 // PARTE do Valor do Frete do pedido (não soma de novo no bruto/líquido): no Planejamento o frete do
 // pedido principal fica com (frete − frete do chumbador) e o pedido do chumbador com o resto.
+// (2026-11-30, pedido do Guilherme) "Só tem frete do chumbador": pedido sem frete da obra, só a entrega do
+// chumbador. Valor do Frete = valor do chumbador (travado), então o pedido principal fica com frete 0 no
+// Planejamento e o pedido do chumbador com tudo — mesma conta de sempre (frete − frete do chumbador).
+function _emSoChumb(){
+  if(typeof ed==='undefined'||!ed||ed.frete_chumb!=='Sim')return false;
+  if(ed.frete_so_chumb===undefined){const a=moneyToNum(ed.vfrete||'0')||0,b=moneyToNum(ed.vfrete_chumb||'0')||0;return a>0&&Math.abs(a-b)<0.005;}
+  return !!ed.frete_so_chumb;
+}
+function _emSoChumbSync(){
+  if(!_emSoChumb())return;const a=document.getElementById('em-vfch'),vf=document.getElementById('em-vf');
+  if(a&&vf){vf.value=a.value;ed.vfrete=a.value;try{updLiq();}catch(e){}}
+}
+function _emFreteSoChumb(on){
+  ed.frete_so_chumb=!!on;const vf=document.getElementById('em-vf');
+  if(vf){vf.readOnly=!!on;vf.style.background=on?'#f1f5f9':'';}
+  const lb=document.getElementById('em-frch-so-lb');if(lb){lb.style.borderColor=on?'#00bac7':'#e5e7eb';lb.style.background=on?'#f0fdfe':'#fff';}
+  const ck=document.getElementById('em-frch-so');if(ck)ck.checked=!!on;
+  if(on)_emSoChumbSync();
+}
 function _chumbFreteVendido(pai){
   const fr=(pai&&pai.frete)||{};
   if(fr['Frete do Chumbador']!=='Sim')return 0;
@@ -53050,7 +53155,7 @@ function _histSnapPedido(p){
   const v=p.valores||{};
   return{
     'Cliente':p.cliente||'','OS':p.os||'','JOB':p.job||'','Prazo':p.prazo||'','Vendedor':p.responsavel||'',
-    'Tipo':p.tipo||'','Categoria':p.tipoPedido||'','Mês da venda':p.mesVendaOverride?String(p.mesVendaOverride):'',
+    'Tipo':p.tipo||'','Marca':(()=>{try{const k=_marcaPedidoDe(p);return(MARCAS_PEDIDO.find(m=>m.k===k)||{nome:'Outros'}).nome;}catch(e){return'';}})(),'Categoria':_catPedidoTxt(p),'Mês da venda':p.mesVendaOverride?String(p.mesVendaOverride):'',
     'Valor bruto':v['Valor Bruto']||v['Valor Total']||'','Valor líquido':v['Valor Líquido do Pedido']||'',
     'Condições de pagamento':JSON.stringify(p.pagamento||{}),
     'Operacionais':JSON.stringify([p.instalacao||{},p.frete||{},p.projetos||{},v['Valor das Elevações']||''])
@@ -74035,6 +74140,13 @@ const ORC12_SEED={
     _O12(1062,'L*A*2',7.5,'chapa','m²','ACM 3 mm — 2 faces (1,5 × 5 m)','área × 2 faces'),
     _O12(1525,'A*(L+1)*2',33,'rolo','m','Fita VHB 4910 15 mm (rolo 33 m)','altura × (largura + 1) × 2 faces'),
     _O12(2094,'al*aa*2',1,'m²','m²','Adesivo impresso (m²)','área do adesivo × 2 faces')]},
+  // (2026-11-30, Clabonde) Revestimento em ACM 4 mm — categoria própria "Revestimento em ACM" no orçamento e no CRM.
+  // Mesmo padrão do revestimento do totem: chapa pela área (com retorno nas bordas, se tiver) + fita VHB em faixas a cada 1 m.
+  pl_revest_acm4:{nome:'Revestimento em ACM 4 mm',grupo:'revestimento',descricao:'Revestimento em ACM 4 mm fixado com fita dupla face VHB',
+    rotL:'Largura do revestimento',rotA:'Altura do revestimento',dicaLA:'Medidas da área a revestir.',
+    campos:[{k:'acm',rot:'ACM 4 mm',tipo:'acm4',teste:1063},{k:'rt',rot:'Retorno (dobra) nas bordas — m',padrao:0,dica:'Deixe 0 se o ACM não dobra nas bordas.',teste:0.05}],itens:[
+    _O12(1063,'(L+2*rt)*(A+2*rt)',7.5,'chapa','m²','ACM 4 mm (1,5 × 5 m)','(largura + 2 retornos) × (altura + 2 retornos)',{acmVar:true}),
+    _O12(1525,'A*(L+1)',33,'rolo','m','Fita VHB 4910 15 mm (rolo 33 m)','altura × (largura + 1) — faixas a cada 1 m')]},
   pl_neon:{nome:'Letreiro em neon de LED sobre acrílico',descricao:'Letreiro em neon flexível de LED aplicado sobre placa de acrílico leitoso',
     rotL:'Largura do acrílico',rotA:'Altura do acrílico',campos:[{k:'nl',rot:'Comprimento do neon — m',obrig:true,dica:'Perímetro do desenho (CorelDRAW).',teste:5.17}],itens:[
     _O12(1103,'L*A',2,'chapa','m²','Acrílico leitoso 3 mm (1 × 2 m)','área'),
@@ -74049,7 +74161,7 @@ Object.keys(ORC12_SEED).forEach(id=>{const r=ORC12_SEED[id];ORC8_SEED[id]=Object
 // ── Formulário (🧩 Configurado): rótulos das medidas + campos extras ─────────────────────────────
 function _orc12CamposHtml(rc,vars){
   const cs=rc.campos||[];if(!cs.length)return'';vars=vars||{};
-  return`<div class="orcx-campos" style="margin-top:10px">${cs.map(c=>_orcxCampo(_orcxEsc(c.rot)+(c.obrig?' *':''),
+  return`<div class="orcx-campos" style="margin-top:10px">${cs.map(c=>c.tipo==='acm4'?_orcAcm4CampoHtml(c,vars):_orcxCampo(_orcxEsc(c.rot)+(c.obrig?' *':''),
     `<input class="fc no-upper" type="number" min="0" step="0.01" placeholder="${c.padrao!=null?_orc2Qtd(c.padrao,2):'0,00'}" value="${_orcxEsc(vars[c.k]==null?'':vars[c.k])}" oninput="orc12Var('${c.k}',this.value)">`,c.dica?_orcxEsc(c.dica):'')).join('')}</div>`;
 }
 {const _f=_orc8HtmlForm;_orc8HtmlForm=function(cat){
@@ -84299,7 +84411,7 @@ if(window.__GCORE_PORTAL){if(document.readyState==='loading')document.addEventLi
 .chx-n{display:inline-block;background:#e2e8f0;color:#0f172a;border-radius:20px;padding:0 7px;font-size:.68rem;font-weight:800;margin-left:3px}
 .chx-n.al{background:#e91e63;color:#fff}
 .chx-t{width:100%;border-collapse:collapse;font-size:.82rem;table-layout:fixed;background:#fff}
-.chx-t td{padding:10px;vertical-align:middle;color:#1e293b;border-bottom:1px solid #eef2f7}
+.chx-t td{padding:10px;vertical-align:middle;color:#1e293b;border-bottom:1px solid #eef2f7;white-space:normal;overflow-wrap:break-word}
 .chx-tr{cursor:pointer}
 .chx-tr:hover{background:#f1f7ff}
 .chx-tr.chx-acao{background:#fffbeb}
@@ -84307,7 +84419,8 @@ if(window.__GCORE_PORTAL){if(document.readyState==='loading')document.addEventLi
 .chx-num{font-weight:800;color:#0f172a;white-space:nowrap}
 .chx-1l{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .chx-nw{white-space:nowrap}
-.chx-sub{font-size:.7rem;color:#64748b;line-height:1.35}
+.chx-sub{font-size:.7rem;color:#64748b;line-height:1.35;white-space:normal;overflow-wrap:break-word}
+.chx-nb{white-space:nowrap}
 .chx-mut{color:#64748b}
 .chx-pill{display:inline-block;font-size:.72rem;font-weight:700;padding:2px 10px;border-radius:20px;white-space:nowrap}
 .chx-acao-tag{display:inline-block;font-size:.72rem;font-weight:800;color:#92400e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
@@ -84641,7 +84754,7 @@ function _chRender(soLista){
     const extra=c.pedidoPrazo?`<div class="chx-sub" style="color:#c2410c">⏳ Pediu mais prazo: até ${fmtD(c.pedidoPrazo.novo)}</div>`:prorr;
     let prazoCol,sitCol,ultCol;
     if(enc){
-      prazoCol=`<span class="chx-mut">${fmtD(String(c.encerradoEm||'').slice(0,10))}</span>${c.resolvidoNoPrazo===false?`<div class="chx-sub" style="color:#b91c1c">🔴 resolvido com ${duTxt(c.diasAtrasoResolucao||0)} de atraso</div>`:''}${prorr}`;
+      prazoCol=`<span class="chx-mut">${fmtD(String(c.encerradoEm||'').slice(0,10))}</span>${c.resolvidoNoPrazo===false?`<div class="chx-sub" style="color:#b91c1c">🔴 resolvido com <span class="chx-nb">${duTxt(c.diasAtrasoResolucao||0)}</span> de atraso</div>`:''}${prorr}`;
       const av=c.avaliacao&&CH_AVAL[c.avaliacao.nota];
       sitCol=_chPill(s.txt,s.cor,s.bg);ultCol=av?_chPill(av.l,av.cor,av.bg):(c.encerradoTipo==='SEM_NECESSIDADE'?'<span class="chx-sub">Não precisou mais</span>':'');
     }else{
@@ -85771,6 +85884,12 @@ function perfSetDias(n){_perfDias=n;perfRenderPainel();}
 .rsx-x{background:none;border:none;cursor:pointer;font-size:.85rem;padding:2px 4px;opacity:.6}.rsx-x:hover{opacity:1}
 .rsx-h{font-size:.74rem;color:#334155;padding:4px 0;border-bottom:1px solid #f8fafc}.rsx-h span{display:block;font-size:.66rem;color:#94a3b8}
 @media(max-width:640px){.rsx-dl{grid-template-columns:1fr}}
+.rsx-st{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:10px 14px;margin:4px 0 10px}
+.rsx-st-l{display:flex;flex-direction:column;gap:4px;min-width:0}
+.rsx-st-r{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.8rem}
+.rsx-st-r>span:first-child{font-size:.7rem;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:.04em}
+.rsx-just{font-size:.76rem;color:#334155}
+.rsx-just-falta{font-size:.76rem;color:#b91c1c;font-weight:700}
 .rsx-intro{background:#f8fafc;border:1px solid #e2e8f0;border-left:3px solid #101B3D;border-radius:10px;padding:10px 14px;font-size:.74rem;color:#475569;line-height:1.5;margin-bottom:14px}
 </style>
 <script>
@@ -85802,6 +85921,19 @@ const RS_MOTIVOS=['Nova demanda / Projeto','Aumento de quadro','Substituição p
 const RS_SUBST='Substituição por desligamento';
 const RS_CONTRATO=['CLT','Estágio','Jovem Aprendiz','Temporário','PJ'];
 const RS_ORIGENS=['Indicação','Site / redes sociais','LinkedIn','Indeed / sites de vaga','Banco de currículos','Agência / SINE','Outro'];
+// Status da VAGA (posição) — definido pelo RH, independente de candidato (2026-11-30, pedido do Clabonde).
+const RS_STATUS=[
+  {k:'ABERTA',l:'Aberta',cor:'#b45309',bg:'#fef3c7'},
+  {k:'TRIAGEM',l:'Em triagem',cor:'#475569',bg:'#e2e8f0'},
+  {k:'ENT_RH',l:'Entrevista RH',cor:'#1d4ed8',bg:'#dbeafe'},
+  {k:'ENT_GESTOR',l:'Entrevista gestor',cor:'#0369a1',bg:'#e0f2fe'},
+  {k:'TESTE',l:'Teste',cor:'#6d28d9',bg:'#ede9fe'},
+  {k:'AG_APROV',l:'Aguardando aprovação',cor:'#c2410c',bg:'#ffedd5'},
+  {k:'APROVADO',l:'Aprovado',cor:'#7c3aed',bg:'#f3e8ff'},
+  {k:'CONTRATADO',l:'Contratado',cor:'#15803d',bg:'#dcfce7'},
+  {k:'ENCERRADA',l:'Encerrada',cor:'#64748b',bg:'#e2e8f0'}];
+// Toda vaga ainda sem contratação precisa dizer por que continua aberta.
+const RS_JUSTIF=['Baixo volume de candidatos','Perfil muito específico','Pretensão salarial','Falta de candidatos qualificados','Gestor demorando para retornar','Candidato desistiu','Processo aguardando aprovação','Outro'];
 const RS_SOLIC_DOC='rhVagasSolic';
 const RS_MAX_MB=10;
 let _rsVagas={};            // id -> vaga (coleção rhVagas, só RH)
@@ -85863,11 +85995,17 @@ function _rsContratacoes(v){return(v.candidatos||[]).filter(c=>c.etapa==='CONTRA
 function _rsQtd(v){return Math.max(1,parseInt(v.qtd,10)||1);}
 function _rsFechadaEm(v){const c=_rsContratacoes(v);return c.length>=_rsQtd(v)?c[_rsQtd(v)-1].contratadoEm:null;}
 function _rsSituacao(v){
-  if(v.cancelada)return{k:'cancelada',l:'Cancelada',cor:'#64748b',bg:'#e2e8f0'};
+  if(v.cancelada)return{k:'cancelada',l:'Encerrada',cor:'#64748b',bg:'#e2e8f0'};
   if(_rsFechadaEm(v))return{k:'preenchida',l:'Preenchida',cor:'#15803d',bg:'#dcfce7'};
   if((v.candidatos||[]).length)return{k:'selecao',l:'Em seleção',cor:'#1d4ed8',bg:'#dbeafe'};
   return{k:'aberta',l:'Aberta — sem candidatos',cor:'#b45309',bg:'#fef3c7'};
 }
+const _rsStInfo=k=>RS_STATUS.find(x=>x.k===k)||RS_STATUS[0];
+function _rsStatusK(v){if(v&&v.status&&RS_STATUS.some(x=>x.k===v.status))return v.status;if(v.cancelada)return'ENCERRADA';if(_rsFechadaEm(v))return'CONTRATADO';return'ABERTA';}
+const _rsStAberto=k=>k!=='CONTRATADO'&&k!=='ENCERRADA';
+function _rsJustifTxt(v){if(!v||!v.justif)return'';return v.justif==='Outro'?(v.justifObs||'Outro'):v.justif+(v.justifObs?' — '+v.justifObs:'');}
+const _rsFaltaJustif=v=>!v.cancelada&&!_rsFechadaEm(v)&&_rsStAberto(_rsStatusK(v))&&!v.justif;
+const _rsStPill=v=>{const t=_rsStInfo(_rsStatusK(v));return`<span class="chx-pill" style="color:${t.cor};background:${t.bg}">${t.l}</span>`;};
 function _rsDiasAberta(v){const fim=_rsFechadaEm(v)||(v.cancelada&&v.canceladaEm?String(v.canceladaEm).slice(0,10):hoje());return _lpDuEntre(v.abertaEm,fim);}
 
 // ── Período do painel (mês + ano, ou ano todo) ──
@@ -85923,16 +86061,16 @@ window.renderRhRecrutamento=function(){
   const vs=Object.values(_rsVagas).filter(v=>v&&!v.excluido);
   const b=_rsBusca.trim().toLowerCase();
   let lista=vs.filter(v=>{const s=_rsSituacao(v).k;return _rsAba==='andamento'?(s==='aberta'||s==='selecao'):_rsAba==='preenchidas'?s==='preenchida':_rsAba==='canceladas'?s==='cancelada':true;});
-  if(b)lista=lista.filter(v=>[vgNum(v),v.cargo,v.setor,v.solicitante,(v.candidatos||[]).map(c=>c.nome).join(' ')].join(' ').toLowerCase().includes(b));
+  if(b)lista=lista.filter(v=>[vgNum(v),v.cargo,v.setor,v.solicitante,_rsStInfo(_rsStatusK(v)).l,_rsJustifTxt(v),(v.candidatos||[]).map(c=>c.nome).join(' ')].join(' ').toLowerCase().includes(b));
   lista.sort((x,y)=>String(y.abertaEm||'').localeCompare(String(x.abertaEm||''))||((y.num||0)-(x.num||0)));
   const cont=k=>vs.filter(v=>{const s=_rsSituacao(v).k;return k==='andamento'?(s==='aberta'||s==='selecao'):k==='preenchidas'?s==='preenchida':s==='cancelada';}).length;
   const tab=(k,t)=>{const n=k==='todas'?vs.length:cont(k);return`<button class="dash-tab${_rsAba===k?' active':''}" onclick="rsSetAba('${k}')">${t}${n?` <span class="chx-n">${n}</span>`:''}</button>`;};
   const linhas=lista.map(v=>{
     const s=_rsSituacao(v),feitas=_rsContratacoes(v).length,q=_rsQtd(v),nc=(v.candidatos||[]).length,da=_rsDiasAberta(v);
-    return`<tr class="chx-tr" onclick="rsAbrirVaga('${v.id}')"><td class="chx-num">${vgNum(v)}</td><td><div class="chx-1l"><b>${esc(v.cargo)}</b></div><div class="chx-sub chx-1l">${esc(setorLbl(v.setor))}${v.solicitante?' · pedida por '+esc(v.solicitante):''}</div></td><td class="chx-nw">${feitas}/${q} ${_plural(q,'posição','posições')}</td><td class="chx-nw">${nc} ${_plural(nc,'candidato','candidatos')}</td><td class="chx-nw">${fmtD(v.abertaEm)}<div class="chx-sub">${s.k==='preenchida'?'fechou em '+duTxt(da):s.k==='cancelada'?'cancelada':'há '+duTxt(da)}</div></td><td class="chx-nw"><span class="chx-pill" style="color:${s.cor};background:${s.bg}">${s.l}</span></td></tr>`;
+    return`<tr class="chx-tr" onclick="rsAbrirVaga('${v.id}')"><td class="chx-num">${vgNum(v)}</td><td><div class="chx-1l"><b>${esc(v.cargo)}</b></div><div class="chx-sub chx-1l">${esc(setorLbl(v.setor))}${v.solicitante?' · pedida por '+esc(v.solicitante):''}</div></td><td class="chx-nw">${feitas}/${q} ${_plural(q,'posição','posições')}</td><td class="chx-nw">${nc} ${_plural(nc,'candidato','candidatos')}</td><td class="chx-nw">${fmtD(v.abertaEm)}<div class="chx-sub">${s.k==='preenchida'?'fechou em '+duTxt(da):s.k==='cancelada'?'encerrada':'há '+duTxt(da)}</div></td><td>${_rsStPill(v)}${_rsFaltaJustif(v)?'<div class="rsx-just-falta">⚠️ Falta justificar</div>':_rsStAberto(_rsStatusK(v))&&v.justif?`<div class="chx-sub chx-1l" title="${esc(_rsJustifTxt(v))}">${esc(_rsJustifTxt(v))}</div>`:''}</td></tr>`;
   }).join('');
   const th='padding:9px 10px;font-size:.68rem;text-transform:uppercase;letter-spacing:.03em;color:#64748b;font-weight:700;background:#f8fafc;text-align:left';
-  const vazio={andamento:'Nenhuma vaga em andamento.',preenchidas:'Nenhuma vaga preenchida ainda.',canceladas:'Nenhuma vaga cancelada.',todas:'Nenhuma vaga cadastrada ainda.'}[_rsAba];
+  const vazio={andamento:'Nenhuma vaga em andamento.',preenchidas:'Nenhuma vaga preenchida ainda.',canceladas:'Nenhuma vaga encerrada.',todas:'Nenhuma vaga cadastrada ainda.'}[_rsAba];
   corpo.innerHTML=`<div class="rsx-tit">Recrutamento &amp; Seleção — ${esc(P.rot.toUpperCase())}</div>
     <div class="rsx-ks">
       ${card('abertas','🟦','#1d4ed8',String(I.nAbertas).padStart(2,'0'),'Vagas abertas',`${I.abertas.length} ${_plural(I.abertas.length,'processo','processos')} no período`)}
@@ -85943,9 +86081,10 @@ window.renderRhRecrutamento=function(){
       ${card('taxa','🎯','#e91e63',pct,'Taxa de conversão','candidato → contratação')}
     </div>
     ${_rsSolicPendentesHtml()}
-    <div class="chx-topo" style="margin-top:16px"><div class="dash-tabs chx-tabs">${tab('andamento','🟨 Em andamento')}${tab('preenchidas','🟩 Preenchidas')}${tab('canceladas','Canceladas')}${tab('todas','Todas')}</div></div>
+    ${(()=>{const n=vs.filter(_rsFaltaJustif).length;return n?`<div class="rsx-aviso" style="margin-top:14px;margin-bottom:0">⚠️ <b>${n} ${_plural(n,'vaga aberta','vagas abertas')} sem justificativa.</b> Toda vaga sem contratação precisa dizer por que continua aberta — abra a vaga e clique em <b>Alterar status</b>.</div>`:'';})()}
+    <div class="chx-topo" style="margin-top:16px"><div class="dash-tabs chx-tabs">${tab('andamento','🟨 Em andamento')}${tab('preenchidas','🟩 Preenchidas')}${tab('canceladas','Encerradas')}${tab('todas','Todas')}</div></div>
     <div class="chx-barra"><input class="fc chx-busca" placeholder="🔎 Buscar por número, cargo, setor ou candidato" value="${esc(_rsBusca)}" oninput="rsBuscar(this.value)"></div>
-    <div style="overflow-x:auto"><table class="chx-t"><thead><tr><th style="${th};width:90px">Nº</th><th style="${th}">Cargo</th><th style="${th};width:150px">Contratados</th><th style="${th};width:130px">Candidatos</th><th style="${th};width:150px">Aberta em</th><th style="${th};width:190px">Situação</th></tr></thead><tbody>${linhas||`<tr><td colspan="6" style="text-align:center;padding:30px;color:#94a3b8">${vazio}</td></tr>`}</tbody></table></div>`;
+    <div style="overflow-x:auto"><table class="chx-t"><thead><tr><th style="${th};width:90px">Nº</th><th style="${th}">Cargo</th><th style="${th};width:150px">Contratados</th><th style="${th};width:130px">Candidatos</th><th style="${th};width:150px">Aberta em</th><th style="${th};width:220px">Status da vaga</th></tr></thead><tbody>${linhas||`<tr><td colspan="6" style="text-align:center;padding:30px;color:#94a3b8">${vazio}</td></tr>`}</tbody></table></div>`;
   try{_mesxSelect('rs-mes');}catch(e){}
 };
 window.rsSetAba=function(a){_rsAba=a;renderRhRecrutamento();};
@@ -85990,11 +86129,11 @@ window.rsAprovarSolic=async function(id,btn){
   try{
     const num=await window._fbSeqProx('rhVagasSeq');
     const v={id:novoId('vg'),num,cargo:s.cargo,setor:s.setor,qtd:s.qtd||1,motivo:s.motivo,substituido:s.substituido||'',contrato:s.contrato||'',turno:s.turno||'',salario:s.salario||'',inicio:s.inicio||'',requisitos:s.requisitos||'',obs:s.obs||'',
-      solicId:id,solicitante:s.criadoPor,solicitanteEmail:s.criadoPorEmail||'',abertaEm:hoje(),criadoEm:agora(),criadoPor:meuNome(),candidatos:[],
+      solicId:id,solicitante:s.criadoPor,solicitanteEmail:s.criadoPorEmail||'',abertaEm:hoje(),criadoEm:agora(),criadoPor:meuNome(),candidatos:[],status:'ABERTA',statusEm:agora(),
       hist:[{em:agora(),por:meuNome(),txt:`Vaga aberta a partir da solicitação de ${s.criadoPor} (aprovada pelo RH)`}]};
     await window._fbRhVagaCriar(v);
     await window._fbChTx(RS_SOLIC_DOC,itens=>{const x=itens[id];if(!x)throw new Error('Solicitação não encontrada');x.status='APROVADA';x.vagaId=v.id;x.vagaNum=num;x.decididoPor=meuNome();x.decididoEm=agora();x.atualizadoEm=agora();return{id,obj:x};});
-    fecharJanela('mo-rs-solic');toast(`Vaga ${vgNum(v)} aberta ✅`,'tok');
+    closeM('mo-rs-solic');toast(`Vaga ${vgNum(v)} aberta ✅`,'tok');_rsVagas[v.id]=_rsVagas[v.id]||v;rsAbrirVaga(v.id);
   }catch(e){console.error(e);toast('Não consegui aprovar: '+(e.message||e),'terr');if(btn){btn.disabled=false;btn.textContent='✅ Aprovar e abrir a vaga';}}
 };
 window.rsRecusarSolic=async function(id){
@@ -86003,7 +86142,7 @@ window.rsRecusarSolic=async function(id){
   if(!motivo){toast('Escreva o motivo para recusar','twar');return;}
   try{
     await window._fbChTx(RS_SOLIC_DOC,itens=>{const x=itens[id];if(!x)throw new Error('Solicitação não encontrada');x.status='RECUSADA';x.motivoRecusa=motivo.slice(0,800);x.decididoPor=meuNome();x.decididoEm=agora();x.atualizadoEm=agora();return{id,obj:x};});
-    fecharJanela('mo-rs-solic');toast('Solicitação recusada','tok');
+    closeM('mo-rs-solic');toast('Solicitação recusada','tok');
   }catch(e){console.error(e);toast('Não consegui salvar: '+(e.message||e),'terr');}
 };
 
@@ -86051,7 +86190,7 @@ window.rsSalvarSolic=async function(btn){
     const s=Object.assign(d,{id,status:'AGUARDANDO',criadoPor:d.gestor||meuNome(),registradoPor:meuNome(),criadoPorEmail:meuEmail(),criadoEm:agora()});
     await window._fbOrcSalvar(RS_SOLIC_DOC,id,s);
     _rsSolic[id]=s;
-    fecharJanela('mo-rs-nova-solic');toast('Solicitação enviada ao RH ✅','tok');
+    closeM('mo-rs-nova-solic');toast('Solicitação enviada ao RH ✅','tok');
     _rsRenderFerr();_rsEmailRh(s);
   }catch(e){console.error(e);toast('Não consegui enviar: '+(e.message||e),'terr');if(btn){btn.disabled=false;btn.textContent='Enviar solicitação ao RH';}}
 };
@@ -86066,9 +86205,9 @@ window.rsSalvarVaga=async function(btn){
   try{
     const num=await window._fbSeqProx('rhVagasSeq');
     const sol=d.gestor||'';
-    const v=Object.assign(d,{id:novoId('vg'),num,solicId:'',solicitante:sol,solicitanteEmail:'',abertaEm:hoje(),criadoEm:agora(),criadoPor:meuNome(),candidatos:[],hist:[{em:agora(),por:meuNome(),txt:'Vaga aberta pelo RH'}]});
+    const v=Object.assign(d,{id:novoId('vg'),num,solicId:'',solicitante:sol,solicitanteEmail:'',abertaEm:hoje(),criadoEm:agora(),criadoPor:meuNome(),candidatos:[],status:'ABERTA',statusEm:agora(),hist:[{em:agora(),por:meuNome(),txt:'Vaga aberta pelo RH'}]});
     await window._fbRhVagaCriar(v);
-    fecharJanela('mo-rs-nova-vaga');toast(`Vaga ${vgNum(v)} aberta ✅`,'tok');
+    closeM('mo-rs-nova-vaga');toast(`Vaga ${vgNum(v)} aberta ✅`,'tok');_rsVagas[v.id]=_rsVagas[v.id]||v;rsAbrirVaga(v.id);
   }catch(e){console.error(e);toast('Não consegui abrir a vaga: '+(e.message||e),'terr');if(btn){btn.disabled=false;btn.textContent='Abrir vaga';}}
 };
 
@@ -86084,9 +86223,9 @@ async function _rsSyncSolic(v){
   if(!v||!v.solicId||!_rsSolic[v.solicId])return;
   const s=_rsSituacao(v),feitas=_rsContratacoes(v).length;
   const st=s.k==='preenchida'?'PREENCHIDA':s.k==='cancelada'?'CANCELADA':'APROVADA';
-  const atual=_rsSolic[v.solicId];
-  if(atual.status===st&&atual.contratados===feitas&&(atual.candidatos||0)===(v.candidatos||[]).length)return;
-  try{await window._fbChTx(RS_SOLIC_DOC,itens=>{const x=itens[v.solicId];if(!x)return null;x.status=st;x.contratados=feitas;x.candidatos=(v.candidatos||[]).length;x.fechadaEm=_rsFechadaEm(v)||'';x.atualizadoEm=agora();return{id:v.solicId,obj:x};});}catch(e){console.warn('espelho da solicitação',e);}
+  const atual=_rsSolic[v.solicId],stv=_rsStInfo(_rsStatusK(v)).l;
+  if(atual.status===st&&atual.contratados===feitas&&(atual.candidatos||0)===(v.candidatos||[]).length&&atual.statusVaga===stv)return;
+  try{await window._fbChTx(RS_SOLIC_DOC,itens=>{const x=itens[v.solicId];if(!x)return null;x.status=st;x.statusVaga=stv;x.contratados=feitas;x.candidatos=(v.candidatos||[]).length;x.fechadaEm=_rsFechadaEm(v)||'';x.atualizadoEm=agora();return{id:v.solicId,obj:x};});}catch(e){console.warn('espelho da solicitação',e);}
 }
 window.rsAbrirVaga=function(id){
   if(!_rsVagas[id])return;
@@ -86107,12 +86246,14 @@ function _rsRenderVaga(id){
   }).join('');
   const hist=(v.hist||[]).slice().reverse().slice(0,40).map(h=>`<div class="rsx-h"><span>${fmtDH(h.em)} · ${esc(h.por)}</span>${esc(h.txt)}</div>`).join('');
   m.querySelector('.chx-mtit').textContent=`${vgNum(v)} · ${v.cargo}`;
-  m.querySelector('.chx-mbody').innerHTML=`<div class="rsx-vh"><span class="chx-pill" style="color:${s.cor};background:${s.bg}">${s.l}</span><span><b>${feitas}/${q}</b> ${_plural(q,'posição preenchida','posições preenchidas')}</span><span>${esc(setorLbl(v.setor))}</span><span>Aberta em ${fmtD(v.abertaEm)} · ${s.k==='preenchida'?'fechou em ':''}${duTxt(_rsDiasAberta(v))}</span></div>
+  const stK=_rsStatusK(v),stI=_rsStInfo(stK);
+  const stJ=_rsStAberto(stK)?(v.justif?`<div class="rsx-just">Por que ainda está aberta: <b>${esc(_rsJustifTxt(v))}</b></div>`:(_rsFaltaJustif(v)?'<div class="rsx-just-falta">⚠️ Falta justificar por que a vaga continua aberta</div>':'')):(stK==='ENCERRADA'&&v.motivoCancel?`<div class="rsx-just">Motivo do encerramento: <b>${esc(v.motivoCancel)}</b></div>`:'');
+  m.querySelector('.chx-mbody').innerHTML=`<div class="rsx-st"><div class="rsx-st-l"><div class="rsx-st-r"><span>Status da vaga</span><span class="chx-pill" style="color:${stI.cor};background:${stI.bg}">${stI.l}</span>${v.statusEm?`<span class="chx-sub">desde ${fmtD(String(v.statusEm).slice(0,10))}</span>`:''}</div>${stJ}</div>${_rsEhRh()?`<button type="button" class="dash-btn-conf" style="background:#1d4ed8" onclick="rsStatusVaga('${v.id}')">Alterar status</button>`:''}</div>
+    <div class="rsx-vh"><span><b>${feitas}/${q}</b> ${_plural(q,'posição preenchida','posições preenchidas')}</span><span>${esc(setorLbl(v.setor))}</span><span>Aberta em ${fmtD(v.abertaEm)} · ${s.k==='preenchida'?'fechou em ':''}${duTxt(_rsDiasAberta(v))}</span></div>
     <details class="rsx-det"><summary>Dados da vaga</summary>${_rsSolicResumoHtml(Object.assign({},v,{criadoPor:v.solicitante||v.criadoPor,criadoEm:v.criadoEm}))}${v.cancelada?`<div class="rsx-dl"><span>Cancelada</span><div>${fmtDH(v.canceladaEm)} por ${esc(v.canceladaPor)} — ${esc(v.motivoCancel)}</div></div>`:''}</details>
     <div class="rsx-ct"><div class="rsx-solic-t" style="margin:0">👥 Candidatos <span class="chx-n">${cands.length}</span></div>${fechada?'':`<button type="button" class="dash-btn-conf" style="background:#1d4ed8" onclick="rsNovoCand('${v.id}')">➕ Candidato</button>`}</div>
     <div style="overflow-x:auto"><table class="chx-t"><tbody>${linhas||'<tr><td style="text-align:center;padding:22px;color:#94a3b8">Nenhum candidato cadastrado ainda.</td></tr>'}</tbody></table></div>
-    <div class="rsx-bts">${fechada?(_rsEhRh()?`<button type="button" class="plx-tg" onclick="rsReabrirVaga('${v.id}')">Reabrir a vaga</button>`:''):`<button type="button" class="plx-tg" onclick="rsCancelarVaga('${v.id}')">Cancelar a vaga</button>`}</div>
-    ${hist?`<details class="rsx-det"><summary>Histórico</summary>${hist}</details>`:''}`;
+        ${hist?`<details class="rsx-det"><summary>Histórico</summary>${hist}</details>`:''}`;
 }
 function _rsCandForm(c){
   c=c||{};
@@ -86153,7 +86294,7 @@ window.rsSalvarCand=async function(vid,cid,btn){
       if(cid){const c=v.candidatos.find(x=>x.id===cid);if(!c)throw new Error('Candidato não encontrado');Object.assign(c,d);if(cv){c.cvUrl=cv.url;c.cvNome=cv.nome;}_rsHist(v,`Candidato ${d.nome} atualizado`);}
       else{const c=Object.assign({id:novoId('cd'),etapa:'TRIAGEM',criadoEm:agora(),criadoPor:meuNome()},d);if(cv){c.cvUrl=cv.url;c.cvNome=cv.nome;}v.candidatos.push(c);_rsHist(v,`Candidato ${d.nome} cadastrado`);}
     });
-    fecharJanela('mo-rs-cand');toast(cid?'Candidato atualizado ✅':'Candidato cadastrado ✅','tok');
+    closeM('mo-rs-cand');toast(cid?'Candidato atualizado ✅':'Candidato cadastrado ✅','tok');
   }catch(e){console.error(e);toast('Não consegui salvar: '+(e.message||e),'terr');if(btn){btn.disabled=false;btn.textContent=cid?'Salvar':'Cadastrar candidato';}}
 };
 window.rsMudarEtapa=async function(vid,cid,sel){
@@ -86174,6 +86315,9 @@ window.rsMudarEtapa=async function(vid,cid,sel){
       const ant=(RS_ETAPAS[k.etapa]||{}).l||k.etapa;k.etapa=nova;
       if(nova==='CONTRATADO')k.contratadoEm=data;else delete k.contratadoEm;
       _rsHist(x,`${k.nome}: ${ant} → ${RS_ETAPAS[nova].l}${data?' em '+fmtD(data):''}`);
+      const stAnt=_rsStatusK(x);
+      if(_rsFechadaEm(x)&&stAnt!=='CONTRATADO'&&stAnt!=='ENCERRADA'){x.status='CONTRATADO';x.statusEm=agora();_rsHist(x,`Status da vaga: ${_rsStInfo(stAnt).l} → Contratado (todas as posições preenchidas)`);}
+      else if(!_rsFechadaEm(x)&&stAnt==='CONTRATADO'&&!x.cancelada){x.status='APROVADO';x.statusEm=agora();_rsHist(x,'Status da vaga: Contratado → Aprovado (contratação desfeita)');}
     });
     if(nova==='CONTRATADO'){const v2=_rsVagas[vid];if(v2&&_rsFechadaEm(v2))toast(`🎉 Vaga ${vgNum(v2)} preenchida!`,'tok');}
   }catch(e){console.error(e);toast('Não consegui salvar: '+(e.message||e),'terr');sel.value=c.etapa;}
@@ -86188,13 +86332,69 @@ window.rsCancelarVaga=async function(vid){
   const v=_rsVagas[vid];if(!v)return;
   const motivo=(prompt(`Por que a vaga ${vgNum(v)} está sendo cancelada?`)||'').trim();
   if(!motivo){toast('Escreva o motivo para cancelar','twar');return;}
-  try{await _rsAlterar(vid,x=>{x.cancelada=true;x.canceladaEm=agora();x.canceladaPor=meuNome();x.motivoCancel=motivo.slice(0,600);_rsHist(x,'Vaga cancelada: '+motivo);});toast('Vaga cancelada','tok');}
+  try{await _rsAlterar(vid,x=>{x.cancelada=true;x.canceladaEm=agora();x.canceladaPor=meuNome();x.motivoCancel=motivo.slice(0,600);x.status='ENCERRADA';x.statusEm=agora();_rsHist(x,'Vaga encerrada: '+motivo);});toast('Vaga cancelada','tok');}
   catch(e){console.error(e);toast('Não consegui cancelar: '+(e.message||e),'terr');}
 };
 window.rsReabrirVaga=async function(vid){
   if(!confirm('Reabrir esta vaga?'))return;
-  try{await _rsAlterar(vid,x=>{x.cancelada=false;x.canceladaEm='';x.motivoCancel='';_rsHist(x,'Vaga reaberta');});toast('Vaga reaberta','tok');}
+  try{await _rsAlterar(vid,x=>{x.cancelada=false;x.canceladaEm='';x.motivoCancel='';x.status='ABERTA';x.statusEm=agora();x.justif='';x.justifObs='';_rsHist(x,'Vaga reaberta');});toast('Vaga reaberta','tok');}
   catch(e){console.error(e);toast('Não consegui reabrir: '+(e.message||e),'terr');}
+};
+
+// ── Status da vaga (RH) ──
+window.rsStatusVaga=function(id){
+  const v=_rsVagas[id];if(!v||!_rsEhRh())return;
+  const k=_rsStatusK(v);
+  const op=RS_STATUS.map(x=>`<option value="${x.k}"${x.k===k?' selected':''}>${x.l}</option>`).join('');
+  const jo='<option value="">Selecione…</option>'+RS_JUSTIF.map(x=>`<option${x===v.justif?' selected':''}>${esc(x)}</option>`).join('');
+  _rsModal('mo-rs-status',`Status da vaga ${vgNum(v)}`,`<div class="fg"><label>Status da vaga <span class="r">*</span></label><select id="rst-st" class="fc" onchange="rsStatusCampos()">${op}</select></div>
+    <div id="rst-j-w"><div class="fg"><label>Por que a vaga ainda está aberta? <span class="r">*</span></label><select id="rst-j" class="fc" onchange="rsStatusCampos()">${jo}</select></div>
+      <div class="fg"><label id="rst-o-l">Detalhe (opcional)</label><textarea id="rst-o" class="fc chx-tn" rows="2" maxlength="600">${esc(v.justifObs||'')}</textarea></div></div>
+    <div id="rst-e-w" class="fg"><label id="rst-e-l">Motivo do encerramento <span class="r">*</span></label><textarea id="rst-e" class="fc chx-tn" rows="2" maxlength="600">${esc(v.motivoCancel||'')}</textarea></div>
+    <div id="rst-c-w" class="rsx-aviso" style="margin-bottom:12px"></div>
+    <button type="button" class="chx-btn-main" onclick="rsSalvarStatus('${id}',this)">Salvar status</button>`,520);
+  document.getElementById('mo-rs-status').dataset.id=id;
+  rsStatusCampos();
+};
+window.rsStatusCampos=function(){
+  const m=document.getElementById('mo-rs-status');if(!m)return;
+  const v=_rsVagas[m.dataset.id];if(!v)return;
+  const k=(document.getElementById('rst-st')||{}).value,j=(document.getElementById('rst-j')||{}).value;
+  const cheia=!!_rsFechadaEm(v);
+  document.getElementById('rst-j-w').style.display=_rsStAberto(k)?'':'none';
+  document.getElementById('rst-o-l').innerHTML=j==='Outro'?'Qual o motivo? <span class="r">*</span>':'Detalhe (opcional)';
+  document.getElementById('rst-e-w').style.display=k==='ENCERRADA'?'':'none';
+  document.getElementById('rst-e-l').innerHTML=cheia?'Observação do encerramento (opcional)':'Motivo do encerramento <span class="r">*</span>';
+  const c=document.getElementById('rst-c-w');
+  if(k==='CONTRATADO'&&!cheia){c.style.display='';c.innerHTML='Para a vaga ficar como <b>Contratado</b>, marque na lista de candidatos quem foi contratado (com a data). Quando todas as posições estiverem preenchidas, a vaga passa para Contratado sozinha.';}
+  else if(k!=='ENCERRADA'&&k!=='CONTRATADO'&&cheia){c.style.display='';c.innerHTML='Todas as posições desta vaga já estão preenchidas. Ela só pode ficar como <b>Contratado</b> ou <b>Encerrada</b>.';}
+  else{c.style.display='none';c.innerHTML='';}
+};
+window.rsSalvarStatus=async function(id,btn){
+  const v=_rsVagas[id];if(!v||!_rsEhRh())return;
+  const g=x=>((document.getElementById(x)||{}).value||'').trim();
+  const k=g('rst-st'),j=g('rst-j'),o=g('rst-o'),e=g('rst-e');
+  const cheia=!!_rsFechadaEm(v);
+  if(!RS_STATUS.some(x=>x.k===k)){toast('Escolha o status','terr');return;}
+  if(k==='CONTRATADO'&&!cheia){toast('Marque o candidato contratado na lista de candidatos — a vaga passa para Contratado sozinha.','terr');return;}
+  if(_rsStAberto(k)&&cheia){toast('Todas as posições já estão preenchidas: escolha Contratado ou Encerrada.','terr');return;}
+  if(_rsStAberto(k)&&!j){toast('Diga por que a vaga ainda está aberta','terr');return;}
+  if(_rsStAberto(k)&&j==='Outro'&&!o){toast('Escreva qual é o motivo','terr');return;}
+  if(k==='ENCERRADA'&&!cheia&&!e){toast('Escreva o motivo do encerramento','terr');return;}
+  if(btn){btn.disabled=true;btn.textContent='Salvando...';}
+  try{
+    await _rsAlterar(id,x=>{
+      const ant=_rsStatusK(x),jAnt=_rsJustifTxt(x);
+      if(ant!==k){x.status=k;x.statusEm=agora();}else x.status=k;
+      if(_rsStAberto(k)){x.justif=j;x.justifObs=o.slice(0,600);x.justifEm=agora();x.justifPor=meuNome();}
+      if(k==='ENCERRADA'){if(!x.cancelada&&!cheia){x.cancelada=true;x.canceladaEm=agora();x.canceladaPor=meuNome();}if(e)x.motivoCancel=e.slice(0,600);}
+      else if(x.cancelada){x.cancelada=false;x.canceladaEm='';x.motivoCancel='';}
+      const jNovo=_rsStAberto(k)?_rsJustifTxt(x):'';
+      if(ant===k&&jNovo===jAnt&&k!=='ENCERRADA')return false;
+      _rsHist(x,(ant!==k?`Status da vaga: ${_rsStInfo(ant).l} → ${_rsStInfo(k).l}`:`Status da vaga: ${_rsStInfo(k).l}`)+(jNovo&&jNovo!==jAnt?` · Justificativa: ${jNovo}`:'')+(k==='ENCERRADA'&&e?` · Motivo: ${e}`:''));
+    });
+    closeM('mo-rs-status');toast('Status salvo ✅','tok');
+  }catch(err){console.error(err);toast('Não consegui salvar: '+(err.message||err),'terr');if(btn){btn.disabled=false;btn.textContent='Salvar status';}}
 };
 
 // ── Ferramentas → 🧑‍💼 Solicitar vaga (gestores acompanham o que pediram) ──
@@ -86214,7 +86414,7 @@ function _rsRenderFerr(){
   if(!_rsPodeSolicitar()){el.innerHTML='<div style="padding:24px 4px;color:#dc2626;font-weight:700">🔒 Só Supervisor ou acima solicita vaga.</div>';return;}
   const l=Object.values(_rsSolic).filter(_rsSolicVisivel).sort((a,b)=>String(b.criadoEm).localeCompare(String(a.criadoEm)));
   const th='padding:9px 10px;font-size:.68rem;text-transform:uppercase;letter-spacing:.03em;color:#64748b;font-weight:700;background:#f8fafc;text-align:left';
-  const linhas=l.map(s=>`<tr class="chx-tr" onclick="rsVerSolic('${s.id}')"><td><b>${esc(s.cargo)}</b><div class="chx-sub">${esc(setorLbl(s.setor))}${s.qtd>1?' · '+s.qtd+' pessoas':''}${s.vagaNum?' · VG-'+String(s.vagaNum).padStart(4,'0'):''}</div></td><td class="chx-nw">${fmtD(String(s.criadoEm).slice(0,10))}<div class="chx-sub">${esc(s.criadoPor)}</div></td><td class="chx-nw">${_rsSolicPill(s)}${s.status==='APROVADA'?`<div class="chx-sub">${s.candidatos||0} ${_plural(s.candidatos||0,'candidato','candidatos')} · ${s.contratados||0}/${s.qtd||1} ${_plural(s.qtd||1,'contratado','contratados')}</div>`:''}${s.status==='RECUSADA'&&s.motivoRecusa?`<div class="chx-sub">${esc(s.motivoRecusa)}</div>`:''}</td></tr>`).join('');
+  const linhas=l.map(s=>`<tr class="chx-tr" onclick="rsVerSolic('${s.id}')"><td><b>${esc(s.cargo)}</b><div class="chx-sub">${esc(setorLbl(s.setor))}${s.qtd>1?' · '+s.qtd+' pessoas':''}${s.vagaNum?' · VG-'+String(s.vagaNum).padStart(4,'0'):''}</div></td><td class="chx-nw">${fmtD(String(s.criadoEm).slice(0,10))}<div class="chx-sub">${esc(s.criadoPor)}</div></td><td class="chx-nw">${_rsSolicPill(s)}${s.status==='APROVADA'&&s.statusVaga?`<div class="chx-sub">Etapa: <b>${esc(s.statusVaga)}</b></div>`:''}${s.status==='APROVADA'?`<div class="chx-sub">${s.candidatos||0} ${_plural(s.candidatos||0,'candidato','candidatos')} · ${s.contratados||0}/${s.qtd||1} ${_plural(s.qtd||1,'contratado','contratados')}</div>`:''}${s.status==='RECUSADA'&&s.motivoRecusa?`<div class="chx-sub">${esc(s.motivoRecusa)}</div>`:''}</td></tr>`).join('');
   el.innerHTML=`<div class="chx-topo"><div class="rsx-solic-t" style="margin:0;flex:1">🧑‍💼 Solicitações de vaga ${_rsVeTudoSolic()?'':'do meu setor'}</div><button type="button" class="dash-btn-conf chx-novo" onclick="rsNovaSolic()">➕ Solicitar vaga</button></div>
     <div style="overflow-x:auto"><table class="chx-t"><thead><tr><th style="${th}">Vaga</th><th style="${th};width:170px">Pedida em</th><th style="${th};width:240px">Situação</th></tr></thead><tbody>${linhas||'<tr><td colspan="3" style="text-align:center;padding:30px;color:#94a3b8">Nenhuma solicitação ainda. Clique em ➕ Solicitar vaga.</td></tr>'}</tbody></table></div>`;
 }
@@ -86305,8 +86505,8 @@ window.rsExportar=async function(formato){
   const vs=Object.values(_rsVagas).filter(v=>v&&!v.excluido&&(noPer(v.abertaEm,P)||I.andamento.some(x=>x.v.id===v.id)||I.contr.some(x=>x.v.id===v.id)));
   vs.sort((a,b)=>(a.num||0)-(b.num||0));
   const resumo=[['Vagas abertas',I.nAbertas],['Vagas preenchidas',I.contr.length],['Em andamento',I.nAndamento],['Tempo médio de fechamento',I.tempo==null?'—':duTxt(I.tempo)],['Candidatos avaliados',I.cands.length],['Taxa de conversão',I.taxa==null?'—':(I.taxa*100).toFixed(1).replace('.',',')+'%']];
-  const cab=['Vaga','Cargo','Setor','Posições','Contratados','Candidatos','Aberta em','Fechada em','Dias úteis','Situação','Pedida por'];
-  const lin=vs.map(v=>{const f=_rsFechadaEm(v);return[vgNum(v),v.cargo,setorLbl(v.setor),_rsQtd(v),_rsContratacoes(v).length,(v.candidatos||[]).length,fmtD(v.abertaEm),f?fmtD(String(f).slice(0,10)):'',_rsDiasAberta(v),_rsSituacao(v).l,v.solicitante||''];});
+  const cab=['Vaga','Cargo','Setor','Posições','Contratados','Candidatos','Aberta em','Fechada em','Dias úteis','Status','Por que está aberta','Pedida por'];
+  const lin=vs.map(v=>{const f=_rsFechadaEm(v);return[vgNum(v),v.cargo,setorLbl(v.setor),_rsQtd(v),_rsContratacoes(v).length,(v.candidatos||[]).length,fmtD(v.abertaEm),f?fmtD(String(f).slice(0,10)):'',_rsDiasAberta(v),_rsStInfo(_rsStatusK(v)).l,_rsStAberto(_rsStatusK(v))?(_rsJustifTxt(v)||'Falta justificar'):'',v.solicitante||''];});
   const nome=`recrutamento_${P.m?P.y+'_'+String(P.m).padStart(2,'0'):P.y}`;
   if(formato==='excel'){
     if(!window.XLSX){toast('Biblioteca Excel não carregada. Verifique sua conexão.','terr');return;}
@@ -88661,6 +88861,7 @@ _pfSalvarEtapas=function(){
           `<input class="fc" ${dis} style="font-size:.76rem;font-weight:700;text-transform:uppercase" placeholder="Nome do item avulso *" value="${E(it.nome||'')}" onchange="gmItem(${ix},'nome',this.value.toUpperCase())">
           <input class="fc no-upper" ${dis} style="margin-top:3px;font-size:.72rem" placeholder="Descrição (vai no PDF)" value="${E(it.desc||'')}" onchange="gmItem(${ix},'desc',this.value)">
           <div style="display:flex;gap:4px;margin-top:3px">${['larg','alt','prof'].map((k,i)=>`<input class="fc" ${dis} inputmode="decimal" style="font-size:.72rem;padding:4px 6px" placeholder="${['Larg. (m)','Alt. (m)','Prof. (m)'][i]}" value="${E(it[k]?String(it[k]).replace('.',','):'')}" onchange="gmItem(${ix},'${k}',this.value)">`).join('')}</div>`}
+          ${x?(()=>{const ds=x.descricao||(()=>{try{const fm=famDe(x);return cadTodos().filter(y=>famDe(y)===fm).map(y=>y.descricao).find(Boolean)||'';}catch(e){return'';}})();return ds?`<div style="font-size:.7rem;color:#334155;line-height:1.4;margin-top:3px;white-space:pre-line;max-width:520px">${E(ds)}</div>`:'';})():''}
           <input class="fc no-upper" ${dis} style="margin-top:4px;font-size:.7rem;padding:4px 8px" placeholder="Referência do projeto (ex.: O&J-01.0) — opcional" value="${E(it.ref||'')}" onchange="gmItem(${ix},'ref',this.value)">
           ${it.ambiente||it.onde?`<div style="font-size:.66rem;color:#6d28d9;margin-top:2px">${E([it.ambiente,it.onde].filter(Boolean).join(' · '))}</div>`:''}</td>
         <td style="width:80px"><input class="fc" type="number" min="0" step="1" ${dis} value="${E(it.qtd)}" onchange="gmItem(${ix},'qtd',this.value)" style="text-align:center;padding:5px"></td>
@@ -88702,7 +88903,8 @@ _pfSalvarEtapas=function(){
       </div>
       ${bloq?'':htmlIa()}
       <div class="dash-card" style="padding:14px 16px"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px"><div class="gm-sec" style="margin:0;flex:1">Itens (${(d.itens||[]).length})</div>
-        ${bloq?'':`<div style="position:relative;flex:2;min-width:240px"><input class="fc no-upper" id="gm-add-busca" placeholder="＋ Adicionar item do caderno — busque por nome ou código (ex.: estante, OJM-18)" oninput="gmAddBuscar(this.value)" style="width:100%;box-sizing:border-box"><div id="gm-add-sug" style="position:absolute;left:0;right:0;top:100%;z-index:5"></div></div>
+        ${bloq?'':`<div style="position:relative;flex:2;min-width:240px"><input class="fc no-upper" id="gm-add-busca" placeholder="＋ Adicionar item do caderno — busque por nome ou código (ex.: estante, OJM-18)" oninput="gmAddBuscar(this.value)" onfocus="if(this.value.trim().length>=2)gmAddBuscar(this.value)" style="width:100%;box-sizing:border-box"><div id="gm-add-sug" style="position:absolute;left:0;right:0;top:100%;z-index:5"></div></div>
+        <button type="button" class="gm-b" onclick="gmCadNavegar()" title="Ver o caderno inteiro, com fotos, e escolher daí">📒 Ver caderno completo</button>
         <button type="button" class="gm-b" onclick="gmItemAvulso()">✍️ Item avulso</button>`}</div>
         ${itens?`<div style="overflow-x:auto"><table class="dash-table"><thead><tr><th></th><th>Item</th><th style="text-align:center">Qtd</th><th style="text-align:right">Preço un.</th><th style="text-align:right">Subtotal</th><th></th></tr></thead><tbody>${itens}</tbody></table></div>`:'<div style="padding:16px;text-align:center;color:#94a3b8;font-size:.8rem;border:1px dashed #e2e8f0;border-radius:10px">Nenhum item ainda — leia o projeto com IA ou busque no caderno.</div>'}
       </div>
@@ -88751,11 +88953,57 @@ _pfSalvarEtapas=function(){
     if((k==='larg'||k==='alt')&&it.lpu){const x=cadItem(it.lpu);if(ehM2(x))it.preco=precoM2(x,it);}sujo();render();};
   window.gmItemDel=ix=>{GM.doc.itens.splice(ix,1);sujo();render();};
   window.gmItemAvulso=()=>{GM.doc.itens.push({id:uid('i'),lpu:'',nome:'',desc:'',qtd:1,preco:0});sujo();render();};
-  window.gmAddBuscar=function(v){const el=document.getElementById('gm-add-sug');if(!el)return;const q=String(v||'').trim().toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
-    if(q.length<2){el.innerHTML='';return;}
-    const l=cadLista().filter(x=>[x.codigo,x.nome,x.descricao].join(' ').toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g,'').includes(q)).slice(0,10);
-    el.innerHTML=`<div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;box-shadow:0 10px 30px rgba(15,23,42,.15);max-height:320px;overflow:auto;margin-top:4px">${l.length?l.map(x=>`<div onclick="gmAdd('${x.id}')" style="display:flex;gap:10px;align-items:center;padding:7px 10px;border-bottom:1px solid #f1f5f9;cursor:pointer">${GM_FOTOS[x.codigo]?`<img src="${GM_FOTOS[x.codigo]}" style="width:48px;height:36px;object-fit:contain;border-radius:5px;border:1px solid #e2e8f0">`:''}
-      <div style="flex:1;min-width:0"><div style="font-size:.78rem;font-weight:800"><span style="color:#94a3b8">${E(x.codigo)}</span> ${E(x.nome)}</div><div style="font-size:.68rem;color:#64748b">${E(medida(x))}</div></div><b style="font-size:.76rem;white-space:nowrap">${R(x.preco)}</b></div>`).join(''):'<div style="padding:10px;font-size:.76rem;color:#64748b">Nada no caderno com essa busca — use ✍️ Item avulso.</div>'}</div>`;};
+  // (2026-11-30, pedido do Guilherme: "digitei divisoria e não acha nada... quero opção de abrir o caderno completo")
+  // busca tolerante: ignora acento/pontuação, cada palavra pode estar em qualquer parte (nome, código, descrição,
+  // categoria), até 30 resultados; e o botão "📒 Ver caderno completo" abre o caderno inteiro pra escolher.
+  const _gmBuscaCampos=x=>{let cat='';try{const c=CAD_CATS.find(c=>c[0]===catDe(x));cat=c?c[1]:'';}catch(e){}return[x.codigo,x.nome,x.descricao,cat,medida(x)];};
+  const _gmBateu=(x,q)=>{if(_buscaCasa(_gmBuscaCampos(x),q))return true;
+    // tolera erro de digitação simples: palavra com 5+ letras casa pelas 5 primeiras (ex.: "divisorias", "mesinha" → acha "DIVIS…", "MESIN…")
+    const ws=_buscaNorm(q).split(' ').filter(Boolean);const t=' '+_buscaNorm(_gmBuscaCampos(x).join(' '))+' ';
+    return ws.every(w=>t.indexOf(w)>=0||(w.length>=5&&t.indexOf(' '+w.slice(0,5))>=0));};
+  window.gmAddBuscar=function(v){const el=document.getElementById('gm-add-sug');if(!el)return;const q=String(v||'').trim();
+    if(_buscaNorm(q).length<2){el.innerHTML='';return;}
+    const todos=cadLista().filter(x=>_gmBateu(x,q));const l=todos.slice(0,30);
+    const topo=`<div onclick="gmCadNavegar(document.getElementById('gm-add-busca')?.value||'')" style="display:flex;align-items:center;gap:8px;padding:8px 10px;background:#eef2ff;border-bottom:1px solid #e2e8f0;cursor:pointer;font-size:.74rem;font-weight:700;color:#243e80;position:sticky;top:0;z-index:1">📒 Não achou? Abrir o caderno completo<span style="flex:1"></span><span style="font-weight:600;color:#64748b">${todos.length} ${todos.length===1?'resultado':'resultados'}${todos.length>l.length?' (mostrando '+l.length+')':''}</span></div>`;
+    el.innerHTML=`<div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;box-shadow:0 10px 30px rgba(15,23,42,.15);max-height:360px;overflow:auto;margin-top:4px">${topo}${l.length?l.map(x=>`<div onclick="gmAdd('${x.id}')" style="display:flex;gap:10px;align-items:center;padding:7px 10px;border-bottom:1px solid #f1f5f9;cursor:pointer">${GM_FOTOS[x.codigo]?`<img src="${GM_FOTOS[x.codigo]}" style="width:48px;height:36px;object-fit:contain;border-radius:5px;border:1px solid #e2e8f0">`:''}
+      <div style="flex:1;min-width:0"><div style="font-size:.78rem;font-weight:800"><span style="color:#94a3b8">${E(x.codigo)}</span> ${E(x.nome)}</div><div style="font-size:.68rem;color:#64748b">${E(medida(x))}</div></div><b style="font-size:.76rem;white-space:nowrap">${R(x.preco)}</b></div>`).join(''):'<div style="padding:10px;font-size:.76rem;color:#64748b">Nada com essa busca — abra o caderno completo acima ou use ✍️ Item avulso.</div>'}</div>`;};
+  // fecha a lista de sugestões ao clicar fora
+  if(!window._gmSugFora){window._gmSugFora=true;document.addEventListener('mousedown',ev=>{const el=document.getElementById('gm-add-sug');if(!el||!el.innerHTML)return;if(ev.target.closest&&(ev.target.closest('#gm-add-sug')||ev.target.closest('#gm-add-busca')))return;el.innerHTML='';});}
+  // ── caderno completo pra escolher (com foto, por categoria, busca e filtro) ──
+  let _gmNav={q:'',cat:''};
+  window.gmCadNavegar=function(q){
+    _gmNav={q:String(q||''),cat:''};const sug=document.getElementById('gm-add-sug');if(sug)sug.innerHTML='';
+    document.getElementById('gm-nav')?.remove();
+    const ov=document.createElement('div');ov.id='gm-nav';ov.className='mov open';ov.style.zIndex='9600';
+    ov.innerHTML=`<div class="modal" style="width:980px;max-width:96vw;max-height:92vh;display:flex;flex-direction:column;padding:0;overflow:hidden">
+      <div style="display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid #e5e7eb"><div style="font-weight:800;color:#243e80;font-size:.98rem;flex:1">📒 Caderno Omoda &amp; Jaecoo — escolha os itens</div>
+        <button type="button" class="gm-b p" onclick="document.getElementById('gm-nav').remove()">Concluir</button></div>
+      <div style="padding:10px 18px 0"><input id="gm-nav-q" class="fc no-upper" style="width:100%;box-sizing:border-box" placeholder="🔍 Filtrar — nome, código, material ou categoria" value="${E(_gmNav.q)}" oninput="_gmNavSet('q',this.value)"></div>
+      <div id="gm-nav-chips" style="display:flex;gap:6px;flex-wrap:wrap;padding:10px 18px"></div>
+      <div id="gm-nav-lista" style="overflow:auto;padding:0 18px 18px;flex:1"></div></div>`;
+    document.body.appendChild(ov);_gmNavRender();setTimeout(()=>document.getElementById('gm-nav-q')?.focus(),30);
+  };
+  window._gmNavSet=function(k,v){_gmNav[k]=v;clearTimeout(window._gmNavT);window._gmNavT=setTimeout(_gmNavRender,k==='q'?150:0);};
+  function _gmNavRender(){
+    const chips=document.getElementById('gm-nav-chips'),box=document.getElementById('gm-nav-lista');if(!box)return;
+    const q=_gmNav.q,lb=cadLista().filter(x=>!_buscaNorm(q)||_gmBateu(x,q));
+    const cats=[...CAD_CATS.map(c=>[c[0],c[1]]),['out','Outros']];const n={};lb.forEach(x=>{const c=catDe(x);n[c]=(n[c]||0)+1;});
+    if(_gmNav.cat&&!n[_gmNav.cat])_gmNav.cat='';
+    const ch=(k,l,c)=>`<button type="button" class="gmc-chip ${_gmNav.cat===k?'on':''}" onclick="_gmNavSet('cat','${k}')" style="border:1.5px solid ${_gmNav.cat===k?'#243e80':'#e5e7eb'};background:${_gmNav.cat===k?'#243e80':'#fff'};color:${_gmNav.cat===k?'#fff':'#334155'};border-radius:999px;padding:5px 12px;font-size:.74rem;font-weight:700;cursor:pointer">${l} <span style="opacity:.7">${c}</span></button>`;
+    if(chips)chips.innerHTML=ch('','Todos',lb.length)+cats.filter(c=>n[c[0]]).map(([k,l])=>ch(k,l,n[k])).join('');
+    const no=new Set((GM.doc&&GM.doc.itens||[]).map(i=>i.lpu).filter(Boolean));
+    const l=_gmNav.cat?lb.filter(x=>catDe(x)===_gmNav.cat):lb;
+    if(!l.length){box.innerHTML='<div style="text-align:center;color:#94a3b8;padding:30px;font-size:.8rem">Nada no caderno com esse filtro.</div>';return;}
+    box.innerHTML=cats.map(([k,nome])=>{const its=l.filter(x=>catDe(x)===k);if(!its.length)return'';
+      return`<div style="font-size:.7rem;font-weight:800;color:#fff;background:linear-gradient(90deg,#243e80,#2f4f9c);border-radius:8px;padding:7px 12px;margin:12px 0 8px;text-transform:uppercase;letter-spacing:.06em">${E(nome)} <span style="opacity:.7;font-weight:600">· ${its.length}</span></div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px">${its.map(x=>{const f=GM_FOTOS[x.codigo],ja=no.has(x.id);
+          return`<div onclick="gmAdd('${x.id}');_gmNavRender();toast('${J(x.codigo)} adicionado ao orçamento','tok')" title="Clique pra adicionar${ja?' (já está no orçamento — soma +1)':''}" style="border:1.5px solid ${ja?'#22c55e':'#e5e7eb'};border-radius:10px;background:#fff;cursor:pointer;overflow:hidden;display:flex;flex-direction:column">
+            <div style="height:110px;background:#f8fafc;display:flex;align-items:center;justify-content:center;position:relative">${f?`<img src="${f}" style="max-width:100%;max-height:110px;object-fit:contain">`:'<span style="font-size:.7rem;color:#cbd5e1">sem foto</span>'}${ja?'<span style="position:absolute;top:6px;right:6px;background:#22c55e;color:#fff;font-size:.62rem;font-weight:800;border-radius:999px;padding:2px 8px">✓ no orçamento</span>':''}</div>
+            <div style="padding:8px 10px;flex:1"><div style="font-size:.68rem;color:#94a3b8;font-weight:800">${E(x.codigo)}</div><div style="font-size:.76rem;font-weight:800;color:#0f172a;line-height:1.3">${E(x.nome)}</div>
+              <div style="font-size:.66rem;color:#64748b;margin-top:2px">${E(medida(x)||'')}</div></div>
+            <div style="padding:6px 10px;border-top:1px solid #f1f5f9;display:flex;align-items:center"><b style="font-size:.78rem;flex:1">${R(x.preco)}</b><span style="font-size:.7rem;font-weight:800;color:#243e80">＋ Adicionar</span></div></div>`;}).join('')}</div>`;}).join('');
+  }
+  window._gmNavRender=_gmNavRender;
   window.gmAdd=function(id){const x=cadItem(id);if(!x)return;const ja=GM.doc.itens.find(i=>i.lpu===id&&!i.ambiente);if(ja)ja.qtd=N(ja.qtd)+1;else{const n={id:uid('i'),lpu:id,codigo:x.codigo,nome:x.nome,qtd:1,preco:N(x.preco)};if(ehM2(x)){n.larg=x.larg;n.alt=x.alt;n.preco=precoM2(x,n);}GM.doc.itens.push(n);}sujo();render();setTimeout(()=>{const b=document.getElementById('gm-add-busca');if(b)b.focus();},30);};
   window.gmVincular=function(id){if(!GM.doc)return;if(id==='__novo__'){render();gmCriarCardAbrir();return;}GM.doc.crmId=id||'';sujo();
     if(id&&!GM.doc.cliente){const n=cardNome(id);if(n)GM.doc.cliente=String(n).toUpperCase();}render();};
@@ -89368,7 +89616,7 @@ ${lista}`;
   @media(max-width:520px){#sec-cat-GRANDA_MOB .gmc-fam{grid-template-columns:1fr}#sec-cat-GRANDA_MOB .gmc-img{border-right:none;border-bottom:1px solid #f1f5f9}}
   `;document.head.appendChild(st);}catch(e){}
   function htmlCad(){
-    const todos=cadLista(),o=ops(),vis=adm()?cadTodos():todos,nInat=vis.length-todos.length;
+    const todos=cadLista(),o=ops(),nInat=adm()?cadTodos().length-todos.length:0,vis=(nInat>0&&GM.cadVerInat)?cadTodos():todos;
     const nrm=v=>String(v||'').toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
     const q=nrm(GM.cadQ);
     const lb=vis.filter(x=>!q||nrm([x.codigo,x.nome,x.descricao].join(' ')).includes(q));let l=lb;
@@ -89405,7 +89653,7 @@ ${lista}`;
         <button type="button" class="gm-b" onclick="gmCadExportar('xlsx')" title="Baixar o caderno inteiro em planilha">📊 Exportar Excel</button>
         <button type="button" class="dash-btn-conf" style="background:#dc2626;padding:7px 12px;font-size:.76rem" onclick="gmCadExportar('pdf')" title="Baixar o caderno inteiro em PDF, com fotos">📄 Exportar PDF</button>
 </div>
-      ${nInat>0?`<div style="font-size:.72rem;color:#64748b;margin:0 0 8px">🚫 ${nInat} ${pl(nInat,'item desativado aparece','itens desativados aparecem')} apagado${nInat>1?'s':''} — só você vê; não ${nInat>1?'aparecem':'aparece'} pra escolher no orçamento. Clique no ✎ pra reativar.</div>`:''}
+      ${nInat>0?`<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:.72rem;color:#64748b;margin:0 0 8px"><button type="button" class="gm-b" style="padding:4px 10px;font-size:.72rem" onclick="_gm.cadVerInat=!_gm.cadVerInat;_gmRender()">${GM.cadVerInat?'🙈 Esconder inativos':'🚫 Ver inativos ('+nInat+')'}</button><span>${GM.cadVerInat?`Mostrando também ${nInat} ${pl(nInat,'item desativado','itens desativados')} (apagado${nInat>1?'s':''}) — clique no ✎ pra reativar.`:`Mostrando só os itens ativos.`}</span></div>`:''}
       <div class="gmc-chips"><button type="button" class="gmc-chip ${!GM.cadCat?'on':''}" onclick="_gm.cadCat='';_gmRender()">Todos<span>${lb.length}</span></button>
         ${cats.filter(c=>nCat[c[0]]).map(([k,n])=>`<button type="button" class="gmc-chip ${GM.cadCat===k?'on':''}" onclick="_gm.cadCat=_gm.cadCat==='${k}'?'':'${k}';_gmRender()">${n}<span>${nCat[k]}</span></button>`).join('')}</div>
       ${l.length?lista:'<div class="dash-card" style="text-align:center;color:#94a3b8;padding:30px">Nada no caderno com essa busca.</div>'}`;
@@ -89766,6 +90014,7 @@ const ORC_GRUPOS=[
   {k:'cavalete',ic:'🏗️',l:'Cavalete'},
   {k:'totem',ic:'🗼',l:'Totem'},
   {k:'neon',ic:'💡',l:'Neon LED'},
+  {k:'revestimento',ic:'🧱',l:'Revestimento em ACM'},
   {k:'outros',ic:'🧩',l:'Outros'}];
 function _orcGrupoRc(rc){
   if(!rc)return'outros';if(rc.grupo&&ORC_GRUPOS.some(g=>g.k===rc.grupo))return rc.grupo;
@@ -89822,6 +90071,7 @@ function _orcRcCurto(r,k){
   if(k==='letra')n=n.replace(/^letra caixa\s*(com|em)?\s*/i,'');
   if(k==='totem')n=n.replace(/^totem monol[ií]tico\s*[—-]\s*/i,'');
   if(k==='cavalete')n=n.replace(/^cavalete em\s*/i,'');
+  if(k==='revestimento')n=n.replace(/^revestimento em\s*/i,'');
   n=n.trim();return n?n.charAt(0).toUpperCase()+n.slice(1):r.nome;
 }
 function _orcRcSub(r){const m=/\(([^)]+)\)/.exec(r.nome||'');return m?'':(r.categoria==='placa'?'placa':'');}
@@ -89884,7 +90134,7 @@ function E2(s){return _orcxEsc(s);}
     return p.tipo==='config'&&recGrupo(p)===k;
   };
   // categorias oferecidas ao vendedor (na ordem do orçamento) + caderno + outro
-  const NOVOS=[['letra','🔠','Letra caixa'],['fachada','🏢','Fachada e testeira'],['placa','🪧','Placa'],['cavalete','🏗️','Cavalete'],['totem','🗼','Totem'],['neon','💡','Neon LED']];
+  const NOVOS=[['letra','🔠','Letra caixa'],['fachada','🏢','Fachada e testeira'],['placa','🪧','Placa'],['cavalete','🏗️','Cavalete'],['totem','🗼','Totem'],['neon','💡','Neon LED'],['revestimento','🧱','Revestimento em ACM']];
   NOVOS.forEach(([k,ic,l])=>{let d=CRM_ORC_CHECKLIST.find(x=>x.key===k);if(!d){d={key:k};CRM_ORC_CHECKLIST.push(d);}Object.assign(d,{ic,l,match:matchGrupo(k),novo:true});});
   let cad=CRM_ORC_CHECKLIST.find(x=>x.key==='caderno');if(!cad){cad={key:'caderno'};CRM_ORC_CHECKLIST.push(cad);}
   Object.assign(cad,{ic:'📒',l:'Produto pronto de caderno',novo:true,match:(p,it)=>p.tipo==='catalogo'&&(!it||!it.prodId||String(p.produtoId)===String(it.prodId))});
@@ -90299,6 +90549,7 @@ const CORES_PANTONE_U=[["100","FEF380"],["101","FFF166"],["102","FFEC2D"],["103"
     const R=rot.toUpperCase();const mod=mv.startsWith('m:')?mv.slice(2):'';
     const out={};
     if(key==='fachada'||mv==='e:fachada'||/\bACM\b/.test(R))out.acm=true;
+    if(key==='revestimento'&&out.acm)out.acm='4'; // (2026-11-30) revestimento: cores dos ACM de 4 mm
     if(mod==='acril'||/ACR[IÍ]LIC|POLICARBONATO/.test(R))out.acril=true;
     if(key==='letra'||/PINT|GALVANIZ/.test(R))out.tinta=mod==='acril'?'acril':(mod==='pvc10'||mod==='pvc20')?'pvc':'letra';
     // (2026-11-10, Guilherme: "nas letras com iluminação não aparece pro usuário escolher o LED") — halo e frente acrílico
@@ -90312,6 +90563,9 @@ const CORES_PANTONE_U=[["100","FEF380"],["101","FFF166"],["102","FFEC2D"],["103"
     if(key==='neon'||/NEON/.test(R))out.neon=true;
     if(/LONA|ADESIV|IMPRESS|VINIL|ENVELOP|BANNER/.test(R))out.impr=true;
     if(!Object.keys(out).length)out.mat=true;   // nenhuma regra: pede material, cor e acabamento por escrito
+    // (2026-11-30, Guilherme: "totem monolítico precisa pedir mais informações... só dizer que é monolítico não serve")
+    // do que é feito, se é vazado, se é adesivado e se tem letra caixa — sempre, em qualquer modelo monolítico
+    if(key==='totem'&&mv.startsWith('r:')){out.totem=true;delete out.mat;delete out.tinta;} // (2026-11-30) monolítico: estrutura NÃO é pintada — não pede cor
     return out;
   }
   window._ckPrecisa=_ckPrecisa;
@@ -90335,7 +90589,9 @@ const CORES_PANTONE_U=[["100","FEF380"],["101","FFF166"],["102","FFEC2D"],["103"
   }
   function matsHtml(key,mv,mats){
     const p=_ckPrecisa(key,mv);mats=mats||{};let h='';
-    if(p.acm){const a=mats.acm||{};h+=campo('acm','Cor do ACM','',acmCores().map(c=>({v:c,l:'ACM '+_tit(c)+' · 3 mm'})),a.outro?{outro:a.outro}:{v:a.cor||''});}
+    if(p.acm){const a=mats.acm||{};
+      const ops=p.acm==='4'?[...new Set((typeof _orcAcm4Lista==='function'?_orcAcm4Lista():[]).map(x=>x.cor))].map(c=>({v:c,l:'ACM '+_tit(c)+' · 4 mm'})):acmCores().map(c=>({v:c,l:'ACM '+_tit(c)+' · 3 mm'}));
+      h+=campo('acm','Cor do ACM','',ops,a.outro?{outro:a.outro}:{v:a.cor||''});}
     if(p.acril){const a=mats.acril||{};const ga=a.key?acrilDoValor(a.key):a.cod?acrilDoValor(a.cod):null;
       h+=campo('acril','Acrílico da frente','',acrilGrupos().map(x=>({v:x.key,l:x.nome})),a.outro?{outro:a.outro}:{v:ga?ga.key:''});}
     if(p.neon){const a=mats.neon||{};
@@ -90356,6 +90612,21 @@ const CORES_PANTONE_U=[["100","FEF380"],["101","FFF166"],["102","FFEC2D"],["103"
       const tit=p.tinta==='acril'?'Pintura de fora da letra':p.tinta==='pvc'?'Cor da pintura PU':p.tinta==='estrutura'?'Cor da pintura da estrutura':'Cor da pintura da letra';
       const dica=p.tinta==='acril'?'A chapa galvanizada é pintada por dentro de branco fosco — aqui é a cor de fora (laterais).':'';
       h+=campo('tinta',p.tinta==='tubo'?'Cor da pintura do tubo metálico':tit,dica,[],a.outro?{outro:a.outro}:a.nome?{outro:a.nome}:{});}
+    if(p.totem){const a=mats.totem||{};
+      const sn=(cls,v,on)=>`<select class="${cls}" onchange="this.style.borderColor='#e5e7eb'${on||''}" style="${inp}"><option value="">Escolha…</option><option value="Sim" ${v==='Sim'?'selected':''}>Sim</option><option value="Não" ${v==='Não'?'selected':''}>Não</option></select>`;
+      h+=`<div class="crm-ck-mat" data-tipo="totem" style="margin-top:8px;border:1px dashed #f9a8d4;border-radius:8px;padding:8px 10px;background:#fff">
+        <div style="font-size:.66rem;font-weight:800;color:#be185d;margin-bottom:6px">🗼 DETALHES DO TOTEM MONOLÍTICO</div>
+        <label style="${lbl}">Do que será feito *</label>
+        <input type="text" class="crm-ck-tt-mat no-upper" value="${esc(a.mat||'')}" oninput="this.style.borderColor='#e5e7eb'" placeholder="Ex.: estrutura metálica revestida em ACM 3 mm preto fosco, base em chapa galvanizada" style="${inp}">
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px">
+          <div><label style="${lbl}">É vazado? *</label>${sn('crm-ck-tt-vaz',a.vazado)}</div>
+          <div><label style="${lbl}">É adesivado? *</label>${sn('crm-ck-tt-ades',a.adesivado)}</div>
+          <div><label style="${lbl}">Tem letra caixa? *</label>${sn('crm-ck-tt-lc',a.letraCaixa,";const d=this.closest('.crm-ck-mat').querySelector('.crm-ck-tt-lc-box');if(d)d.style.display=this.value==='Sim'?'':'none'")}</div>
+        </div>
+        <div class="crm-ck-tt-vaz-box" style="margin-top:8px"><input type="text" class="crm-ck-tt-vazdet no-upper" value="${esc(a.vazadoDet||'')}" placeholder="Se vazado: o que é vazado e o que vai por trás (ex.: logo vazado com acrílico leitoso + LED)" style="${inp}"></div>
+        <div class="crm-ck-tt-lc-box" style="margin-top:8px;${a.letraCaixa==='Sim'?'':'display:none'}"><label style="${lbl}">Como é a letra caixa *</label>
+          <input type="text" class="crm-ck-tt-lcdet no-upper" value="${esc(a.letraCaixaDet||'')}" oninput="this.style.borderColor='#e5e7eb'" placeholder="Ex.: logo BURGER KING em letra caixa iluminada, frente acrílico, nas 2 faces" style="${inp}"></div>
+      </div>`;}
     if(p.tubo){const a=mats.tubo||{};
       h+=`<div class="crm-ck-mat" data-tipo="tubo" style="margin-top:8px"><label style="${lbl}">Especificações do tubo metálico *</label>
         <input type="text" class="crm-ck-mat-txt no-upper" value="${esc(a.outro||'')}" oninput="this.style.borderColor='#e5e7eb'" placeholder="Ex.: tubo Ø 8&quot; (203 mm), parede 4,75 mm, 6 m de altura livre, galvanizado" style="${inp}">
@@ -90385,6 +90656,12 @@ const CORES_PANTONE_U=[["100","FEF380"],["101","FFF166"],["102","FFEC2D"],["103"
     const out={},faltas=[];
     row.querySelectorAll('.crm-ck-mat').forEach(w=>{
       const tipo=w.dataset.tipo,sel=w.querySelector('.crm-ck-mat-sel'),v=sel?sel.value:'',txt=(w.querySelector('.crm-ck-mat-txt')?.value||'').trim();
+      if(tipo==='totem'){const g=c=>w.querySelector(c);const val=c=>String(g(c)?.value||'').trim();const t={mat:val('.crm-ck-tt-mat'),vazado:val('.crm-ck-tt-vaz'),adesivado:val('.crm-ck-tt-ades'),letraCaixa:val('.crm-ck-tt-lc')};
+        const vd=val('.crm-ck-tt-vazdet');if(vd)t.vazadoDet=vd;const ld=val('.crm-ck-tt-lcdet');if(t.letraCaixa==='Sim'&&ld)t.letraCaixaDet=ld;
+        const mk=(c,txt)=>{faltas.push(txt);const x=g(c);if(x)x.style.borderColor='#dc2626';};
+        if(!t.mat)mk('.crm-ck-tt-mat','do que o totem será feito');if(!t.vazado)mk('.crm-ck-tt-vaz','se é vazado');if(!t.adesivado)mk('.crm-ck-tt-ades','se é adesivado');
+        if(!t.letraCaixa)mk('.crm-ck-tt-lc','se tem letra caixa');else if(t.letraCaixa==='Sim'&&!t.letraCaixaDet)mk('.crm-ck-tt-lcdet','como é a letra caixa');
+        out.totem=t;return;}
       const nomes={acm:'a cor do ACM',acril:'o acrílico da frente',tinta:'a cor da pintura',led:'o LED',neon:'a cor do neon',impr:'o acabamento da impressão',mat:'o material, a cor e o acabamento',chapeu:'como é feito o chapéu',tubo:'as especificações do tubo metálico'};
       if(tipo==='mat'||tipo==='chapeu'||tipo==='tubo'){const i=w.querySelector('.crm-ck-mat-txt');if(!txt){faltas.push(nomes[tipo]);if(i)i.style.borderColor='#dc2626';return;}out[tipo]={outro:txt};return;}
       const livre=v==='__outro'||v==='__ral'||v==='__pc';
@@ -90459,6 +90736,7 @@ const CORES_PANTONE_U=[["100","FEF380"],["101","FFF166"],["102","FFEC2D"],["103"
     if(m.chapeu)p.push('Chapéu: '+m.chapeu.outro);
     if(m.tinta)p.push((m.tubo?'Pintura do tubo: ':'Pintura: ')+(m.tinta.outro||m.tinta.nome));
     if(m.tubo)p.push('Tubo: '+m.tubo.outro);
+    if(m.totem){const t=m.totem;p.push('Feito em: '+t.mat);p.push('Vazado: '+t.vazado+(t.vazadoDet?' ('+t.vazadoDet+')':''));p.push('Adesivado: '+t.adesivado);p.push('Letra caixa: '+t.letraCaixa+(t.letraCaixa==='Sim'&&t.letraCaixaDet?' ('+t.letraCaixaDet+')':''));}
     return p.join(' · ');};
   window._ckMatsTxt=matsTxt;
   const _tx=_crmCkTextoItem;
@@ -90476,8 +90754,11 @@ const CORES_PANTONE_U=[["100","FEF380"],["101","FFF166"],["102","FFEC2D"],["103"
         if(m.tinta&&!m.tinta.outro){const t=tintas().find(x=>x.key===m.tinta.key||(m.tinta.cod&&String(x.cod)===String(m.tinta.cod)));if(t)orc2.letra.tinta={cod:t.cod||'',nome:t.nome,precoL:t.precoL,nova:!!t.nova};}
         else if(m.tinta&&m.tinta.outro)avisos.push('pintura pedida: '+m.tinta.outro);
       }
+      // (2026-11-30) revestimento ACM 4 mm: a cor pedida vira o ACM 4 mm da lista (chapa 1,50 m quando tiver)
+      if(it.key==='revestimento'&&m.acm&&orc8.form){const l=(typeof _orcAcm4Lista==='function'?_orcAcm4Lista():[]).filter(x=>m.acm.cor&&x.cor===m.acm.cor).sort((a,b)=>b.w-a.w);
+        if(l.length){orc8.form.vars=orc8.form.vars||{};orc8.form.vars.acm=l[0].cod;}else if(m.acm.outro||m.acm.cor)avisos.push('ACM pedido: '+(m.acm.outro||m.acm.cor));}
       if(orc2.prodTipo==='fachada'&&orc2.fach&&m.acm){if(m.acm.cor&&acmCores().includes(m.acm.cor))orc2.fach.cor=m.acm.cor;else if(m.acm.outro)avisos.push('ACM pedido: '+m.acm.outro);}
-      if(orc2.prodTipo!=='letra'&&orc2.prodTipo!=='fachada'){const t=matsTxt(m);if(t)avisos.push(t);}
+      if(orc2.prodTipo!=='letra'&&orc2.prodTipo!=='fachada'&&it.key!=='revestimento'){const t=matsTxt(m);if(t)avisos.push(t);}
       _orc2ReRenderProdutos();
       if(avisos.length)toast('O vendedor pediu '+avisos.join(' · ')+' — escolha a matéria-prima equivalente','tinf');
     }catch(err){console.warn('orçar com materiais',err);}
@@ -91420,7 +91701,7 @@ function render(soLista){
     const extra=c.pedidoPrazo?`<div class="chx-sub" style="color:#c2410c">⏳ Pediu mais prazo: até ${fmtD(c.pedidoPrazo.novo)}</div>`:prorr;
     let prazoCol,sitCol,ultCol;
     if(enc){
-      prazoCol=`<span class="chx-mut">${fmtD(String(c.encerradoEm||'').slice(0,10))}</span>${c.resolvidoNoPrazo===false?`<div class="chx-sub" style="color:#b91c1c">🔴 resolvido com ${duTxt(c.diasAtrasoResolucao||0)} de atraso</div>`:''}${prorr}`;
+      prazoCol=`<span class="chx-mut">${fmtD(String(c.encerradoEm||'').slice(0,10))}</span>${c.resolvidoNoPrazo===false?`<div class="chx-sub" style="color:#b91c1c">🔴 resolvido com <span class="chx-nb">${duTxt(c.diasAtrasoResolucao||0)}</span> de atraso</div>`:''}${prorr}`;
       const av=c.avaliacao&&AVAL[c.avaliacao.nota];
       sitCol=pill(s.txt,s.cor,s.bg);ultCol=av?pill(av.l,av.cor,av.bg):(c.encerradoTipo==='SEM_NECESSIDADE'?'<span class="chx-sub">Não precisou mais</span>':'');
     }else{
@@ -93544,9 +93825,97 @@ function _cardPessoa(p,x,y,cor,i){
     <div class="uorg-av" style="${lid?`background:${cor};color:#fff`:`background:${cor}1f;color:${cor}`}">${E(_ini(p.nome))}</div>
     <div class="uorg-tx"><div class="uorg-nm" title="${E(p.nome)}">${E(p.nome)}</div><div class="uorg-sb">${E(_nvLabel(p))}${p.tipo?' · '+E(p.tipo):''}</div></div></div>`;
 }
+// (2026-11-30, pedido do Guilherme) Organograma com HIERARQUIA real, não mais todo setor pendurado na Diretoria:
+//   Diretor Guilherme Carbonare → Fernando (Coordenador, vem do setor PCP) e Projetos;
+//     Fernando → Produção, Planejamento, Qualidade, Compras;
+//   Diretor Paulo Carbonare → Comercial (+ Prospecção), Financeiro, RH.
+// Setor que não estiver no mapa entra debaixo do Paulo. Se não achar os dois diretores, cai no desenho antigo.
+const UORG_HIER={
+  G:{re:/GUILHERME\s+CARBON/,diretos:['PROJETOS'],coordSetor:'PCP',coordCargo:'Coordenador',coordSub:['PRODUÇÃO','PLANEJAMENTO','QUALIDADE','COMPRAS']},
+  P:{re:/PAULO/,diretos:['COMERCIAL','PROSPECÇÃO','FINANCEIRO','RH']}
+};
+function _norm(t){return String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();}
+function _renderHier(cv,ln,d){
+  const g=d.dir.find(p=>UORG_HIER.G.re.test(_norm(p.nomeOrig))),pa=d.dir.find(p=>p!==g&&UORG_HIER.P.re.test(_norm(p.nomeOrig)));
+  if(!g||!pa)return false;
+  g.cargo=g.cargo||'Diretor';pa.cargo=pa.cargo||'Diretor';
+  const S={};d.setores.forEach(z=>{S[z.k]=z;});const usados=new Set();
+  const pega=k=>{const z=S[k];if(!z||!z.pessoas.length||usados.has(k))return null;usados.add(k);return z;};
+  // coordenador = 1º do setor PCP (maior nível); o resto do PCP (se houver) fica numa coluna debaixo dele
+  let coord=null,coordResto=null;const pcp=S[UORG_HIER.G.coordSetor];
+  if(pcp&&pcp.pessoas.length){usados.add(pcp.k);coord=pcp.pessoas[0];coord.cargo=UORG_HIER.G.coordCargo;
+    if(pcp.pessoas.length>1)coordResto=Object.assign({},pcp,{pessoas:pcp.pessoas.slice(1)});}
+  const gDir=UORG_HIER.G.diretos.map(pega).filter(Boolean);
+  const gCoord=UORG_HIER.G.coordSub.map(pega).filter(Boolean);if(coordResto)gCoord.push(coordResto);
+  if(!coord){gDir.push(...gCoord.splice(0));}
+  const pDir=UORG_HIER.P.diretos.map(pega).filter(Boolean);
+  d.setores.forEach(z=>{if(!usados.has(z.k)&&z.pessoas.length){usados.add(z.k);pDir.push(z);}});
+  // cadeia (pra trilha do detalhe)
+  st.cadeia={};gDir.forEach(z=>st.cadeia[z.k]=[g.nome]);gCoord.forEach(z=>st.cadeia[z.k]=[g.nome,coord?coord.nome:'']);pDir.forEach(z=>st.cadeia[z.k]=[pa.nome]);
+  if(coord)st.cadeia['__coord']=[g.nome];
+  const COL=CW+GX,BR=GX*3,y1=DIR_Y,y2=y1+P_H+80,y3=coord?y2+P_H+80:y2;
+  // colunas
+  const colsG=gDir.length+gCoord.length,colsP=pDir.length;
+  const W=Math.max((colsG+colsP)*COL+BR+GX,760);
+  const x0=(W-((colsG+colsP)*COL+BR))/2;
+  const xCol=(c,br)=>x0+c*COL+(br?BR:0)+GX/2;
+  const corDir='#1a2b5e';let h='',paths='',i=0;
+  const cardSetor=(z,x,y,k)=>`<div class="uorg-cd uorg-s" data-setor="${E(z.k)}" style="left:${x}px;top:${y}px;width:${CW}px;height:64px;border-top:3px solid ${z.cor};animation-delay:${k*40}ms" onclick="_uorgSetor('${J(z.k)}')">
+      <div class="uorg-av uorg-ico" style="background:${z.cor}1f">${z.ico}</div>
+      <div class="uorg-tx"><div class="uorg-nm">${E(z.nome)}</div><div class="uorg-sb">${E(_pl(z.pessoas.length,'pessoa','pessoas'))}</div></div></div>`;
+  const curva=(xa,ya,xb,yb,cor,set,em)=>`<path class="uorg-l" data-setor="${E(set)}"${em?` data-email="${E(em)}"`:''} d="M${xa} ${ya} C${xa} ${ya+40},${xb} ${yb-40},${xb} ${yb}" stroke="${cor}"/>`;
+  let maxN=0;
+  const colSetor=(z,c,br,k,xPai,yPai)=>{
+    const x=xCol(c,br),cx=x+CW/2;
+    paths+=curva(xPai,yPai,cx,y3,z.cor,z.k);
+    h+=cardSetor(z,x,y3,k);
+    const lx=x+14;maxN=Math.max(maxN,z.pessoas.length);
+    z.pessoas.forEach((p,j)=>{const py=y3+96+j*P_STEP,my=py+P_H/2;
+      paths+=`<path class="uorg-l" data-setor="${E(z.k)}" data-email="${E(p.email)}" d="M${lx} ${y3+64} L${lx} ${my-10} Q${lx} ${my},${lx+10} ${my} L${x+28} ${my}" stroke="${z.cor}"/>`;
+      h+=_cardPessoa(p,x+28,py,z.cor,i++);});
+  };
+  // diretores
+  const gx=colsG?(xCol(0,false)+xCol(colsG-1,false)+CW)/2-CW/2:xCol(0,false);
+  const px=colsP?(xCol(colsG,true)+xCol(colsG+colsP-1,true)+CW)/2-CW/2:xCol(colsG,true);
+  h+=`<div class="uorg-grupo" style="left:${gx-14}px;top:${y1-26}px;width:${CW+28}px;height:${P_H+40}px"><span>👑 Diretor</span></div>`;
+  h+=`<div class="uorg-grupo" style="left:${px-14}px;top:${y1-26}px;width:${CW+28}px;height:${P_H+40}px"><span>👑 Diretor</span></div>`;
+  h+=_cardPessoa(g,gx,y1,corDir,i++);h+=_cardPessoa(pa,px,y1,corDir,i++);
+  // outros da diretoria (se houver) ao lado, sem filhos
+  d.dir.filter(p=>p!==g&&p!==pa).forEach((p,j)=>{h+=_cardPessoa(p,px+(j+1)*(CW+16),y1,corDir,i++);});
+  const gB=[gx+CW/2,y1+P_H],pB=[px+CW/2,y1+P_H];
+  let c=0,k=0;
+  gDir.forEach(z=>colSetor(z,c++,false,k++,gB[0],gB[1]));
+  if(coord&&gCoord.length){
+    const cx0=xCol(c,false),cx1=xCol(c+gCoord.length-1,false)+CW,fx=(cx0+cx1)/2-CW/2;
+    const cor=(pcp&&pcp.cor)||'#ea580c';
+    paths+=curva(gB[0],gB[1],fx+CW/2,y2,cor,pcp.k,coord.email);
+    h+=`<div class="uorg-grupo" style="left:${fx-14}px;top:${y2-26}px;width:${CW+28}px;height:${P_H+40}px"><span>🧭 Coordenação</span></div>`;
+    h+=_cardPessoa(coord,fx,y2,cor,i++);
+    gCoord.forEach(z=>colSetor(z,c++,false,k++,fx+CW/2,y2+P_H));
+  }else if(coord){
+    h+=_cardPessoa(coord,xCol(c,false),y2,pcp.cor,i++);
+    paths+=curva(gB[0],gB[1],xCol(c,false)+CW/2,y2,pcp.cor,pcp.k,coord.email);c++;
+  }
+  pDir.forEach(z=>colSetor(z,c++,true,k++,pB[0],pB[1]));
+  const H=y3+96+maxN*P_STEP+20;
+  cv.style.width=W+'px';cv.style.height=H+'px';ln.setAttribute('width',W);ln.setAttribute('height',H);ln.innerHTML=paths;
+  cv.insertAdjacentHTML('beforeend',h);st.W=W;st.H=H;st.coordEmail=coord?coord.email:'';
+  // o coordenador entra na lista de pessoas do PCP pra busca/detalhe funcionarem
+  return true;
+}
 function _render(){
   const cv=document.getElementById('uorg-cv'),ln=document.getElementById('uorg-ln');if(!cv||!ln)return;
   const d=st.dados=_dados();
+  st.cadeia=null;
+  let hierOk=false;
+  try{cv.querySelectorAll('.uorg-cd,.uorg-grupo').forEach(n=>n.remove());hierOk=_renderHier(cv,ln,d);}catch(e){console.warn('organograma hierárquico',e);hierOk=false;}
+  if(hierOk){
+    const r=document.getElementById('uorg-resumo');
+    if(r)r.textContent=`${_pl(d.total,'pessoa','pessoas')} · ${_pl(d.setores.length,'setor','setores')}`+(d.nDesl?` · ${_pl(d.nDesl,'desligado fora do organograma','desligados fora do organograma')}`:'');
+    if(st.sel&&_achar(st.sel))_uorgPessoa(st.sel,true);else if(st.foco&&d.setores.some(s=>s.k===st.foco))_uorgSetor(st.foco,true);else{st.sel=st.foco=null;_uorgVerTudo(false);}
+    return;
+  }
+  st.cadeia=null;
   cv.querySelectorAll('.uorg-cd,.uorg-grupo').forEach(n=>n.remove());
   const nS=d.setores.length,W=Math.max(nS*(CW+GX),Math.max(1,d.dir.length)*(CW+16)+60,480);
   const corDir='#1a2b5e';let h='',paths='',i=0;
@@ -93597,7 +93966,7 @@ window._uorgSetor=function(k,sil){
   const el=document.querySelector(`#uorg-cv .uorg-s[data-setor="${CSS.escape(k)}"]`),s=(st.dados.setores||[]).find(z=>z.k===k);if(!el||!s)return;
   st.foco=k;st.sel=null;const det=document.getElementById('uorg-det');if(det)det.classList.remove('open');
   document.querySelectorAll('#uorg-cv .uorg-cd.uorg-sel').forEach(c=>c.classList.remove('uorg-sel'));
-  _realce(set=>set===k||set==='DIRETORIA');
+  _realce((set,em)=>set===k||set==='DIRETORIA'||(!!st.coordEmail&&em===st.coordEmail));
   const y=parseFloat(el.style.top);_focarEm(el,{y:y-20,h:96+s.pessoas.length*P_STEP+20});
 };
 window._uorgPessoa=function(email,sil){
@@ -93607,7 +93976,7 @@ window._uorgPessoa=function(email,sil){
   if(p.setor==='DIRETORIA')_realce((set,em)=>set==='DIRETORIA'&&(!em||em===email));
   else _realce((set,em)=>set==='DIRETORIA'||(set===p.setor&&(!em||em===email)));
   const s=(st.dados.setores||[]).find(z=>z.k===p.setor),cor=s?s.cor:'#1a2b5e';
-  if(!sil&&el&&s){const sc=document.querySelector(`#uorg-cv .uorg-s[data-setor="${CSS.escape(s.k)}"]`);_focarEm(sc,{y:parseFloat(sc.style.top)-20,h:96+s.pessoas.length*P_STEP+20});}
+  if(!sil&&el&&s){const sc=document.querySelector(`#uorg-cv .uorg-s[data-setor="${CSS.escape(s.k)}"]`);if(sc)_focarEm(sc,{y:parseFloat(sc.style.top)-20,h:96+s.pessoas.length*P_STEP+20});else _focarEm(el,{y:parseFloat(el.style.top)-20,h:P_H+40});}
   const det=document.getElementById('uorg-det');if(!det)return;
   const BT='border-radius:6px;cursor:pointer;font-size:.72rem;padding:5px 9px;font-weight:600;white-space:nowrap';
   const nvSel=p.adm?`<span style="font-size:.68rem;font-weight:700;color:#fff;background:#0f172a;border-radius:6px;padding:5px 9px">Administrador</span>`
@@ -93618,7 +93987,7 @@ window._uorgPessoa=function(email,sil){
       <div style="min-width:0"><div style="font-size:.98rem;font-weight:800;color:#0f172a">${E(p.nome)}</div>
         <div style="font-size:.74rem;color:#0891b2;overflow-wrap:anywhere">${E(p.email)}</div>
         <div style="font-size:.72rem;color:#64748b;margin-top:2px">${E(p.setor==='DIRETORIA'?'Diretoria':_setorNome(p.setor))} · ${E(_nvLabel(p))}${p.tipo?' · '+E(p.tipo):''}</div></div></div>
-    <div class="uorg-trilha">👑 Diretoria${p.setor!=='DIRETORIA'?` <span>›</span> ${E(_setorNome(p.setor))}`:''} <span>›</span> <b>${E(p.nome)}</b></div>
+    <div class="uorg-trilha">${(()=>{const ch=st.cadeia;if(ch&&p.setor!=='DIRETORIA'){const ehCoord=st.coordEmail===p.email;const cad=(ehCoord?ch['__coord']:ch[p.setor])||[];return'👑 '+cad.filter(Boolean).map(E).join(' <span>›</span> ')+(ehCoord?'':` <span>›</span> ${E(_setorNome(p.setor))}`);}return'👑 Diretoria'+(p.setor!=='DIRETORIA'?` <span>›</span> ${E(_setorNome(p.setor))}`:'');})()} <span>›</span> <b>${E(p.nome)}</b></div>
     <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:12px;align-items:center">${nvSel}
       <button type="button" onclick="abrirMenusUsuario('${J(p.email)}')" style="${BT};background:#f5f3ff;border:1px solid #c4b5fd;color:#6d28d9">🧩 Menus</button>
       ${typeof _ttAbrir==='function'?`<button type="button" onclick="_ttAbrir('${J(p.email)}')" style="${BT};background:#fff7ed;border:1px solid #fdba74;color:#c2410c">🔄 Trocar pessoa</button>`:''}
@@ -93903,7 +94272,7 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 (function(){
   const st=document.createElement('style');
   st.textContent=`
-  #fin-sec-hoje{max-width:1100px}
+  #fin-sec-hoje{max-width:none;width:100%} /* (2026-11-30, Guilherme) ocupa a largura toda, não para mais no meio */
   .fh-top{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;background:#fff;border:1.5px solid #e2e8f0;border-radius:14px;padding:14px 16px;margin-bottom:12px}
   .fh-dia{font-size:.74rem;color:#64748b;font-weight:700}
   .fh-falta{font-size:1.15rem;font-weight:800;color:#0f172a;margin-top:2px}
@@ -97924,7 +98293,7 @@ function _orc2ValorVendaProdutos(d){d=d||orc2.doc;if(!d)return 0;try{return _orc
     return r;};nf._l3d=_f._l3d;orc2CalcFachada=nf;}
   // modelos da planilha: tira a linha de % e põe a fixação da categoria
   if(typeof orc8CalcReceita==='function'){const _c=orc8CalcReceita;orc8CalcReceita=function(rc,L,A){let r=semInsumos(_c.apply(this,arguments));
-    try{const g=typeof _orcGrupoRc==='function'?_orcGrupoRc(rc):'outros',l=N(L),a=N(A);if(!(l>0&&a>0)||g==='cavalete')return r;const ct=2*(l+a),q2=_orc2Qtd;
+    try{const g=typeof _orcGrupoRc==='function'?_orcGrupoRc(rc):'outros',l=N(L),a=N(A);if(!(l>0&&a>0)||g==='cavalete'||g==='revestimento')return r;const ct=2*(l+a),q2=_orc2Qtd;
       if(g==='totem'){const n=_orcFixPontos('totem',{A:a}),c=_orcFixCod(ORC_FIX.totem.parabolt);r=comFix(r,{tipo:'parede',pontos:n,bucha:c,parafuso:'',regra:ORC_FIX.totem.regra});
         r.items=r.items.filter(i=>!/^Parafuso — fixação$/.test(i.name)||i.cost>0);}
       else if(g==='neon'){const n=_orcFixPontos('neon',{contorno:ct});if(!temFix(r)){const F={tipo:'parede',pontos:n,bucha:_orcFixCod(ORC_FIX.neon.bucha),parafuso:_orcFixCod(ORC_FIX.neon.parafuso),regra:ORC_FIX.neon.regra};
@@ -103423,6 +103792,72 @@ body.gc-ch-fab-on #nat-aviso{bottom:88px}
     if(btn){btn.disabled=true;btn.textContent='Salvando…';}
     try{await window._fbUpdateCfgField(['googleOAuthClientId'],v);cfg.googleOAuthClientId=v;_tc=null;fecharJanela('mo-gcal-cfg');toast('Configurado ✅ — agora clique em "Ligar ao Google Agenda"','tok');carregarGis().catch(()=>{});try{_uxMdRefresh();}catch(e){}}
     catch(e){console.error(e);toast('Não consegui salvar: '+(e.message||e),'terr');if(btn){btn.disabled=false;btn.textContent='Salvar';}}
+  };
+})();
+</script>
+<script>
+// (2026-11-30, pedido do Guilherme) Menus do painel de Configurações SEMPRE em ordem alfabética (ignora o emoji
+// do começo). "Minha Conta" fica fixa no topo (é a tela que abre primeiro). Se algum menu novo for incluído depois,
+// por código ou no HTML, o observador reordena sozinho.
+(function(){
+  const chave=b=>String(b.textContent||'').replace(/^[^A-Za-zÀ-ÿ0-9]+/,'').trim();
+  function ordenar(){
+    const side=document.getElementById('cfg-menu-side');if(!side)return;
+    const bts=[...side.querySelectorAll(':scope > .cfg-menu-btn')];
+    const fixo=bts.filter(b=>b.dataset.sec==='conta'),resto=bts.filter(b=>b.dataset.sec!=='conta').sort((a,b)=>chave(a).localeCompare(chave(b),'pt-BR',{sensitivity:'base'}));
+    const nova=fixo.concat(resto);
+    if(nova.every((b,i)=>bts[i]===b))return;
+    nova.forEach(b=>side.appendChild(b));
+  }
+  window._cfgOrdenarMenu=ordenar;
+  function ini(){ordenar();const side=document.getElementById('cfg-menu-side');if(side&&window.MutationObserver)new MutationObserver(ordenar).observe(side,{childList:true});}
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ini);else ini();
+})();
+</script>
+<script>
+// ══ Revestimento em ACM 4 mm — ACM vem da lista de matérias-primas (2026-11-30, Clabonde) ══
+// Lista todos os ACM de 4 mm da planilha do Mubsys (orc3.base), com o tamanho da chapa lido do nome
+// (1220/1250/1500 × 5000). O orçamentista escolhe a cor e o cálculo usa o código, o preço e a área daquela chapa.
+// Padrão: ACM branco fosco 1500 × 5000 4 mm (cód. 1063). Itens antigos sem escolha continuam no 1063.
+const ORC_ACM4_PADRAO='1063';
+function _orcAcm4Lista(){
+  const out=[];
+  try{Object.entries((typeof orc3!=='undefined'&&orc3.base)||{}).forEach(([cod,m])=>{
+    const n=String((m&&m.n)||'').toUpperCase().replace(/\s+/g,' ').trim();
+    if(!/^ACM\b/.test(n)||!/(^|[^\d])0?4 ?MM\b/.test(n))return;
+    const d=n.match(/(\d{3,4}) ?X ?(\d{4})/);if(!d)return;
+    const w=Number(d[1])/1000,h=Number(d[2])/1000;
+    const cor=n.replace(/^ACM\s+/,'').replace(/\s*\d{3,4} ?X ?\d{4}.*$/,'').trim()||'—';
+    out.push({cod:String(cod),nome:n,cor,w,h,area:Math.round(w*h*10000)/10000,v:Number(m.v)||0});
+  });}catch(e){console.warn('lista ACM 4 mm',e);}
+  return out.sort((a,b)=>a.cor.localeCompare(b.cor,'pt-BR')||a.w-b.w);
+}
+function _orcAcm4Titulo(c){return String(c||'').toLowerCase().replace(/(^|[\s(\/.-])([a-zà-ú])/g,(x,a,b)=>a+b.toUpperCase());}
+function _orcAcm4Med(x){const f=v=>String(Math.round(v*100)/100).replace('.',',');return f(x.w)+' × '+f(x.h)+' m';}
+function _orcAcm4Escolhido(V){
+  const l=_orcAcm4Lista(),q=String((V&&V.acm)||'').replace(/[.,]0+$/,'');
+  return l.find(x=>x.cod===q)||l.find(x=>x.cod===ORC_ACM4_PADRAO)||null;
+}
+function _orcAcm4CampoHtml(c,vars){
+  const l=_orcAcm4Lista(),sel=_orcAcm4Escolhido(vars),E=_orcxEsc;
+  if(!l.length)return _orcxCampo(E(c.rot),'<div class="orcx-hint">Nenhum ACM de 4 mm na lista de matérias-primas — o cálculo usa o código '+ORC_ACM4_PADRAO+'.</div>','');
+  const brl=v=>{try{return _orcxBRL(v);}catch(e){return'R$ '+v;}};
+  const ops=l.map(x=>`<option value="${E(x.cod)}" ${sel&&sel.cod===x.cod?'selected':''}>ACM ${E(_orcAcm4Titulo(x.cor))} · 4 mm · chapa ${E(_orcAcm4Med(x))} — ${E(brl(x.area>0?x.v/x.area:0))}/m² (cód. ${E(x.cod)})</option>`).join('');
+  return _orcxCampo(E(c.rot)+' *',`<select class="fc no-upper" onchange="orc12Var('${c.k}',this.value)">${ops}</select>`,'Lista de matérias-primas: todos os ACM de 4 mm cadastrados.');
+}
+(function(){
+  if(typeof orc8CalcReceita!=='function')return;
+  const _c=orc8CalcReceita;
+  orc8CalcReceita=function(rc,L,A,V){
+    try{
+      if(rc&&(rc.campos||[]).some(c=>c.tipo==='acm4')){
+        const x=_orcAcm4Escolhido(V);
+        if(x){const vv=Object.assign({},V||{},{acm:x.cod});
+          const rc2=Object.assign({},rc,{itens:(rc.itens||[]).map(i=>i.acmVar?Object.assign({},i,{cod:x.cod,div:x.area,rot:'ACM '+_orcAcm4Titulo(x.cor)+' 4 mm ('+_orcAcm4Med(x)+')'}):i)});
+          return _c.call(this,rc2,L,A,vv);}
+      }
+    }catch(e){console.warn('revestimento ACM 4 mm',e);}
+    return _c.apply(this,arguments);
   };
 })();
 </script>
