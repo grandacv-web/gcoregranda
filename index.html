@@ -75916,7 +75916,7 @@ function _orc2RenderEditor(c){
     <div class="orc2-k total"><small>Total cliente</small><b id="orc2-k-total">—</b></div>
     <div class="acs">
       ${d.tipo==='produto'?`<button type="button" onclick="orc2IncluirOperacionais()" title="Transformar em Produto e instalação">＋ Operacionais</button>`:''}
-      ${d.id?`<button type="button" onclick="orc2NovaRevisao()" title="${_orc2RevPendente(d)?'O card voltou pra REVISÃO DE ORÇAMENTO — abra uma nova revisão':'Abrir uma nova revisão deste orçamento'}" ${_orc2RevPendente(d)?'style="background:#f59e0b;border-color:#f59e0b"':''}>📝 ${d.rev?'Rev. '+d.rev:'Revisão'}</button>`:''}<button type="button" onclick="orc2SalvarModelo()" title="Guardar este orçamento como modelo pra reaproveitar">⭐ Modelo</button>
+      ${d.id?`<button type="button" onclick="orc2NovaRevisao()" title="${_orc2RevPendente(d)?'O card voltou pra REVISÃO DE ORÇAMENTO — abra uma nova revisão':'Abrir uma nova revisão deste orçamento'}" ${_orc2RevPendente(d)?'style="background:#f59e0b;border-color:#f59e0b"':''}>📝 ${d.rev?'Rev. '+d.rev:'Revisão'}</button>`:''}<button type="button" onclick="orc2SalvarModelo()" title="Guardar este orçamento como modelo pra reaproveitar">⭐ Modelo</button>${d.id?`<button type="button" onclick="orc2DuplicarAtual()" title="Criar um orçamento novo igual a este (o original não muda)">⧉ Duplicar orçamento</button>`:''}
       <button type="button" class="salvar" onclick="orc2Salvar()">💾 Salvar</button>
       <button type="button" onclick="orc2Pdf()">📄 PDF</button>
       <button type="button" onclick="orc2Fechar()" title="Voltar pra lista">✕</button>
@@ -76207,10 +76207,28 @@ function orc2Abrir(fonte,id){
   else{const x=orc2.salvos[id];if(!x)return;d=JSON.parse(JSON.stringify(x));d.produtos=d.produtos||[];d.operacionais=Object.assign({campos:null,resultado:null,instConta:'SIM',freteConta:'SIM',vpAuto:true},d.operacionais||{});}
   orc2.doc=d;orc2.aba=d.tipo==='operacionais'?'operacionais':(d.produtos.length?'produtos':'projeto');orc2.letra=null;orc2.letraEditId=null;orc2.fach=null;orc2.fachEditId=null;orc2.prodTipo='letra';orc2.ia=null;orc2.man=null;orcxEstado.ultimaCidadeUF='';orc2.view='editor';orc2Render();
 }
+// (2026-12-01, Clabonde: "aqui ter botão de duplicar o orçamento") a cópia vira um orçamento NOVO: número novo, sem
+// vínculo com o card do CRM, sem revisões/aprovação/entrega do original. O original não muda.
+function _orc2LimparCopia(d){
+  d.id=null;d.criadoEm=null;delete d._legadoId;delete d.numero;d.crm=null;
+  ['enviadoEm','validadeAte','followUp','dataSalvo','dataDisplay','por','atualizadoEm','atualizadoPor','rev','revisoes','revMotivo','revEm','revAuto','revObs','entregue','aprovacao'].forEach(k=>delete d[k]);
+  d.produtos=(d.produtos||[]).map(p=>Object.assign({},p,{id:_orc2Id()}));
+  return d;
+}
 function orc2Duplicar(fonte,id){
   orc2Abrir(fonte,id);if(!orc2.doc)return;
-  const d=orc2.doc;d.id=null;d.criadoEm=null;delete d._legadoId;delete d.numero;d.crm=null;delete d.enviadoEm;delete d.validadeAte;delete d.followUp;d.produtos=(d.produtos||[]).map(p=>Object.assign({},p,{id:_orc2Id()}));
-  orc2Render();toast('Cópia aberta — ajuste o que precisar e salve','tinf');
+  _orc2LimparCopia(orc2.doc);
+  orc2Render();_orc2GuardarRascunho();toast('Cópia aberta — ajuste o que precisar (salva sozinha)','tinf');
+}
+async function orc2DuplicarAtual(){
+  if(!orc2.doc)return;
+  try{if(window._orcAutoSalvarAgora)await window._orcAutoSalvarAgora();}catch(e){}
+  const o=orc2.doc;if(!o||!o.id){toast('Este orçamento ainda não foi salvo — não há o que duplicar','terr');return;}
+  const nome=(o.projeto&&o.projeto.empresa)||'Sem cliente';
+  const d=_orc2LimparCopia(JSON.parse(JSON.stringify(o)));
+  orc2.doc=d;orc2.aba=d.tipo==='operacionais'?'operacionais':(d.produtos.length?'produtos':'projeto');
+  orc2.letra=null;orc2.letraEditId=null;orc2.fach=null;orc2.fachEditId=null;orc2.ia=null;orc2.man=null;orc2.view='editor';
+  orc2Render();_orc2GuardarRascunho();toast('Cópia de '+nome+' aberta — é um orçamento novo, o original não muda','tok');
 }
 async function orc2Excluir(fonte,id){
   const x=fonte==='legado'?orcxEstado.salvos[id]:orc2.salvos[id];if(!x)return;
@@ -99369,14 +99387,14 @@ const ORC_CONDS_PAG=['50% ENTRADA + 1 PARCELA 30 DIAS','50% ENTRADA + 2 PARCELAS
   function arrumarBarra(){
     const b=document.querySelector('#sec-cat-ORCAMENTOS .orc2-barra');if(!b)return;const acs=b.querySelector('.acs');if(!acs)return;
     const bt=s=>[...acs.querySelectorAll('button')].find(x=>(x.getAttribute('onclick')||'').indexOf(s)>=0);
-    const salvar=bt('orc2Salvar()'),rev=bt('orc2NovaRevisao'),mod=bt('orc2SalvarModelo'),ops=bt('orc2IncluirOperacionais');
+    const salvar=bt('orc2Salvar()'),rev=bt('orc2NovaRevisao'),mod=bt('orc2SalvarModelo'),dup=bt('orc2DuplicarAtual'),ops=bt('orc2IncluirOperacionais');
     if(salvar)salvar.style.display='none';
     const revPend=rev&&/f59e0b/.test(rev.getAttribute('style')||'');
     let menu=acs.querySelector('.orc-mais');
     if(!menu){menu=document.createElement('div');menu.className='orc-mais';menu.innerHTML='<button type="button" class="orc-mais-bt" title="Mais opções" onclick="event.stopPropagation();this.parentNode.classList.toggle(\'ab\')">⋯</button><div class="orc-mais-lst"></div>';
       const x=bt('orc2Fechar');acs.insertBefore(menu,x||null);}
     const lst=menu.querySelector('.orc-mais-lst');
-    [rev&&!revPend?rev:null,mod,ops].filter(Boolean).forEach(x=>{if(x.parentNode!==lst)lst.appendChild(x);});
+    [rev&&!revPend?rev:null,mod,dup,ops].filter(Boolean).forEach(x=>{if(x.parentNode!==lst)lst.appendChild(x);});
     // (2026-11-19) "Salvar agora" saiu: o orçamento salva sozinho 2,5 s depois de cada alteração e antes de PDF/fechar/mover
     const st=document.getElementById('orc2-barra-st');if(st&&/Salvo$|Não salvo$/.test(st.textContent.trim())){const d=orc2.doc;st.textContent=d&&d.id?'☁️ Tudo salvo':'✏️ Rascunho — salva sozinho quando tiver produto ou operacional';}
   }
