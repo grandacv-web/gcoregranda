@@ -34,7 +34,7 @@
      arquivo de propósito — ver _checarNovaVersaoSistema() mais abaixo, que lê só os
      primeiros KB do HTML publicado (sem baixar o arquivo de 2MB+ inteiro) pra comparar com
      este valor e avisar quem estiver com o navegador aberto que tem versão nova. -->
-<script>const APP_BUILD_VERSION='2026-12-01.9';</script>
+<script>const APP_BUILD_VERSION='2026-12-01.10';</script>
 <script>
 // ── Arquivos no Cloudinary com o NOME ORIGINAL (2026-10-27, a pedido do usuário: "ao baixar não
 // distorcer nem mudar o nome do arquivo") ──
@@ -11243,7 +11243,7 @@ function _semOcLinhas(){
       if(_pedRespondeuSemOC(ped))return;
       if(ped.tipo&&ped.tipo!=='Venda')return;
       try{exige=_pedGrupoExigeOC(ped)||'';}catch(e){}
-      if((!ped.origemComercial||ped.importadoPlanilha)&&!exige)return;
+      if((!ped.origemComercial||ped.importadoPlanilha)&&!exige&&!ped.ocCobrarForcado)return;
     }else{
       if(r.ocUrl)return;
       try{exige=_pedGrupoExigeOC({cliente:r.cl||'',job:r.job||'',os:r.p})||'';}catch(e){}
@@ -11542,7 +11542,7 @@ function _ocCobProximaIso(p){
   const d=_addDiasUteis(_ocCobBaseIso(p),OC_COB_AUTO_DIAS);return d?fmtISOLocal(d):'';
 }
 function _ocCobAutoElegivel(p){
-  try{return!!(p&&!_pedTemOC(p)&&!p.ocNA&&!_pedRespondeuSemOC(p)&&(!p.tipo||p.tipo==='Venda')&&!(p.os&&isVendaCancelada(p.os))&&_ocCobDest(p).cliente.length);}catch(e){return false;}
+  try{return!!(p&&!_pedTemOC(p)&&(!p.ocNA||p.ocCobrarForcado)&&!_pedRespondeuSemOC(p)&&(!p.tipo||p.tipo==='Venda')&&!(p.os&&isVendaCancelada(p.os))&&_ocCobDest(p).cliente.length);}catch(e){return false;}
 }
 let _ocCobAutoRodando=false;
 async function _ocCobAutoRodar(){
@@ -11559,7 +11559,7 @@ async function _ocCobAutoRodar(){
       try{
         await window._fbTx(String(p.id),srv=>{
           ganhou=false;
-          if(!srv||_pedTemOC(srv)||srv.ocNA||_pedRespondeuSemOC(srv))return null;
+          if(!srv||_pedTemOC(srv)||(srv.ocNA&&!srv.ocCobrarForcado)||_pedRespondeuSemOC(srv))return null;
           const prox=_ocCobProximaIso(srv);
           if(!prox||prox>hoje)return null;
           const cl=String(srv.ocCobAutoClaimEm||'');
@@ -105024,6 +105024,33 @@ if(typeof _uxMdRender==='function'){
 })();
 })();
 
+</script>
+<script>
+// ══ COBRANÇA DE OC FORÇADA (2026-12-01, Clabonde: "lançar este pedido na lista dos sem ordem de compra pra
+// enviar COBRANÇA AUTOMÁTICA POR EMAIL" — OS 330, BLUEFIT PEDROSO DE MORAIS ADICIONAL) ══════════════════
+// p.ocCobrarForcado = o pedido entra na lista "Pedidos sem Ordem de Compra" e na cobrança automática a cada
+// 5 dias úteis, mesmo que a emissão tenha respondido "Não" pra OC, que o cliente não esteja num grupo que
+// exige OC ou que tenha sido marcado N.A. Sai da lista sozinho quando a OC for anexada (como qualquer outro).
+(function(){
+  try{const _r=_pedRespondeuSemOC;_pedRespondeuSemOC=function(p){if(p&&p.ocCobrarForcado)return false;return _r.apply(this,arguments);};}catch(e){console.warn('oc forçada',e);}
+  try{const _n=_ocNAInfo;_ocNAInfo=function(ped){if(ped&&ped.ocCobrarForcado)return null;return _n.apply(this,arguments);};}catch(e){console.warn('oc forçada',e);}
+  // marcação única do pedido pedido pelo Clabonde (roda no navegador de um administrador, uma vez)
+  let feito=false;
+  async function marcar(){
+    if(feito)return;
+    try{if(!_getUserCat().isAdm||!window._fbTx||!Array.isArray(pedidos)||!pedidos.length)return;}catch(e){return;}
+    feito=true;
+    const txt=p=>[p.cliente,p.nomeFantasia,p.job].join(' ');
+    const alvos=pedidos.filter(p=>p&&!p.ocCobrarForcado&&!_pedTemOC(p)&&String(p.os||'').split(/\s*\/\s*/).indexOf('330')>=0&&/BLUEFIT/i.test(txt(p))&&/PEDROSO/i.test(txt(p))&&/ADICIONAL/i.test(txt(p)));
+    for(const p of alvos){
+      const reg={em:new Date().toISOString(),por:'Clabonde (pedido de 01/12/2026)'};
+      try{await window._fbTx(String(p.id),srv=>(srv&&!srv.ocCobrarForcado)?{ocCobrarForcado:reg}:null);p.ocCobrarForcado=reg;
+        try{if(document.getElementById('conselho-sem-oc-list'))renderPedidosSemOC();}catch(e){}
+      }catch(e){console.warn('marcar cobrança de OC',p.os,e);feito=false;}
+    }
+  }
+  setInterval(()=>{if(!feito)marcar();},20000);setTimeout(marcar,8000);
+})();
 </script>
 </body>
 </html>
