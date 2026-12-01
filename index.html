@@ -34,7 +34,7 @@
      arquivo de propósito — ver _checarNovaVersaoSistema() mais abaixo, que lê só os
      primeiros KB do HTML publicado (sem baixar o arquivo de 2MB+ inteiro) pra comparar com
      este valor e avisar quem estiver com o navegador aberto que tem versão nova. -->
-<script>const APP_BUILD_VERSION='2026-12-01.20';</script>
+<script>const APP_BUILD_VERSION='2026-12-01.21';</script>
 <script>
 // ── Arquivos no Cloudinary com o NOME ORIGINAL (2026-10-27, a pedido do usuário: "ao baixar não
 // distorcer nem mudar o nome do arquivo") ──
@@ -6611,13 +6611,76 @@ window._fbUpdateCfgField=(parts,value)=>{
 // (avulsa de Ferramentas + CRM Comercial) — a mutação local (cfg.tarefasGerais.push/find/
 // filter) continua acontecendo igual antes, só pra a TELA atualizar na hora; quem persiste de
 // verdade agora é sempre esta função, nunca mais o _fbSaveCfg(cfg) do documento inteiro.
-window._fbTxTarefasGerais=(mutatorFn)=>runTransaction(db,async(tx)=>{
-  const ref=doc(db,'sistema','config');
-  const snap=await tx.get(ref);
-  const atuais=(snap.exists()&&snap.data().tarefasGerais)||[];
-  const novas=mutatorFn(atuais.slice());
-  tx.update(ref,{tarefasGerais:novas});
-});
+// ══ ARQUIVO DE TAREFAS CONCLUÍDAS (2026-12-01) ══════════════════════════════════════════════
+// Motivo: sistema/config passou de 1 MB (limite do Firestore) e TODA gravação nele passou a ser
+// recusada ("invalid-argument ... exceeds the maximum allowed size"). Metade do peso era
+// cfg.tarefasGerais com centenas de tarefas já concluídas. Agora as concluídas há mais de 30 dias
+// saem do config sozinhas e vão pra documentos próprios por mês (sistema/tarefasArquivo_AAAA_MM,
+// campo itens{id:tarefa}) — ver _fbTgArquivar e _tgIniciarArquivo. Na memória do navegador
+// cfg.tarefasGerais continua com TODAS (ativas + arquivadas), então relatórios, indicadores e
+// históricos seguem iguais. window._tgArq = { id: {mes, j:JSON da tarefa como está no arquivo} }.
+window._tgArq=window._tgArq||{};
+window._fbTgArqCarregar=async(meses)=>{
+  const lidos=await Promise.all(meses.map(m=>getDoc(doc(db,'sistema','tarefasArquivo_'+m)).then(sn=>[m,sn.exists()?(sn.data().itens||{}):{}]).catch(e=>{console.warn('arquivo de tarefas',m,e);return [m,null];})));
+  const mapa={};
+  lidos.forEach(([m,it])=>{if(!it)return;Object.keys(it).forEach(id=>{if(it[id])mapa[id]={mes:m,j:JSON.stringify(it[id])};});});
+  return mapa;
+};
+// Move pro arquivo as tarefas concluídas antes de limiteIso — tudo numa transação só (o arquivo do
+// mês e a retirada do config entram juntos ou nada entra).
+window._fbTgArquivar=(limiteIso,maxN)=>{
+  let res=null;
+  return runTransaction(db,async(tx)=>{
+    res={n:0,mapa:{}};
+    const ref=doc(db,'sistema','config');
+    const snap=await tx.get(ref);
+    const atuais=(snap.exists()&&snap.data().tarefasGerais)||[];
+    const mover=[],ficar=[];
+    atuais.forEach(t=>{const q=t&&t.status==='concluida'&&t.id!=null&&String(t.concluidaEm||t.criadaEm||'');(q&&q<limiteIso&&mover.length<maxN)?mover.push(t):ficar.push(t);});
+    if(!mover.length)return;
+    const porMes={};
+    mover.forEach(t=>{const d=String(t.concluidaEm||t.criadaEm||'');const m=/^\d{4}-\d{2}/.test(d)?d.slice(0,4)+'_'+d.slice(5,7):'sem_data';(porMes[m]=porMes[m]||[]).push(t);});
+    const meses=Object.keys(porMes);
+    const lidos=await Promise.all(meses.map(m=>tx.get(doc(db,'sistema','tarefasArquivo_'+m))));
+    const mapa={};
+    meses.forEach((m,i)=>{
+      const it=Object.assign({},(lidos[i].exists()&&lidos[i].data().itens)||{});
+      porMes[m].forEach(t=>{it[String(t.id)]=t;mapa[String(t.id)]={mes:m,j:JSON.stringify(t)};});
+      if(JSON.stringify(it).length>850000)throw new Error('o arquivo de tarefas de '+m+' ficaria grande demais');
+      tx.set(doc(db,'sistema','tarefasArquivo_'+m),{itens:it});
+    });
+    tx.update(ref,{tarefasGerais:ficar});
+    res={n:mover.length,mapa};
+  }).then(()=>res);
+};
+// Gravação de tarefa (mesma de antes) agora enxerga também as arquivadas: quem chama recebe a lista
+// ativa + arquivadas; tarefa arquivada que foi alterada (ex.: reaberta) volta pra lista ativa; tarefa
+// arquivada que foi excluída sai do arquivo; as demais arquivadas continuam onde estão.
+window._fbTxTarefasGerais=(mutatorFn)=>{
+  let tirados=[];
+  return runTransaction(db,async(tx)=>{
+    tirados=[];
+    const ref=doc(db,'sistema','config');
+    const snap=await tx.get(ref);
+    const atuais=(snap.exists()&&snap.data().tarefasGerais)||[];
+    const arq=window._tgArq||{};
+    const vivos=new Set(atuais.map(t=>t&&String(t.id)));
+    const arqIds=Object.keys(arq).filter(id=>!vivos.has(id));
+    const comb=atuais.slice().concat(arqIds.map(id=>JSON.parse(arq[id].j)));
+    const res=mutatorFn(comb)||[];
+    const novas=[],ficou=new Set();
+    res.forEach(t=>{
+      const id=t&&t.id!=null?String(t.id):null;
+      if(id!==null&&arq[id]&&!vivos.has(id)){
+        if(ficou.has(id))return;ficou.add(id);
+        if(JSON.stringify(t)!==arq[id].j){novas.push(t);tirados.push(id);}
+      }else novas.push(t);
+    });
+    arqIds.forEach(id=>{if(!ficou.has(id))tirados.push(id);});
+    tirados.forEach(id=>{tx.update(doc(db,'sistema','tarefasArquivo_'+arq[id].mes),new FieldPath('itens',id),deleteField());});
+    tx.update(ref,{tarefasGerais:novas});
+  }).then(r=>{tirados.forEach(id=>{try{delete window._tgArq[id];}catch(e){}});return r;});
+};
 // Versão GENÉRICA de _fbTxTarefasGerais pra qualquer campo de cfg que seja uma LISTA
 // (2026-09-21, a pedido do usuário: "nao pode sumir absolutamente mais nada do
 // sistema nunca mais" — auditoria encontrou mais 3 campos-lista salvos até então só
@@ -7731,6 +7794,7 @@ async function load(){
       let _pfIdAnt=null;try{if(typeof _pfIdx==='number'&&Array.isArray(cfg.produtos)&&cfg.produtos[_pfIdx])_pfIdAnt=cfg.produtos[_pfIdx].id;}catch(e){}
       try{if(data&&Array.isArray(data.produtos)&&window._prodPendAplicar)data.produtos=window._prodPendAplicar(data.produtos);}catch(e){console.warn('pendentes produtos',e);}
       cfg=Object.assign(cfg,data);
+      _tgAplicarArquivo();
       try{if(_pfIdAnt!=null&&Array.isArray(cfg.produtos)&&!(cfg.produtos[_pfIdx]&&String(cfg.produtos[_pfIdx].id)===String(_pfIdAnt))){const j=cfg.produtos.findIndex(x=>x&&String(x.id)===String(_pfIdAnt));if(j>=0)_pfIdx=j;}}catch(e){}_cfgSemAvisoPrazo();if(cfg.k)try{emailjs.init(cfg.k)}catch(e){}atualizarBotaoNovoPedido();_atualizarBadgeAvisos();};
     let _cfgOk=false;
     if(window._fbCfgPrimeiraEWatch){
@@ -7758,7 +7822,41 @@ async function load(){
     if(cfg2) cfg=Object.assign(cfg,JSON.parse(cfg2));
   }
   if(cfg.k) try{emailjs.init(cfg.k)}catch(e){}
+  _tgAplicarArquivo();
+  try{_tgIniciarArquivo();}catch(e){console.warn('arquivo de tarefas',e);}
   // Pedidos vêm do Firestore via listener em tempo real (configurado após login)
+}
+// Arquivo de tarefas concluídas (2026-12-01) — ver window._fbTxTarefasGerais/_fbTgArquivar.
+// Junta na memória as tarefas arquivadas à lista ativa que veio do servidor (sem duplicar).
+function _tgAplicarArquivo(){
+  try{
+    const arq=window._tgArq||{};const ks=Object.keys(arq);if(!ks.length)return;
+    const live=Array.isArray(cfg.tarefasGerais)?cfg.tarefasGerais:[];
+    const ids=new Set(live.map(t=>t&&String(t.id)));
+    const extras=[];ks.forEach(id=>{if(!ids.has(id))extras.push(JSON.parse(arq[id].j));});
+    if(extras.length)cfg.tarefasGerais=live.concat(extras);
+  }catch(e){console.warn('arquivo de tarefas',e);}
+}
+let _tgArqIniciado=false;
+function _tgIniciarArquivo(){
+  if(_tgArqIniciado||!window._fbTgArqCarregar)return;_tgArqIniciado=true;
+  const meses=['sem_data'];const h=new Date();
+  for(let a=2026,m=1;a<h.getFullYear()||(a===h.getFullYear()&&m<=h.getMonth()+1);m++){if(m>12){m=0;a++;continue;}meses.push(a+'_'+String(m).padStart(2,'0'));}
+  window._fbTgArqCarregar(meses).then(mapa=>{
+    Object.assign(window._tgArq,mapa);
+    _tgAplicarArquivo();
+    try{_refreshTarefasBadge();}catch(e){}
+    // Arquivamento automático: concluídas há mais de 30 dias saem do config (uma vez por abertura).
+    setTimeout(()=>{
+      const lim=new Date(Date.now()-30*86400000).toISOString();
+      window._fbTgArquivar(lim,1500).then(r=>{
+        if(!r||!r.n)return;
+        Object.assign(window._tgArq,r.mapa);
+        _tgAplicarArquivo();
+        console.log('Arquivo de tarefas: '+r.n+' tarefa(s) concluída(s) movida(s) pro arquivo');
+      }).catch(e=>console.warn('arquivo de tarefas: arquivamento não rodou',e));
+    },15000);
+  }).catch(e=>console.warn('arquivo de tarefas: não carregou',e));
 }
 
 function save(){
