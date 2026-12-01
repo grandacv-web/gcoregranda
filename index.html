@@ -34,7 +34,7 @@
      arquivo de propósito — ver _checarNovaVersaoSistema() mais abaixo, que lê só os
      primeiros KB do HTML publicado (sem baixar o arquivo de 2MB+ inteiro) pra comparar com
      este valor e avisar quem estiver com o navegador aberto que tem versão nova. -->
-<script>const APP_BUILD_VERSION='2026-12-01.16';</script>
+<script>const APP_BUILD_VERSION='2026-12-01.20';</script>
 <script>
 // ── Arquivos no Cloudinary com o NOME ORIGINAL (2026-10-27, a pedido do usuário: "ao baixar não
 // distorcer nem mudar o nome do arquivo") ──
@@ -3150,6 +3150,7 @@ select.fc{cursor:pointer}
           <option value="andamento">🔵 Em andamento</option>
           <option value="atrasado">🔴 Atrasados</option>
           <option value="concluido">✅ Concluídos</option>
+          <option value="concluido_atraso">🟠 Concluídos com atraso</option>
         </select>
         <select id="prod-fil-tipo" onchange="prodRenderAtivo()" style="padding:9px 12px;border-radius:8px;border:1.5px solid #e5e7eb;font-size:.83rem;font-family:inherit;cursor:pointer" title="Filtrar por tipo de pedido (ex.: só Garantia / Retrabalho)">
           <option value="">🏷️ Todos os tipos</option>
@@ -6335,6 +6336,61 @@ window._fbWatchCrmEmpresas=(cb,errCb)=>onSnapshot(collection(db,'crmEmpresas'),s
 // (2026-11-09) Lista de colaboradores do RH: merge POR COLABORADOR (id). Antes a lista inteira de um
 // navegador substituía a do servidor — se duas telas salvassem perto, o colaborador recém-criado por
 // uma (upload do Cartão Ponto) sumia do cadastro e o ponto dele ficava "órfão" (caso Josué/Kevin).
+// ── PRODUTOS: MERGE POR PRODUTO + EDIÇÕES PENDENTES (2026-12-01, Clabonde: "estamos cadastrando matérias-primas
+// e ao mudar de produto e voltar somem — preciso que salve tudo que é feito"). Causa: a lista inteira de
+// produtos (cfg.produtos) ia como UM bloco só — o navegador que salvasse por último sobrescrevia a lista toda.
+// (a) Duas pessoas (ou a atualização automática de preços no navegador de outro usuário de Projetos/admin)
+//     mexendo em produtos ao mesmo tempo: a lista de quem salvou depois apagava as matérias-primas que a outra
+//     tinha acabado de lançar. (b) No próprio navegador: enquanto uma gravação ainda estava a caminho do
+//     servidor, chegava uma atualização de qualquer outra tela (o config é o mesmo documento pra tudo), a ficha
+//     voltava pra versão sem a linha recém-lançada e a próxima linha era gravada em cima dessa versão — a
+//     anterior sumia. Agora: (1) cada produto é juntado separado e campo a campo com o que está no servidor;
+//     (2) o que este navegador alterou e ainda não foi confirmado pelo servidor é reaplicado em cima de cada
+//     atualização que chega, até a gravação terminar.
+const _prodPend=new Map();const _prodPendDel=new Map();let _prodPendSeq=0;
+function _fbClone(x){try{return JSON.parse(JSON.stringify(x));}catch(e){return x;}}
+function _fbMergeProdutos(b,l,s){
+  const ok=a=>Array.isArray(a)&&a.every(x=>x&&typeof x==='object'&&x.id!=null);
+  if(!ok(b)||!ok(l)||!ok(s))return l;
+  const mB=new Map(b.map(x=>[String(x.id),x])),mL=new Map(l.map(x=>[String(x.id),x]));
+  const out=[],vis=new Set();
+  s.forEach(xs=>{const id=String(xs.id);vis.add(id);const xb=mB.get(id),xl=mL.get(id);
+    if(!xl){if(!xb)out.push(xs);return;}                       // criado por outra pessoa fica; apagado aqui sai
+    out.push(xb?_fbMerge3(xb,xl,xs):xl);});
+  l.forEach(xl=>{const id=String(xl.id);if(vis.has(id))return;vis.add(id);const xb=mB.get(id);
+    if(!xb||!_fbEq(xl,xb))out.push(xl);});                   // criado aqui fica; apagado por outra pessoa só volta se mudei
+  return out;
+}
+// guarda o que este navegador mudou em produtos nesta gravação (devolve o nº da gravação)
+function _prodPendRegistrar(data){
+  try{
+    const base=_fbBases.sistema&&_fbBases.sistema.config;
+    if(!base||!Array.isArray(base.produtos)||!Array.isArray(data.produtos))return 0;
+    const mB=new Map(base.produtos.filter(x=>x&&x.id!=null).map(x=>[String(x.id),x]));
+    const seq=++_prodPendSeq,vistos=new Set();
+    data.produtos.forEach(p=>{if(!p||p.id==null)return;const id=String(p.id);vistos.add(id);const xb=mB.get(id);
+      if(xb&&_fbEq(p,xb))return;
+      _prodPend.set(id,{b:xb?_fbClone(xb):null,l:_fbClone(p),seq});});
+    mB.forEach((x,id)=>{if(!vistos.has(id))_prodPendDel.set(id,seq);});
+    return seq;
+  }catch(e){console.warn('produtos pendentes',e);return 0;}
+}
+function _prodPendLimpar(seq,atraso){
+  if(!seq)return;
+  setTimeout(()=>{_prodPend.forEach((e,id)=>{if(e.seq===seq)_prodPend.delete(id);});_prodPendDel.forEach((q,id)=>{if(q===seq)_prodPendDel.delete(id);});},atraso||0);
+}
+// reaplica as edições ainda não confirmadas sobre a lista que acabou de chegar do servidor
+window._prodPendAplicar=function(L){
+  if(!Array.isArray(L)||(!_prodPend.size&&!_prodPendDel.size))return L;
+  let out=L;
+  if(_prodPendDel.size)out=out.filter(p=>!(p&&p.id!=null&&_prodPendDel.has(String(p.id))));
+  else out=out.slice();
+  const ix=new Map();out.forEach((p,i)=>{if(p&&p.id!=null)ix.set(String(p.id),i);});
+  _prodPend.forEach((e,id)=>{const i=ix.get(id);
+    if(i==null){if(!e.b)out.push(_fbClone(e.l));return;}
+    out[i]=e.b?_fbMerge3(e.b,_fbClone(e.l),out[i]):_fbClone(e.l);});
+  return out;
+};
 function _fbMergeArrId(b,l,s,apagados){
   const ok=a=>Array.isArray(a)&&a.every(x=>x&&typeof x==='object'&&x.id!=null);
   if(!ok(b)||!ok(l)||!ok(s))return l;
@@ -6362,6 +6418,7 @@ const _fbSaveCfgTx=(data)=>{
   // antiga do servidor (o upload dizia "salvo", mas os colaboradores novos não iam). Vale pra todas as
   // configurações, não só o RH.
   data=Object.assign({},data);
+  const _ppSeq=_prodPendRegistrar(data);
   return runTransaction(db,async(tx)=>{
     const ref=doc(db,'sistema','config');
     const snap=await tx.get(ref);
@@ -6387,11 +6444,14 @@ const _fbSaveCfgTx=(data)=>{
     // 2026-10-17 (segurança dos produtos): só admin/Projetos alteram produtos e modelos de instalação. Para os
     // demais, esses campos vão SEMPRE com o valor atual do servidor — a regra do banco recusa qualquer mudança.
     try{if(typeof _prodPodeEditar==='function'&&!_prodPodeEditar()){['produtos','modelosInstalacao','modelosEmbalagem','produtosCodigos'].forEach(k=>{if(k in atual)safeData[k]=atual[k];else delete safeData[k];});}}catch(e){}
+    // 2026-12-01: produtos juntados POR PRODUTO (nunca mais a lista inteira de um navegador por cima da do servidor)
+    try{if(typeof _prodPodeEditar==='function'&&_prodPodeEditar()&&baseCfg&&snap.exists()&&Array.isArray(data.produtos)&&Array.isArray(atual.produtos)&&Array.isArray(baseCfg.produtos))safeData.produtos=_fbMergeProdutos(baseCfg.produtos,data.produtos,atual.produtos);}catch(e){console.warn('merge produtos',e);}
     // 2026-10-18: código de produto é definitivo — o registro do servidor sempre vence (nunca muda um código já dado)
     try{const rc=atual.produtosCodigos||{};if(Object.keys(rc).length){const novo=Object.assign({},safeData.produtosCodigos||{},rc);try{const tr=Object.assign({},atual.prodCodTrocas||{},safeData.prodCodTrocas||{});if(Object.keys(tr).length)safeData.prodCodTrocas=tr;Object.entries(tr).forEach(([id,t])=>{if(t&&t.para&&novo[id]===t.de)novo[id]=t.para;});}catch(e){} /* 2026-11-26: troca de código AUTORIZADA pelo Clabonde (separação de produto) — só id+de→para listados em cfg.prodCodTrocas */safeData.produtosCodigos=novo;if(Array.isArray(safeData.produtos))safeData.produtos.forEach(p=>{if(p&&p.id&&novo[p.id]&&p.codigo!==novo[p.id])p.codigo=novo[p.id];});}}catch(e){}
     try{if(baseCfg&&snap.exists()&&Array.isArray(data.rhFuncionarios)&&Array.isArray(atual.rhFuncionarios)&&Array.isArray(baseCfg.rhFuncionarios))safeData.rhFuncionarios=_fbMergeArrId(baseCfg.rhFuncionarios,data.rhFuncionarios,atual.rhFuncionarios,window._rhIdsExcluidos);}catch(e){console.warn('merge rhFuncionarios',e);}
     tx.set(ref,safeData);
-  }).catch(e=>{
+  }).then(r=>{_prodPendLimpar(_ppSeq,5000);return r;}).catch(e=>{
+    _prodPendLimpar(_ppSeq,0);
     console.error('_fbSaveCfg: falhou (dado inválido pro Firestore, ou erro de transação) — nada foi salvo no servidor',e);
     if(typeof toast==='function')toast('Erro ao salvar no servidor: '+(e&&e.message||e)+' — sua alteração pode não ter sido salva pra todo mundo, avise o Guilherme.','terr');
     return Promise.reject(e);
@@ -7666,7 +7726,12 @@ async function load(){
   // Carrega config do Firestore (compartilhada entre todos os usuários)
   if(window._fbLoadCfg){
     // Listener em tempo real: se alguém mudar as configs, todos atualizam automaticamente
-    const _cbCfg=data=>{cfg=Object.assign(cfg,data);_cfgSemAvisoPrazo();if(cfg.k)try{emailjs.init(cfg.k)}catch(e){}atualizarBotaoNovoPedido();_atualizarBadgeAvisos();};
+    const _cbCfg=data=>{
+      // (2026-12-01) ficha de produto aberta: guarda QUAL produto é (pelo id), não só a posição na lista
+      let _pfIdAnt=null;try{if(typeof _pfIdx==='number'&&Array.isArray(cfg.produtos)&&cfg.produtos[_pfIdx])_pfIdAnt=cfg.produtos[_pfIdx].id;}catch(e){}
+      try{if(data&&Array.isArray(data.produtos)&&window._prodPendAplicar)data.produtos=window._prodPendAplicar(data.produtos);}catch(e){console.warn('pendentes produtos',e);}
+      cfg=Object.assign(cfg,data);
+      try{if(_pfIdAnt!=null&&Array.isArray(cfg.produtos)&&!(cfg.produtos[_pfIdx]&&String(cfg.produtos[_pfIdx].id)===String(_pfIdAnt))){const j=cfg.produtos.findIndex(x=>x&&String(x.id)===String(_pfIdAnt));if(j>=0)_pfIdx=j;}}catch(e){}_cfgSemAvisoPrazo();if(cfg.k)try{emailjs.init(cfg.k)}catch(e){}atualizarBotaoNovoPedido();_atualizarBadgeAvisos();};
     let _cfgOk=false;
     if(window._fbCfgPrimeiraEWatch){
       try{
@@ -19888,13 +19953,11 @@ async function uploadFotoProduto(i,input){
   const statusEl=document.getElementById('pf-foto-status');
   if(statusEl)statusEl.textContent='⏳ Enviando imagem...';
   try{
-    if(!cfg.cld_cloud||!cfg.cld_preset)throw new Error('Cloudinary não configurado (Configurações → Integrações).');
-    const fd=new FormData();fd.append('file',f);fd.append('upload_preset',cfg.cld_preset);fd.append('folder','gcore_produtos');
-    const r=await fetch(`https://api.cloudinary.com/v1_1/${cfg.cld_cloud}/image/upload`,{method:'POST',body:fd});
-    const d=await r.json();
-    const url=d.secure_url||'';
-    if(!url)throw new Error('Falha no upload.');
-    if(typeof _cldRegistrarUpload==='function')_cldRegistrarUpload(f.size);
+    // (2026-12-01, Clabonde: "tá demorando muito pra cadastrar imagens nos cadernos") — a foto ia no tamanho
+    // original (foto de celular tem 3 a 12 MB). Agora passa pelo mesmo envio das outras fotos de produto
+    // (_prodUploadFoto → _imgComprimir: até 2000 px, JPEG 85%, ~300–700 KB), que sobe bem mais rápido.
+    const url=await _prodUploadFoto(f);
+    if(statusEl)statusEl.textContent='💾 Salvando...';
     p.fotoUrl=url;try{_prodFamilia(p,true).forEach(o=>{o.x.fotoUrl=url;});}catch(e){}
     _prodHist(p.id,'Trocou a foto do produto',f.name||'');
     if(window._fbSaveCfg)await window._fbSaveCfg(cfg);
@@ -25757,6 +25820,13 @@ _pfMpSalvar=async function(p,rows,acao,det){
   if(conj)toast('🧩 '+conj+' '+_plural(conj,'conjunto atualizado','conjuntos atualizados')+' com o novo custo deste componente','tinf');
   try{renderComercialProdutos();}catch(e){}
 };
+// (2026-12-01) a ficha pode estar segurando uma cópia do produto que já foi trocada por uma atualização do
+// servidor — a alteração ia pra cópia solta (aparecia na tela, mas não era gravada). Sempre grava no produto
+// que está na lista atual, achado pelo id.
+{const _mpS=_pfMpSalvar;_pfMpSalvar=function(p,rows,acao,det){
+  try{if(p&&p.id!=null){const L=getProdutos();if(L.indexOf(p)<0){const q=L.find(x=>x&&String(x.id)===String(p.id));if(q)p=q;}}}catch(e){}
+  return _mpS.call(this,p,rows,acao,det);
+};}
 // recalcula (sem gravar) os conjuntos que usam este produto; devolve quantos mudaram
 function _compAtualizarConjuntos(cp){
   let n=0;const agora=new Date().toISOString();
@@ -40057,6 +40127,19 @@ function _prodInfo(p,hojeIso){
 // Lista filtrada do menu PRODUÇÃO — mesmo padrão de busca/status/intervalo de datas de
 // Projetos/Compras (ver _projListaFiltrada). ignorarPadraoOcultarConcluido=true é usado por
 // Kanban/Calendário, que já separam visualmente por status (mesmo motivo de _projListaFiltrada).
+// (2026-12-01, Clabonde) Data em que a produção foi concluída de fato: baixa da etapa Produzir; sem ela, a última
+// baixa parcial (itens); sem nenhuma, a data de finalização da obra (a produção estava pronta até lá). '' = não concluída.
+function _prodFimIso(x){
+  try{
+    const sp=(x.subs||[]).find(s=>s.key==='producao');
+    if(!(sp&&sp.feito)&&!((x.pctValor||0)>=100))return'';
+    const b=x.p.lpBaixas&&x.p.lpBaixas.producao;
+    let f=b&&!b.na?(String(b.data||'').slice(0,10)||(b.dataHora?_isoLocal(new Date(b.dataHora)):'')):'';
+    if(!f){const e=(x.entradasTodas||(typeof _prodRealEntradas==='function'?_prodRealEntradas(x):[])||[]).map(e=>e.iso).filter(Boolean).sort();f=e[e.length-1]||'';}
+    if(!f&&x.p.finalizacao&&x.p.finalizacao.dataFinalizacao)f=_normPrazoIso(x.p.finalizacao.dataFinalizacao)||'';
+    return f;
+  }catch(e){return'';}
+}
 function _prodListaFiltrada(ignorarPadraoOcultarConcluido){
   const hojeIso=_hojeIso();
   _lpMapaProducaoPorDia();
@@ -40069,12 +40152,17 @@ function _prodListaFiltrada(ignorarPadraoOcultarConcluido){
   let infos=_lpPedidosElegiveis().map(p=>_prodInfo(p,hojeIso)).filter(x=>x.ok);
   if(busca)infos=infos.filter(({p})=>_buscaCasa([p.os,p.cliente,p.nomeFantasia,p.job],busca));
   {const _ft=_filtroTipoSel('prod-fil-tipo');if(_ft)infos=infos.filter(({p})=>_pedTipoFiltro(p)===_ft);}
+  // (2026-12-01, Clabonde) Concluídos: com "Prazo de Produção" no filtro de data, vale a data em que a produção
+  // foi CONCLUÍDA de fato (no prazo ou com atraso) — não a data programada.
+  const _filConc=filStatus==='concluido'||filStatus==='concluido_atraso';
   if(temFiltroData){
     if(filDataCampo==='emissao')infos=infos.filter(x=>_lpDataNoIntervalo(x.calc.emissaoIso,filDataDe,filDataAte));
     else if(filDataCampo==='final')infos=infos.filter(x=>_lpDataNoIntervalo(x.calc.prazoIso,filDataDe,filDataAte));
+    else if(filDataCampo==='etapas'&&_filConc)infos=infos.filter(x=>{const f=_prodFimIso(x);return !!f&&_lpDataNoIntervalo(f,filDataDe,filDataAte);});
     else if(filDataCampo==='etapas')infos=infos.filter(x=>_lpDataNoIntervalo(x.etapa.iso,filDataDe,filDataAte));
   }
-  if(filStatus)infos=infos.filter(x=>x.statusPedido===filStatus);
+  if(filStatus==='concluido_atraso')infos=infos.filter(x=>{if(x.statusPedido!=='concluido')return false;const f=_prodFimIso(x),o=x.etapa.isoPont||x.etapa.iso;return !!f&&!!o&&f>o;});
+  else if(filStatus)infos=infos.filter(x=>x.statusPedido===filStatus);
   else if(!ignorarPadraoOcultarConcluido)infos=infos.filter(x=>x.statusPedido!=='concluido');
   const ordem={atrasado:0,andamento:1,nao_iniciado:2,concluido:3};
   infos.sort((a,b)=>(a.statusPedido==='concluido')-(b.statusPedido==='concluido')||String(a.etapa.iso||'9999').localeCompare(b.etapa.iso||'9999')||ordem[a.statusPedido]-ordem[b.statusPedido]||String(a.p.os||'').localeCompare(String(b.p.os||''),undefined,{numeric:true}));
@@ -40921,6 +41009,29 @@ function _prodAntecipacoesHtml(){
     ${bloqHtml}
   </div>`;
 }
+// (2026-12-01, Clabonde) Lista da Produção: data original × executada (com dias de atraso) da produção e do projeto,
+// em 2 colunas compactas. Data original = prazo programado; se foi remarcado depois de vencer, vale o antigo (isoPont).
+function _prodListaLinha(lbl,data,cor){return`<div style="font-size:.72rem;color:#64748b;margin-top:2px"><span style="display:inline-block;min-width:66px">${lbl}</span><b style="color:${cor||'#0f172a'}">${data}</b></div>`;}
+function _prodListaSit(ref,prazo){const d=_plDiasAte(ref,prazo);return d>0?`<div style="font-size:.68rem;font-weight:700;color:#b91c1c;margin-top:2px">🔴 ${d} ${_plural(d,'dia','dias')} de atraso</div>`:'<div style="font-size:.68rem;font-weight:700;color:#15803d;margin-top:2px">✅ no prazo</div>';}
+function _prodListaProdCel(x){
+  const o=x.etapa.isoPont||x.etapa.iso,f=_prodFimIso(x);
+  let h=`<div style="font-weight:700;color:#0f172a">Produção ${fmtD(o)}</div>`;
+  if(x.etapa.isoPont&&x.etapa.iso&&x.etapa.iso!==x.etapa.isoPont)h+=`<div style="font-size:.66rem;color:#94a3b8">remarcada para ${fmtD(x.etapa.iso)}</div>`;
+  if(f)h+=_prodListaLinha('Finalizada',fmtD(f))+_prodListaSit(f,o);
+  return h;
+}
+function _prodListaProjCel(p,fimProd){
+  try{
+    const hoje=_hojeIso(),pi=_projInfo(p,hoje);
+    if(!pi||!pi.ok||!pi.etapa)return'<span style="font-size:.72rem;color:#94a3b8">—</span>';
+    const pz=pi.etapa.isoPont||pi.etapa.iso,real=_projDataRealConclusao(p);
+    const h=`<div style="font-size:.72rem;color:#64748b"><span style="display:inline-block;min-width:66px">Original</span><b style="color:#0f172a">${fmtD(pz)}</b></div>`;
+    if(real)return h+_prodListaLinha('Executado',fmtD(real))+_prodListaSit(real,pz);
+    if(pi.statusPedido==='concluido')return h+'<div style="font-size:.68rem;color:#94a3b8;margin-top:2px">concluído, sem data</div>';
+    if(fimProd)return h+_prodListaLinha('Executado','sem registro','#94a3b8');
+    return h+_prodListaLinha('Executado','—','#94a3b8')+(pz<hoje?_prodListaSit(hoje,pz):'');
+  }catch(e){return'—';}
+}
 function renderProdLista(){
   const body=document.getElementById('prod-body');
   if(!body)return;
@@ -40931,13 +41042,21 @@ function renderProdLista(){
   const infos=_prodListaFiltrada();
   if(!infos.length){body.innerHTML='<div style="text-align:center;padding:40px;color:var(--ink4);font-size:.85rem">Nenhum pedido encontrado.</div>';return;}
   const hojeIso=_hojeIso(),agora=new Date();
-  const _kpisHtml=(()=>{try{return _prodKpisPipelineHtml(infos,hojeIso);}catch(e){console.warn('kpis produção',e);return'';}})();
+  // (2026-12-01) Concluídos: a faixa mostra a pontualidade da PRODUÇÃO (data concluída × data original)
+  const _fsConc=(document.getElementById('prod-fil-status')||{}).value||'';
+  const _kpisHtml=(_fsConc==='concluido'||_fsConc==='concluido_atraso')?(()=>{try{
+      let ok=0,atr=0;infos.forEach(x=>{const f=_prodFimIso(x),o=x.etapa.isoPont||x.etapa.iso;if(f&&o&&f>o)atr++;else ok++;});
+      const k=(lbl,n,cor)=>`<span class="lpx-sum-i" style="cursor:default">${cor?`<i style="background:${cor}"></i>`:''}<b>${n}</b> ${lbl}</span>`;
+      const dc=document.getElementById('prod-fil-data-campo'),temData=dc&&dc.value==='etapas'&&((document.getElementById('prod-fil-data-de')||{}).value||(document.getElementById('prod-fil-data-ate')||{}).value);
+      return`<div class="lpx-sum">${k(_plural(infos.length,'concluído','concluídos'),infos.length,'')}${k('no prazo',ok,'#22c55e')}${k('com atraso',atr,'#ef4444')}${temData?'<span class="lpx-sum-i" style="cursor:default;color:#64748b;font-size:.72rem">pela data em que a produção foi concluída</span>':''}</div>`;
+    }catch(e){return'';}})()
+    :(()=>{try{return _prodKpisPipelineHtml(infos,hojeIso);}catch(e){console.warn('kpis produção',e);return'';}})();
   const th='padding:9px 12px;font-size:.66rem;font-weight:700;color:var(--ink4);text-transform:uppercase;letter-spacing:.04em;white-space:nowrap';
   const td='padding:10px 12px;vertical-align:middle';
   const _dot=c=>`<i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${c};margin-right:6px;vertical-align:1px"></i>`;
   body.innerHTML=_kpisHtml+`<div><table class="prodx-tbl" style="width:100%;font-size:.8rem">
     <thead><tr style="text-align:left">
-      <th style="${th}">Pedido</th><th style="${th}">Prazos</th><th style="${th}">Andamento</th><th style="${th}">Situação</th><th style="${th}"></th>
+      <th style="${th}">Pedido</th><th style="${th}">Produção</th><th style="${th}">Projeto</th><th style="${th}">Andamento</th><th style="${th}">Situação</th><th style="${th}"></th>
     </tr></thead><tbody>
     ${infos.map(x=>{
       const{p,etapa,feitos,totalItens,statusPedido,valorLiquidoTotal,pctValor,valorLiquidoProduzido}=x;
@@ -40957,19 +41076,17 @@ function renderProdLista(){
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span style="font-weight:800;color:#64748b;font-size:.72rem;white-space:nowrap">OS ${p.os||'—'}</span>${_pedTipoTxt(p)==='VENDA'?'':_pedTipoTag(p)}</div>
           <div style="font-size:.84rem;font-weight:700;color:#0f172a;margin-top:2px;max-width:460px;line-height:1.35;white-space:normal;word-break:break-word">${nome}</div>
         </td>
-        <td style="${td};white-space:nowrap">
-          <div style="font-weight:700;color:#0f172a">Produção ${fmtD(etapa.iso)}</div>
-          <div style="font-size:.7rem;color:#94a3b8;margin-top:2px">Final ${p.prazo?fmtD(p.prazo):'—'}</div>
-        </td>
+        <td style="${td};white-space:nowrap">${_prodListaProdCel(x)}<div style="font-size:.7rem;color:#94a3b8;margin-top:3px">Final ${p.prazo?fmtD(p.prazo):'—'}</div></td>
+        <td style="${td};white-space:nowrap">${_prodListaProjCel(p,_prodFimIso(x))}</td>
         <td style="${td};min-width:190px">
           <div style="display:flex;align-items:center;gap:8px"><div style="flex:1">${barra(pct,'#94a3b8')}</div><span style="font-size:.68rem;color:var(--ink4);white-space:nowrap">${feitos.toFixed(1).replace(/\.0$/,'').replace('.',',')}/${totalItens} itens</span></div>
           <div style="display:flex;align-items:center;gap:8px;margin-top:6px"><div style="flex:1">${barra(pctValorArred,corValor)}</div><span style="font-size:.7rem;color:#0f172a;font-weight:700;white-space:nowrap">${pctValorArred}%</span></div>
           <div style="font-size:.66rem;color:var(--ink4);margin-top:2px;white-space:nowrap">${x.naoFaturavel?'Não é venda — não soma na produção':fmtR(valorLiquidoProduzido)+' de '+fmtR(valorLiquidoTotal)}</div>
         </td>
-        <td style="${td};white-space:nowrap">
+        <td style="${td};white-space:nowrap">${statusPedido==='concluido'?'<span style="color:#15803d;font-weight:700;font-size:.78rem">✅ Produção concluída</span>':''}<div style="${statusPedido==='concluido'?'display:none':''}">
           <span style="color:#334155;font-weight:600;font-size:.78rem;white-space:normal" title="${atrasado?'Etapa com prazo vencido sem baixa: '+(x.etapasAtrasadas||[]).map(e=>e.label+' (prazo '+fmtD(e.iso)+')').join(', '):''}">${_dot(corDias)}${atrasado?_prodAtrasoTxt(x):diasUteis+' '+(diasUteis===1?'dia útil':'dias úteis')}</span>
           ${atrasado&&(x.etapasAtrasadas||[]).length?`<div style="font-size:.68rem;color:#b91c1c;margin-top:3px;padding-left:14px">${(x.etapasAtrasadas||[]).map(e=>'prazo '+fmtD(e.iso)).join(' · ')}</div>`:''}
-          ${atrasado?'':`<div style="font-size:.68rem;color:#94a3b8;margin-top:3px;padding-left:14px">${horasUteis.toFixed(1).replace(/\.0$/,'').replace('.',',')}h úteis · ${_projStatusLabel(statusPedido).replace(/^\S+\s/,'')}</div>`}
+          ${atrasado?'':`<div style="font-size:.68rem;color:#94a3b8;margin-top:3px;padding-left:14px">${horasUteis.toFixed(1).replace(/\.0$/,'').replace('.',',')}h úteis · ${_projStatusLabel(statusPedido).replace(/^\S+\s/,'')}</div>`}</div>
         </td>
         <td style="${td};text-align:right;width:1%"><button onclick="event.stopPropagation();prodIniciarOuAbrirChecklist('${p.id}')" style="${_acaoBtnSt(statusPedido==='concluido'?'ver':feitos>0?'continuar':'iniciar')};border-radius:8px;padding:7px 14px;font-size:.74rem;font-weight:700;cursor:pointer;white-space:nowrap">${acaoLbl}</button>${p.arq_os_url?`<a href="${String(p.arq_os_url).replace(/"/g,'&quot;')}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="Abrir / baixar a Ordem de Serviço (PDF) do pedido" style="${_acaoBtnSt('ver')};display:inline-block;text-decoration:none;border-radius:8px;padding:7px 12px;font-size:.74rem;font-weight:700;cursor:pointer;white-space:nowrap;margin-left:6px">📄 Pedido (PDF)</a>`:`<span title="Este pedido não tem a Ordem de Serviço em PDF anexada" style="display:inline-block;margin-left:6px;font-size:.7rem;color:#94a3b8;white-space:nowrap">sem PDF</span>`}</td>
       </tr>`;
@@ -72264,9 +72381,7 @@ function _prodIndFimProdCel(x){
   try{
     const hoje=_hojeIso(),orig=x.etapa.isoPont||x.etapa.iso;
     const sp=(x.subs||[]).find(s=>s.key==='producao');
-    let fim='';
-    if(sp&&sp.feito||(x.pctValor||0)>=100){const b=x.p.lpBaixas&&x.p.lpBaixas.producao;
-      fim=(b&&(String(b.data||'').slice(0,10)||(b.dataHora?_isoLocal(new Date(b.dataHora)):'')))||((x.entradasTodas||_prodRealEntradas(x)||[]).map(e=>e.iso).filter(Boolean).sort().slice(-1)[0])||'';}
+    const fim=_prodFimIso(x);
     if(fim)return`<div style="white-space:nowrap"><b>${fmtD(fim)}</b></div><div>${_prodIndAtrTxt(fim,orig)}</div>`;
     return`<div style="white-space:nowrap;color:#64748b">Em produção${x.pctValor>0?' ('+Math.round(x.pctValor)+'%)':''}</div><div>${orig<hoje?_prodIndAtrTxt(hoje,orig):'<span style="color:#64748b">dentro do prazo</span>'}</div>`;
   }catch(e){return'—';}
@@ -105113,6 +105228,89 @@ if(typeof _uxMdRender==='function'){
     }
   }
   setInterval(()=>{if(!feito)marcar();},20000);setTimeout(marcar,8000);
+})();
+</script>
+<script>
+// ══ SEPARAÇÃO ÚNICA do produto "CVI BK" (BK-0014) a pedido do Clabonde (01/12/2026) ══
+// "não quero que exista mais um produto com nome CVI BK e sim um produto para cada produto que tá dentro dele,
+// agrupando correspondentes" — decisão dele: COROAS KIDS com as variações BALCÃO e PAREDE (fica com o código
+// BK-0014 e os códigos das variações); Letreiros Neon, Expositores e cada um dos outros viram produtos novos;
+// Placas, Testeira e Totem entram nos produtos PLACAS / TESTEIRAS / TOTENS que já existem no caderno (se não
+// existirem, viram produtos novos). Nada é apagado: mesmos registros (mesmo id), ficha, preço, matérias-primas,
+// projetos, foto e histórico. Quem sai do BK-0014 ganha código novo (o antigo fica aposentado, nunca reusado).
+// Roda 1 vez (cfg.prodSeparacoes['bk_cvi_20261201']), com Projetos/admin logado. Se algum nome novo já existir em
+// outro produto, NÃO mexe em nada e avisa no sino (mesmo aviso da separação dos BOB'S).
+(function(){
+  'use strict';
+  const ID='bk_cvi_20261201';
+  const N=s=>String(s==null?'':s).normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().replace(/\s+/g,' ').trim();
+  const U=s=>String(s==null?'':s).toUpperCase().replace(/\s+/g,' ').trim();
+  const salvar=()=>{if(window._fbSaveCfg)window._fbSaveCfg(cfg);try{localStorage.setItem('gcore_cfg',JSON.stringify(cfg));}catch(e){}};
+  const quem=()=>(typeof usuarioLogado!=='undefined'&&usuarioLogado&&(usuarioLogado.nomeExibicao||usuarioLogado.email))||'—';
+  // tira palavras do começo/meio da variação (com acento preservado) e o "DE"/"PARA" que sobra na frente
+  const tirar=(txt,re)=>{let t=U(txt).replace(re,' ').replace(/\s+/g,' ').trim();t=t.replace(/^(DE|DA|DO|PARA)\s+/,'').trim();return t||'PADRÃO';};
+  // destino de cada variação: {cat, v, existente(bool: entra no produto do caderno se já existir), fica(bool: COROAS KIDS)}
+  function destino(p){
+    const orig=U(p.variacao||String(p.nome||'').replace(/^.*? - /,'')),n=N(orig);
+    if(/COROA/.test(n)&&/KIDS/.test(n))return{cat:'COROAS KIDS',v:tirar(orig,/COROAS?|KIDS/g),fica:true};
+    if(/NEON/.test(n)&&/LETREIRO/.test(n))return{cat:'LETREIROS NEON',v:tirar(orig,/LETREIROS?|NEON/g)};
+    if(/^PLACA/.test(n))return{cat:'PLACAS',v:tirar(orig,/^PLACAS?/),existente:true};
+    if(/^TESTEIRA/.test(n))return{cat:'TESTEIRAS',v:tirar(orig,/^TESTEIRAS?/),existente:true};
+    if(/^TOTE[MN]/.test(n))return{cat:'TOTENS',v:tirar(orig,/^TOTE(M|NS)/),existente:true};
+    if(/^DISPLAY/.test(n))return{cat:'EXPOSITORES',v:orig};
+    if(/^EXPOSITOR/.test(n))return{cat:'EXPOSITORES',v:tirar(orig,/^EXPOSITOR(ES)?/)};
+    return{cat:orig,v:'PADRÃO',sozinho:true};
+  }
+  function separar(){
+    const reg={em:new Date().toISOString(),por:quem(),desc:'CVI BK (BK-0014) — um produto para cada peça'};
+    const L=getProdutos();
+    // só o caderno do BK-0014 (Burger King); CVI BK de outro caderno, se existir, não é mexido
+    const bk=L.find(p=>p&&_prodCatTxt(p.tipoProduto)==='CVI BK'&&String(p.codigo||'').indexOf('BK-0014-')===0)||L.find(p=>p&&_prodCatTxt(p.tipoProduto)==='CVI BK'&&_cadNorm(p.categoria)==='BURGER KING');
+    const fam=bk?L.filter(p=>p&&_prodCatTxt(p.tipoProduto)==='CVI BK'&&_cadNorm(p.categoria)===_cadNorm(bk.categoria)):[];
+    if(!fam.length){
+      const ja=L.some(p=>p&&_prodCatTxt(p.tipoProduto)==='COROAS KIDS'&&String(p.codigo||'').indexOf('BK-0014-')===0);
+      reg.resultado=ja?'já estava separado — nada mudou':'não feito — produto CVI BK não encontrado';return reg;}
+    const cad=fam[0].categoria;
+    const porCod=(a,b)=>String(a.codigo||'').localeCompare(String(b.codigo||''),'pt-BR',{numeric:true});
+    fam.sort(porCod);
+    const plano=fam.map(p=>({p,d:destino(p)}));
+    // nomes novos não podem bater com outro produto (fora os que estão sendo mexidos)
+    const outros=L.filter(x=>x&&!fam.includes(x));
+    const nomes=new Set();const conflito=[];
+    plano.forEach(({p,d})=>{const nn=_prodNomeAuto(d.cat,d.v),k=_normNomeProduto(nn);
+      if(nomes.has(k)||outros.some(x=>_normNomeProduto(x.nome)===k))conflito.push((p.codigo||'')+' → '+nn);nomes.add(k);});
+    if(conflito.length){reg.resultado='não feito — já existe produto com o nome novo, precisa decidir';reg.nomes=conflito;return reg;}
+    const antes=new Map(fam.map(p=>[p,p.codigo||'']));
+    // produtos que já existem no caderno (PLACAS, TESTEIRAS, TOTENS)
+    const existe=cat=>outros.some(x=>_cadNorm(x.categoria)===_cadNorm(cad)&&_prodCatTxt(x.tipoProduto)===cat);
+    plano.forEach(({p,d})=>{p.tipoProduto=d.cat;p.variacao=d.v;if(p.nomeAuto!==false)p.nome=_prodNomeAuto(d.cat,d.v);});
+    // códigos: COROAS KIDS fica com os códigos BK-0014; os demais saem do registro (código antigo aposentado) e ganham código novo
+    const mudam=plano.filter(x=>!x.d.fica).map(x=>x.p);
+    const regCod=Object.assign({},cfg.produtosCodigos||{});
+    mudam.forEach(p=>{const ant=antes.get(p);if(ant)regCod['aposentado:'+p.id+':'+ant]=ant;delete regCod[p.id];});
+    cfg.produtosCodigos=regCod;
+    mudam.forEach(p=>{p.codigoAnterior=antes.get(p);delete p.codigo;});
+    mudam.forEach(p=>_prodGerarCodigo(p));
+    cfg.prodCodTrocas=Object.assign({},cfg.prodCodTrocas||{});
+    mudam.forEach(p=>{cfg.prodCodTrocas[p.id]={de:antes.get(p),para:p.codigo,em:reg.em,por:quem(),motivo:'separação do CVI BK'};});
+    fam.forEach(p=>{try{const ant=antes.get(p),novo=p.codigo||'';
+      _prodHist(p.id,'Produto separado do CVI BK',(ant!==novo?ant+' → '+novo+' · ':'')+_prodCatTxt(p.tipoProduto)+' — '+p.variacao+' · pedido do Clabonde');}catch(e){}});
+    reg.resultado='feito: '+fam.length+' '+_plural(fam.length,'variação separada','variações separadas')+'. COROAS KIDS ficou com o BK-0014.';
+    reg.nomes=plano.map(({p,d})=>antes.get(p)+' → '+(p.codigo||'')+' '+_prodCatTxt(p.tipoProduto)+' — '+p.variacao+(d.existente&&existe(d.cat)?' (produto que já existia)':'')+(d.sozinho?' (produto novo)':''));
+    reg.mudou=true;return reg;
+  }
+  function rodar(){
+    cfg.prodSeparacoes=cfg.prodSeparacoes||{};
+    if(cfg.prodSeparacoes[ID])return;
+    let r;try{r=separar();}catch(e){console.error('separação CVI BK',e);r={em:new Date().toISOString(),por:quem(),desc:'CVI BK (BK-0014)',resultado:'não feito — erro: '+(e&&e.message||e)};}
+    cfg.prodSeparacoes[ID]=r;salvar();
+    try{renderComercialProdutos();}catch(e){}
+    try{toast('📦 '+r.desc+': '+r.resultado,r.mudou?'tok':'tinf');}catch(e){}
+  }
+  window._cviBkPlano=()=>getProdutos().filter(p=>p&&_prodCatTxt(p.tipoProduto)==='CVI BK').map(p=>{const d=destino(p);return (p.codigo||'')+' '+(p.variacao||'')+' → '+_prodNomeAuto(d.cat,d.v);}); // conferência
+  let n=0;const t=setInterval(()=>{n++;
+    try{if(typeof usuarioLogado!=='undefined'&&usuarioLogado&&window._fbSaveCfg&&typeof cfg!=='undefined'&&(cfg.produtos||[]).length>0&&_prodPodeEditar()){if(n>=7){clearInterval(t);rodar();}}}catch(e){}
+    if(n>200)clearInterval(t);},2000);
 })();
 </script>
 </body>
