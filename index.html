@@ -34,7 +34,7 @@
      arquivo de propósito — ver _checarNovaVersaoSistema() mais abaixo, que lê só os
      primeiros KB do HTML publicado (sem baixar o arquivo de 2MB+ inteiro) pra comparar com
      este valor e avisar quem estiver com o navegador aberto que tem versão nova. -->
-<script>const APP_BUILD_VERSION='2026-12-01.21';</script>
+<script>const APP_BUILD_VERSION='2026-12-01.22';</script>
 <script>
 // ── Arquivos no Cloudinary com o NOME ORIGINAL (2026-10-27, a pedido do usuário: "ao baixar não
 // distorcer nem mudar o nome do arquivo") ──
@@ -6411,6 +6411,70 @@ function _fbMergeArrId(b,l,s,apagados){
   l.forEach(x=>{const id=String(x.id);if(vis.has(id))return;vis.add(id);const v=decide(id);if(v)out.push(v);});
   return out;
 }
+// ══ PRODUTOS FORA DO CONFIG (2026-12-01, Clabonde: "resolva pra não acontecer mais") ══════════════════
+// O config (sistema/config) chegou a 1 MB e parou de gravar. Os produtos (~370 KB e crescendo a cada caderno)
+// saem dele e passam a morar em 10 documentos próprios: sistema/produtosCad_0..9, campo itens{id:produto}
+// (o produto cai sempre no mesmo documento, por um cálculo fixo em cima do id). Dentro da coleção 'sistema',
+// então entram no backup diário igual antes. A ordem da lista fica em cfg.produtosOrdem (só os ids).
+// Na memória do navegador cfg.produtos continua sendo a MESMA lista de sempre — telas não mudam.
+// Gravação: _fbSaveCfg continua sendo a porta de entrada; ele junta produto a produto (_fbMergeProdutos, igual
+// antes) e grava SÓ os produtos que mudaram, cada um no seu documento (_fbProdGravar).
+const _PROD_SH=10;
+function _prodShard(id){let h=5381;const t=String(id);for(let i=0;i<t.length;i++)h=((h*33)^t.charCodeAt(i))>>>0;return h%_PROD_SH;}
+window._prodShard=_prodShard;
+window._fbSetBaseProdutos=(L)=>{try{const b=_fbBases.sistema&&_fbBases.sistema.config;if(b)b.produtos=L;}catch(e){}};
+window._fbProdWatch=(cb)=>{
+  const st=new Array(_PROD_SH).fill(null);
+  for(let i=0;i<_PROD_SH;i++){
+    onSnapshot(doc(db,'sistema','produtosCad_'+i),snap=>{
+      st[i]=snap.exists()?(snap.data().itens||{}):{};
+      try{window._cfgMonitorDoc&&window._cfgMonitorDoc('produtosCad_'+i,snap.exists()?snap.data():null);}catch(e){}
+      if(st.every(x=>x!==null))cb(st.slice());
+    },err=>console.warn('produtos (watch '+i+')',err));
+  }
+};
+window._fbProdGravar=async(mudados,apagados)=>{
+  const porSh={};
+  (mudados||[]).forEach(p=>{const id=String(p.id);const k=_prodShard(id);(porSh[k]=porSh[k]||[]).push([id,JSON.parse(JSON.stringify(p))]);});
+  (apagados||[]).forEach(id=>{id=String(id);const k=_prodShard(id);(porSh[k]=porSh[k]||[]).push([id,null]);});
+  await Promise.all(Object.keys(porSh).map(k=>{
+    const ref=doc(db,'sistema','produtosCad_'+k);
+    const args=[];porSh[k].forEach(([id,v])=>{args.push(new FieldPath('itens',id),v===null?deleteField():v);});
+    return updateDoc(ref,...args).catch(e=>{
+      if(e&&e.code==='not-found'){const it={};porSh[k].forEach(([id,v])=>{if(v!==null)it[id]=v;});return setDoc(ref,{itens:it},{merge:true});}
+      throw e;
+    });
+  }));
+};
+// Migração (automática, 1ª vez) e "conserto" se uma versão antiga do sistema regravar produtos no config:
+// copia pros documentos próprios e só então tira a lista do config (numa transação que confere se nada mudou).
+window._fbProdMigrar=async()=>{
+  const ref=doc(db,'sistema','config');
+  const snap=await getDoc(ref);
+  const lista=snap.exists()&&snap.data().produtos;
+  if(!Array.isArray(lista))return {n:0};
+  const shs=await Promise.all([...Array(_PROD_SH).keys()].map(i=>getDoc(doc(db,'sistema','produtosCad_'+i))));
+  const existe=new Set();shs.forEach(x=>{if(x.exists())Object.keys(x.data().itens||{}).forEach(id=>existe.add(id));});
+  const primeira=!existe.size&&!snap.data().produtosNaColecao;
+  const novos=lista.filter(p=>p&&p.id!=null&&(primeira||!existe.has(String(p.id))));
+  const porSh={};novos.forEach(p=>{const k=_prodShard(p.id);(porSh[k]=porSh[k]||{})[String(p.id)]=JSON.parse(JSON.stringify(p));});
+  for(let i=0;i<_PROD_SH;i++){
+    const ref2=doc(db,'sistema','produtosCad_'+i);const it=porSh[i];
+    if(!shs[i].exists())await setDoc(ref2,{itens:it||{}});
+    else if(it&&Object.keys(it).length){const args=[];Object.keys(it).forEach(id=>{args.push(new FieldPath('itens',id),it[id]);});await updateDoc(ref2,...args);}
+  }
+  const jLista=JSON.stringify(lista);
+  await runTransaction(db,async(tx)=>{
+    const s2=await tx.get(ref);const d2=s2.exists()?s2.data():{};const l2=d2.produtos;
+    if(!Array.isArray(l2))return;
+    if(JSON.stringify(l2)!==jLista)throw new Error('a lista de produtos mudou durante a migração — tenta de novo');
+    const ant=(primeira||!Array.isArray(d2.produtosOrdem))?[]:d2.produtosOrdem.map(String);
+    const vis=new Set(ant);const ordem=ant.slice();
+    l2.forEach(p=>{if(p&&p.id!=null&&!vis.has(String(p.id))){vis.add(String(p.id));ordem.push(String(p.id));}});
+    tx.update(ref,{produtos:deleteField(),produtosOrdem:ordem,produtosNaColecao:true});
+  });
+  return {n:novos.length,primeira};
+};
 const _fbSaveCfgTx=(data)=>{
   // (2026-11-09, achado no caso Josué/Kevin) Congela o que vai ser salvo NA HORA do clique. Antes a
   // transação lia o objeto cfg "vivo": se uma atualização de outra tela chegasse nos milissegundos antes
@@ -6419,6 +6483,7 @@ const _fbSaveCfgTx=(data)=>{
   // configurações, não só o RH.
   data=Object.assign({},data);
   const _ppSeq=_prodPendRegistrar(data);
+  let _prodFinal=null;
   return runTransaction(db,async(tx)=>{
     const ref=doc(db,'sistema','config');
     const snap=await tx.get(ref);
@@ -6449,8 +6514,38 @@ const _fbSaveCfgTx=(data)=>{
     // 2026-10-18: código de produto é definitivo — o registro do servidor sempre vence (nunca muda um código já dado)
     try{const rc=atual.produtosCodigos||{};if(Object.keys(rc).length){const novo=Object.assign({},safeData.produtosCodigos||{},rc);try{const tr=Object.assign({},atual.prodCodTrocas||{},safeData.prodCodTrocas||{});if(Object.keys(tr).length)safeData.prodCodTrocas=tr;Object.entries(tr).forEach(([id,t])=>{if(t&&t.para&&novo[id]===t.de)novo[id]=t.para;});}catch(e){} /* 2026-11-26: troca de código AUTORIZADA pelo Clabonde (separação de produto) — só id+de→para listados em cfg.prodCodTrocas */safeData.produtosCodigos=novo;if(Array.isArray(safeData.produtos))safeData.produtos.forEach(p=>{if(p&&p.id&&novo[p.id]&&p.codigo!==novo[p.id])p.codigo=novo[p.id];});}}catch(e){}
     try{if(baseCfg&&snap.exists()&&Array.isArray(data.rhFuncionarios)&&Array.isArray(atual.rhFuncionarios)&&Array.isArray(baseCfg.rhFuncionarios))safeData.rhFuncionarios=_fbMergeArrId(baseCfg.rhFuncionarios,data.rhFuncionarios,atual.rhFuncionarios,window._rhIdsExcluidos);}catch(e){console.warn('merge rhFuncionarios',e);}
+    // 2026-12-01: produtos FORA do config (ver _fbProdGravar) — o config guarda só a ordem (produtosOrdem)
+    _prodFinal=null;
+    if(atual.produtosNaColecao){
+      const ordAt=Array.isArray(atual.produtosOrdem)?atual.produtosOrdem:null;
+      try{
+        const podeEd=typeof _prodPodeEditar==='function'&&_prodPodeEditar();
+        const srv=window._prodSrvLista?window._prodSrvLista():null;
+        const baseP=(baseCfg&&Array.isArray(baseCfg.produtos))?baseCfg.produtos:srv;
+        if(podeEd&&srv&&srv.length&&Array.isArray(data.produtos)&&data.produtos.length){
+          const fin=_fbMergeProdutos(baseP,data.produtos,srv);
+          const cod=safeData.produtosCodigos||{};
+          fin.forEach(p=>{if(p&&p.id!=null&&cod[p.id]&&p.codigo!==cod[p.id])p.codigo=cod[p.id];});
+          _prodFinal=fin;
+          safeData.produtosOrdem=fin.filter(p=>p&&p.id!=null).map(p=>String(p.id));
+        }else if(ordAt)safeData.produtosOrdem=ordAt;else delete safeData.produtosOrdem;
+      }catch(e){console.warn('produtos (gravação)',e);_prodFinal=null;if(ordAt)safeData.produtosOrdem=ordAt;else delete safeData.produtosOrdem;}
+      delete safeData.produtos;safeData.produtosNaColecao=true;
+    }
     tx.set(ref,safeData);
-  }).then(r=>{_prodPendLimpar(_ppSeq,5000);return r;}).catch(e=>{
+  }).then(async r=>{
+    if(_prodFinal){
+      const srvM=window._prodSrvMapa?window._prodSrvMapa():null;
+      if(srvM&&srvM.size){
+        const mud=[],ids=new Set();
+        _prodFinal.forEach(p=>{if(!p||p.id==null)return;const id=String(p.id);ids.add(id);if(!_fbEq(p,srvM.get(id)))mud.push(p);});
+        let apag=[];srvM.forEach((v,id)=>{if(!ids.has(id))apag.push(id);});
+        if(apag.length>10){console.warn('produtos: '+apag.length+' exclusões de uma vez — ignoradas por segurança');apag=[];}
+        if(mud.length||apag.length)await window._fbProdGravar(mud,apag);
+      }
+    }
+    _prodPendLimpar(_ppSeq,5000);return r;
+  }).catch(e=>{
     _prodPendLimpar(_ppSeq,0);
     console.error('_fbSaveCfg: falhou (dado inválido pro Firestore, ou erro de transação) — nada foi salvo no servidor',e);
     if(typeof toast==='function')toast('Erro ao salvar no servidor: '+(e&&e.message||e)+' — sua alteração pode não ter sido salva pra todo mundo, avise o Guilherme.','terr');
@@ -7795,12 +7890,15 @@ async function load(){
       try{if(data&&Array.isArray(data.produtos)&&window._prodPendAplicar)data.produtos=window._prodPendAplicar(data.produtos);}catch(e){console.warn('pendentes produtos',e);}
       cfg=Object.assign(cfg,data);
       _tgAplicarArquivo();
+      _prodAoReceberCfg(data);
+      try{_cfgMonitorDoc('config',data);}catch(e){}
       try{if(_pfIdAnt!=null&&Array.isArray(cfg.produtos)&&!(cfg.produtos[_pfIdx]&&String(cfg.produtos[_pfIdx].id)===String(_pfIdAnt))){const j=cfg.produtos.findIndex(x=>x&&String(x.id)===String(_pfIdAnt));if(j>=0)_pfIdx=j;}}catch(e){}_cfgSemAvisoPrazo();if(cfg.k)try{emailjs.init(cfg.k)}catch(e){}atualizarBotaoNovoPedido();_atualizarBadgeAvisos();};
     let _cfgOk=false;
     if(window._fbCfgPrimeiraEWatch){
       try{
         const remoteCfg=await window._fbCfgPrimeiraEWatch(_cbCfg);
         if(remoteCfg) cfg=Object.assign(cfg,remoteCfg);
+        if(remoteCfg)_prodAoReceberCfg(remoteCfg);
         _cfgSemAvisoPrazo();
         _cfgOk=true;
         if(window._fbCfgMarcarCarregada)window._fbCfgMarcarCarregada();
@@ -7809,6 +7907,7 @@ async function load(){
     if(!_cfgOk)try{
       const remoteCfg=await window._fbLoadCfg();
       if(remoteCfg) cfg=Object.assign(cfg,remoteCfg);
+      if(remoteCfg)_prodAoReceberCfg(remoteCfg);
       _cfgSemAvisoPrazo();
       if(window._fbCfgMarcarCarregada)window._fbCfgMarcarCarregada();
       window._fbWatchCfg(_cbCfg);
@@ -7822,10 +7921,77 @@ async function load(){
     if(cfg2) cfg=Object.assign(cfg,JSON.parse(cfg2));
   }
   if(cfg.k) try{emailjs.init(cfg.k)}catch(e){}
+  // produtos já fora do config: espera a lista chegar (até 15 s) antes de liberar a tela
+  if(_prodColAtiva&&!_prodSrvM)await Promise.race([_prodSrvProntoP,new Promise(r=>setTimeout(r,15000))]);
   _tgAplicarArquivo();
   try{_tgIniciarArquivo();}catch(e){console.warn('arquivo de tarefas',e);}
   // Pedidos vêm do Firestore via listener em tempo real (configurado após login)
 }
+// ══ PRODUTOS FORA DO CONFIG (2026-12-01) — ver window._fbProdWatch/_fbProdGravar/_fbProdMigrar ══
+let _prodSrvM=null,_prodColAtiva=false,_prodWatchIni=false,_prodMigrando=false,_prodMigrarT=null,_prodSrvPronto=null;
+const _prodSrvProntoP=new Promise(r=>{_prodSrvPronto=r;});
+window._prodSrvMapa=()=>_prodSrvM;
+window._prodSrvLista=()=>{
+  if(!_prodSrvM)return null;
+  const ord=Array.isArray(cfg.produtosOrdem)?cfg.produtosOrdem:[];const out=[],vis=new Set();
+  ord.forEach(id=>{id=String(id);if(vis.has(id))return;const x=_prodSrvM.get(id);if(x){vis.add(id);out.push(x);}});
+  _prodSrvM.forEach((x,id)=>{if(!vis.has(id))out.push(x);});
+  return out;
+};
+function _prodMontar(){
+  if(!_prodColAtiva||!_prodSrvM)return;
+  if(!_prodSrvM.size&&Array.isArray(cfg.produtosOrdem)&&cfg.produtosOrdem.length)return; // lista ainda chegando
+  let pfId=null;try{if(typeof _pfIdx==='number'&&Array.isArray(cfg.produtos)&&cfg.produtos[_pfIdx])pfId=cfg.produtos[_pfIdx].id;}catch(e){}
+  const lista=JSON.parse(JSON.stringify(window._prodSrvLista()));
+  try{if(window._fbSetBaseProdutos)window._fbSetBaseProdutos(lista);}catch(e){}
+  let L=JSON.parse(JSON.stringify(lista));
+  try{if(window._prodPendAplicar)L=window._prodPendAplicar(L);}catch(e){}
+  cfg.produtos=L;
+  try{if(pfId!=null&&!(cfg.produtos[_pfIdx]&&String(cfg.produtos[_pfIdx].id)===String(pfId))){const j=cfg.produtos.findIndex(x=>x&&String(x.id)===String(pfId));if(j>=0)_pfIdx=j;}}catch(e){}
+}
+function _prodIniciarWatch(){
+  if(_prodWatchIni||!window._fbProdWatch)return;_prodWatchIni=true;
+  window._fbProdWatch(maps=>{
+    const m=new Map();maps.forEach(it=>Object.keys(it||{}).forEach(id=>{if(it[id])m.set(String(id),it[id]);}));
+    _prodSrvM=m;try{_prodSrvPronto();}catch(e){}
+    _prodMontar();
+  });
+}
+function _prodMigrarAgendar(){
+  if(_prodMigrando)return;clearTimeout(_prodMigrarT);
+  _prodMigrarT=setTimeout(()=>{
+    if(_prodMigrando||!window._fbProdMigrar)return;_prodMigrando=true;
+    window._fbProdMigrar().then(r=>{if(r&&r.n)console.log('Produtos: '+r.n+' produto(s) passaram do config pros documentos próprios (sistema/produtosCad_*)');})
+      .catch(e=>console.warn('produtos: migração não rodou agora (tenta de novo sozinha)',e))
+      .finally(()=>{_prodMigrando=false;});
+  },5000);
+}
+function _prodAoReceberCfg(data){
+  try{
+    if(!data)return;
+    _prodColAtiva=!!data.produtosNaColecao;
+    _prodIniciarWatch();
+    if(_prodColAtiva)_prodMontar();
+    if(Array.isArray(data.produtos)&&data.produtos.length)_prodMigrarAgendar();
+  }catch(e){console.warn('produtos',e);}
+}
+// Alerta antecipado (2026-12-01): se o config, um documento de produtos ou um arquivo de tarefas passar de 85%
+// do limite de 1 MB do Firestore, o administrador é avisado (uma vez por documento por abertura) — antes de travar.
+const _cfgMonAvisado={};
+function _cfgMonitorDoc(nome,data){
+  try{
+    if(!data||_cfgMonAvisado[nome])return;
+    const est=JSON.stringify(data).length*0.9; // o tamanho no Firestore fica ~10% abaixo do JSON
+    const pct=Math.round(est/1048576*100);
+    if(pct<85)return;
+    setTimeout(()=>{try{
+      if(_cfgMonAvisado[nome]||!(_getUserCat().isAdm))return;_cfgMonAvisado[nome]=true;
+      console.warn('Tamanho do documento sistema/'+nome+': ~'+pct+'% do limite');
+      toast('⚠️ Atenção: o documento "'+nome+'" do servidor está em ~'+pct+'% do limite de 1 MB. Peça ao Claude para aliviar antes que as gravações travem.','terr');
+    }catch(e){}},20000);
+  }catch(e){}
+}
+window._cfgMonitorDoc=_cfgMonitorDoc;
 // Arquivo de tarefas concluídas (2026-12-01) — ver window._fbTxTarefasGerais/_fbTgArquivar.
 // Junta na memória as tarefas arquivadas à lista ativa que veio do servidor (sem duplicar).
 function _tgAplicarArquivo(){
