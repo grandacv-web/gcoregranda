@@ -34,7 +34,7 @@
      arquivo de propósito — ver _checarNovaVersaoSistema() mais abaixo, que lê só os
      primeiros KB do HTML publicado (sem baixar o arquivo de 2MB+ inteiro) pra comparar com
      este valor e avisar quem estiver com o navegador aberto que tem versão nova. -->
-<script>const APP_BUILD_VERSION='2026-12-01.15';</script>
+<script>const APP_BUILD_VERSION='2026-12-01.16';</script>
 <script>
 // ── Arquivos no Cloudinary com o NOME ORIGINAL (2026-10-27, a pedido do usuário: "ao baixar não
 // distorcer nem mudar o nome do arquivo") ──
@@ -72245,6 +72245,32 @@ function _prodIndDados(){const{ini,fim}=_prodIndRange();const c=_prodVCalc(_prod
 function prodIndIrMes(iso){_prodIndView.modo='mes';_prodIndView.refIso=iso;const s=document.getElementById('prod-ind-modo');if(s)s.value='mes';try{prodIndSetModo('mes');}catch(e){renderProdIndicadores();}}
 function _prodVDatasHtml(r){const tip=r.ent.map(e=>fmtD(e.iso)+' · '+fmtR(e.valor)+' · '+(e.fonte||'')).join('\n').replace(/"/g,'&quot;');
   return`<div title="${tip}" style="cursor:help">${r.datas.map(i=>`<div style="white-space:nowrap">${fmtD(i).slice(0,5)} · ${fmtR(r.porDia[i])}</div>`).join('')}${r.estimado?'<div style="font-size:.64rem;color:var(--ink4)">* sem data de baixa (antes de 25/09)</div>':''}</div>`;}
+// (2026-12-01, Clabonde) Lista "A produzir": coluna PROJETO (prazo × entrega real do projeto), DATA ORIGINAL DE
+// PRODUÇÃO (data programada; se foi movida depois de vencer, vale a antiga — isoPont), DATA QUE FINALIZOU PRODUÇÃO
+// com os dias de atraso (ou no prazo) e DATA FINAL INSTALADO (prazo final da obra). Dias corridos, como em Projetos.
+function _prodIndAtrTxt(ref,prazo){const d=_plDiasAte(ref,prazo);return d>0?`<span style="color:#b91c1c;font-weight:700">🔴 ${d} ${_plural(d,'dia','dias')} de atraso</span>`:'<span style="color:#15803d;font-weight:700">✅ no prazo</span>';}
+function _prodIndProjCel(p){
+  try{
+    const hoje=_hojeIso(),pi=_projInfo(p,hoje);
+    if(!pi||!pi.ok||!pi.etapa)return'<span style="color:#94a3b8">sem etapa de projeto</span>';
+    const pz=pi.etapa.isoPont||pi.etapa.iso,real=_projDataRealConclusao(p);
+    const l1=`<div style="white-space:nowrap">Prazo <b>${fmtD(pz)}</b></div>`;
+    if(real)return l1+`<div style="white-space:nowrap">Entregue <b>${fmtD(real)}</b></div><div>${_prodIndAtrTxt(real,pz)}</div>`;
+    if(pi.statusPedido==='concluido')return l1+'<div style="color:#64748b">Concluído, sem data de entrega registrada</div>';
+    return l1+`<div style="white-space:nowrap;color:#64748b">Ainda não entregue</div><div>${pz<hoje?_prodIndAtrTxt(hoje,pz):'<span style="color:#64748b">dentro do prazo</span>'}</div>`;
+  }catch(e){return'—';}
+}
+function _prodIndFimProdCel(x){
+  try{
+    const hoje=_hojeIso(),orig=x.etapa.isoPont||x.etapa.iso;
+    const sp=(x.subs||[]).find(s=>s.key==='producao');
+    let fim='';
+    if(sp&&sp.feito||(x.pctValor||0)>=100){const b=x.p.lpBaixas&&x.p.lpBaixas.producao;
+      fim=(b&&(String(b.data||'').slice(0,10)||(b.dataHora?_isoLocal(new Date(b.dataHora)):'')))||((x.entradasTodas||_prodRealEntradas(x)||[]).map(e=>e.iso).filter(Boolean).sort().slice(-1)[0])||'';}
+    if(fim)return`<div style="white-space:nowrap"><b>${fmtD(fim)}</b></div><div>${_prodIndAtrTxt(fim,orig)}</div>`;
+    return`<div style="white-space:nowrap;color:#64748b">Em produção${x.pctValor>0?' ('+Math.round(x.pctValor)+'%)':''}</div><div>${orig<hoje?_prodIndAtrTxt(hoje,orig):'<span style="color:#64748b">dentro do prazo</span>'}</div>`;
+  }catch(e){return'—';}
+}
 function renderProdIndicadores(){
   const wrap=document.getElementById('prod-ind-body');
   if(!wrap)return;
@@ -72309,13 +72335,15 @@ function renderProdIndicadores(){
   const secA=c.passado?(c.aprod.length?`<div style="font-size:.76rem;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px 12px">⚠️ ${c.aprod.length} ${_plural(c.aprod.length,'pedido','pedidos')} ${_plural(c.aprod.length,'programado','programados')} pra este mês ainda não terminaram (${fmtR(c.aprod.reduce((s,o)=>s+o.valor,0))}) — eles aparecem como <b>atrasados</b> no mês atual.</div>`:'')
     :`<div class="dash-sec-title" style="margin:6px 0 8px">📋 A produzir em ${r.label} <span style="font-weight:600;color:#b45309">· ${fmtR(c.aProduzir)}</span></div>
     ${listaA.length?`<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:.82rem"><thead><tr style="background:#fffbeb;text-align:left">
-      <th style="${th}">OS</th><th style="${th}">Cliente</th><th style="${th}">Tipo</th><th style="${th};text-align:right">R$ Líquido do pedido</th><th style="${th};text-align:right">Já produzido</th><th style="${th};text-align:right">Falta produzir</th><th style="${th}">Programado para</th><th style="${th}">Prazo final</th></tr></thead><tbody>
+      <th style="${th}">OS</th><th style="${th}">Cliente</th><th style="${th}">Tipo</th><th style="${th};text-align:right">R$ Líquido do pedido</th><th style="${th};text-align:right">Já produzido</th><th style="${th};text-align:right">Falta produzir</th><th style="${th}">Projeto</th><th style="${th}">Data original de produção</th><th style="${th}">Data que finalizou produção</th><th style="${th}">Data final instalado</th></tr></thead><tbody>
       ${listaA.map(o=>{const x=o.x,p=x.p;return`<tr style="border-top:1px solid #f1f5f9;${o.atrasado?'background:#fef2f2':''}">
         <td style="${th}">${p.os||'—'}</td><td style="${th}">${_pedNome(p)}${_pedTipoTag(p)}${o.atrasado?tag('atrasado','#b91c1c','#fee2e2'):''}</td><td style="${th};white-space:nowrap">${p.tipo||'—'}</td>
         <td style="${th};text-align:right;white-space:nowrap">${fmtR(x.valorLiquidoTotal)}</td>
         <td style="${th};text-align:right;white-space:nowrap;color:#64748b">${x.pctValor>0?x.pctValor.toFixed(0)+'%':'—'}</td>
         <td style="${th};text-align:right;white-space:nowrap;color:#b45309;font-weight:800">${fmtR(o.valor)}</td>
-        <td style="${th};white-space:nowrap;${o.atrasado?'color:#b91c1c;font-weight:700':''}">${fmtD(x.etapa.iso)}</td>
+        <td style="${th};font-size:.74rem;min-width:130px">${_prodIndProjCel(p)}</td>
+        <td style="${th};white-space:nowrap;${o.atrasado?'color:#b91c1c;font-weight:700':''}">${fmtD(x.etapa.isoPont||x.etapa.iso)}</td>
+        <td style="${th};font-size:.74rem;min-width:120px">${_prodIndFimProdCel(x)}</td>
         <td style="${th};white-space:nowrap">${x.calc.prazoIso?fmtD(x.calc.prazoIso):'—'}</td></tr>`;}).join('')}
       </tbody></table></div>`:`<div style="color:var(--ink4);font-size:.8rem;padding:6px 0">Nada a produzir programado neste período.</div>`}`;
   // (2026-11-26, Clabonde) "A produzir em <mês>" é o PRIMEIRO indicador, logo abaixo da escolha do mês
