@@ -77863,7 +77863,8 @@ function _orcavNormalizar(e,a){
   let mudou=false;
   if(!!a.atrasado!==atr){a.atrasado=atr;mudou=true;}
   if(a.conta&&a.nota!=null&&ORCAV_RES[a.resultado]&&ORCAV_RES[a.resultado].nota!=null){
-    const base=ORCAV_RES[a.resultado].nota,nova=(atr&&a.resultado!=='vermelho')?Math.max(0,base-ORCAV_PEN_ATRASO):base;
+    const ni=_orcavNotaItens(a.itens);
+    const base=ni!=null?ni:ORCAV_RES[a.resultado].nota,nova=ni!=null?(atr?Math.max(0,ni-ORCAV_PEN_ATRASO):ni):((atr&&a.resultado!=='vermelho')?Math.max(0,base-ORCAV_PEN_ATRASO):base);
     if(a.nota!==nova){
       const velha=a.nota;a.nota=nova;mudou=true;
       (e.timeline||[]).forEach(ev=>{if(ev&&ev.em===a.em&&String(ev.texto||'').indexOf('🎯 Avaliação do orçamento')===0){
@@ -77934,8 +77935,18 @@ function _orcavCiclo(e){
 }
 function _orcavEhCorrecao(e){const ult=(e.avalOrc||[]).slice(-1)[0];return!!(ult&&ult.resultado==='vermelho');}
 function _orcavConta(e,res){if(res==='nao_conta')return false;if(_orcavEhCorrecao(e))return res==='vermelho';return true;}
-function _orcavNota(e,res,atrasado){
+// (2026-12-02, Clabonde) Avaliação item a item: a nota é PROPORCIONAL aos itens (média: Dentro 100 · Médio 50 ·
+// Fora 0) — "ponderar notas proporcionais ao número de acertos". Ex.: 12 itens, 11 Dentro e 1 Médio = 96%.
+// O resultado geral (Dentro/Médio/Fora) continua dizendo o pior caso, mas não derruba mais a nota inteira.
+function _orcavNotaItens(itens){
+  const l=(Array.isArray(itens)?itens:[]).filter(x=>x&&ORCAV_RES[x.res]&&ORCAV_RES[x.res].nota!=null);
+  if(!l.length)return null;
+  return Math.round(l.reduce((s,x)=>s+ORCAV_RES[x.res].nota,0)/l.length);
+}
+function _orcavNota(e,res,atrasado,itens){
   if(!_orcavConta(e,res))return null;
+  const ni=_orcavNotaItens(itens);
+  if(ni!=null)return atrasado?Math.max(0,ni-ORCAV_PEN_ATRASO):ni;
   const base=ORCAV_RES[res].nota;
   return(atrasado&&res!=='vermelho')?Math.max(0,base-ORCAV_PEN_ATRASO):base;
 }
@@ -78019,10 +78030,10 @@ function _orcavRascMontar(){
     quem:document.getElementById('orcav-quem')?.value||'',res:p.res||'',
     erros:[...document.querySelectorAll('#orcav-modal .orcav-erro:checked')].map(x=>x.value),
     com:document.getElementById('orcav-com')?.value||'',
-    itens:(p.itens||[]).map(x=>({txt:x.txt,res:x.res||'',obs:x.obs||''})),
+    itens:(p.itens||[]).map(x=>({txt:x.txt,res:x.res||'',obs:x.obs||'',extra:!!x.extra})),
     evid:(p.evid||[]).filter(x=>x.url).map(x=>({url:x.url,nome:x.nome}))};
 }
-function _orcavRascTemAlgo(d){return!!(d&&(d.res||String(d.com||'').trim()||(d.erros||[]).length||(d.evid||[]).length||(d.itens||[]).some(x=>x&&(x.res||x.obs))));}
+function _orcavRascTemAlgo(d){return!!(d&&(d.res||String(d.com||'').trim()||(d.erros||[]).length||(d.evid||[]).length||(d.itens||[]).some(x=>x&&(x.res||x.obs||x.extra))));}
 function _orcavRascSalvarJa(){
   clearTimeout(_orcavRascTimer);_orcavRascTimer=null;
   const p=_orcavPend;if(!p)return;const d=_orcavRascMontar();if(!d)return;
@@ -78049,6 +78060,7 @@ function _orcavRascRestaurar(e){
   const ta=document.getElementById('orcav-com');if(ta)ta.value=d.com||'';
   _orcavPend.evid=(d.evid||[]).filter(x=>x&&x.url).map(x=>({url:x.url,nome:x.nome,prev:x.url}));
   const pi=_orcavPend.itens||[];
+  if(pi.length)(d.itens||[]).forEach(x=>{if(x&&x.extra&&String(x.txt||'').trim())pi.push({txt:String(x.txt).trim(),res:'',obs:'',extra:true});});
   if(pi.length){(d.itens||[]).forEach((x,i)=>{if(!x)return;const alvo=(pi[i]&&pi[i].txt===x.txt)?pi[i]:pi.find(y=>y.txt===x.txt&&!y.res&&!y.obs);if(alvo){alvo.res=ORCAV_RES[x.res]?x.res:'';alvo.obs=x.obs||'';}});_orcavItensGeral(true);}
   else if(d.res&&ORCAV_RES[d.res])_orcavEscolher(d.res,true);
   const st=document.getElementById('orcav-salvo');
@@ -78141,11 +78153,11 @@ function _orcavEscolher(k,restaurando,manual){
   document.getElementById('orcav-erros-box').style.display=comErro?'':'none';
   document.getElementById('orcav-com-box').style.display='';
   document.getElementById('orcav-com-lbl').textContent=k==='verde'?'Comentário (opcional)':((p.itens||[]).length?'Comentário geral (opcional se você explicou nos itens)':'Comentário (obrigatório)');
-  const nota=e?_orcavNota(e,k,p.ciclo.atrasado):null;
+  const nota=e?_orcavNota(e,k,p.ciclo.atrasado,p.itens):null;
   const nEl=document.getElementById('orcav-nota');
   if(k==='nao_conta')nEl.textContent='Este orçamento não entra na conta da assertividade.';
   else if(nota==null)nEl.textContent='Correção aprovada — não conta ponto (só o erro anterior conta).';
-  else nEl.innerHTML=`Nota deste orçamento: <span style="color:${nota>=ORCAV_META?'#15803d':'#dc2626'}">${nota}%</span>${p.ciclo.atrasado&&k!=='vermelho'?' <span style="font-weight:600;color:#64748b">(perdeu '+ORCAV_PEN_ATRASO+' pontos pelo prazo)</span>':''}`;
+  else nEl.innerHTML=`Nota deste orçamento: <span style="color:${nota>=ORCAV_META?'#15803d':'#dc2626'}">${nota}%</span>${(()=>{const l=(p.itens||[]).filter(x=>x&&x.res);if(!l.length)return'';const c=r=>l.filter(x=>x.res===r).length;return' <span style="font-weight:600;color:#64748b">(média dos '+l.length+' itens: '+[['verde','Dentro'],['amarelo','Médio'],['vermelho','Fora']].filter(([r])=>c(r)).map(([r,t])=>c(r)+' '+t).join(' · ')+')</span>';})()}${p.ciclo.atrasado&&(k!=='vermelho'||(p.itens||[]).length)?' <span style="font-weight:600;color:#64748b">(perdeu '+ORCAV_PEN_ATRASO+' pontos pelo prazo)</span>':''}`;
   document.getElementById('orcav-erro').textContent='';
   _orcavFimMudou();
   if(!restaurando)_orcavRascAgendar();
@@ -78216,8 +78228,15 @@ function _orcavItensHtml(){
   const l=(_orcavPend&&_orcavPend.itens)||[];if(!l.length)return'';
   return`<div style="margin-bottom:12px">
     <div style="font-size:.76rem;font-weight:800;color:#334155">📋 Itens pedidos pelo vendedor (${l.length})</div>
-    <div style="font-size:.7rem;color:#64748b;margin:2px 0 6px">Avalie cada item. O resultado geral sai sozinho: tudo Dentro = Dentro · algum Fora = Fora · o resto = Médio.</div>
+    <div style="font-size:.7rem;color:#64748b;margin:2px 0 6px">Avalie cada item. A nota é a média dos itens (Dentro 100% · Médio 50% · Fora 0%). O resultado geral mostra o pior caso: tudo Dentro = Dentro · algum Fora = Fora · o resto = Médio.</div>
     <div id="orcav-itens" style="display:flex;flex-direction:column;gap:6px"></div>
+    <div style="margin-top:8px;border:1.5px dashed #a5b4fc;border-radius:10px;padding:8px 10px;background:#f8faff">
+      <div style="font-size:.72rem;font-weight:800;color:#3730a3;margin-bottom:5px">➕ Item que o orçamentista achou no projeto e o vendedor não lançou</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <input type="text" id="orcav-extra-txt" class="no-upper" placeholder="Ex.: Totem 2,00 × 0,80 m da entrada" onkeydown="if(event.key==='Enter'){event.preventDefault();_orcavItemExtraAdd();}" style="flex:1;min-width:200px;box-sizing:border-box;border:1.5px solid #e5e7eb;border-radius:8px;padding:6px 9px;font-size:.78rem;font-family:inherit;background:#fff">
+        <button type="button" onclick="_orcavItemExtraAdd()" style="background:#3730a3;color:#fff;border:none;border-radius:8px;padding:6px 12px;font-size:.74rem;font-weight:800;cursor:pointer;white-space:nowrap;font-family:inherit">Incluir item</button>
+      </div>
+    </div>
     <div style="font-size:.72rem;font-weight:800;color:#334155;margin-top:10px">Resultado geral</div>
   </div>`;
 }
@@ -78229,8 +78248,8 @@ function _orcavItensRender(){
     const comErro=x.res==='amarelo'||x.res==='vermelho';
     return`<div style="border:1.5px solid ${r?r.bd:'#e2e8f0'};border-left:4px solid ${r?r.cor:'#cbd5e1'};background:${r?r.bg:'#fff'};border-radius:10px;padding:8px 10px">
       <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap">
-        <div style="font-size:.78rem;font-weight:700;color:#1e293b;flex:1;min-width:200px">${_orcavEsc(x.txt)}</div>
-        <div style="display:flex;gap:5px;flex-wrap:wrap">${bt('verde')}${bt('amarelo')}${bt('vermelho')}</div>
+        <div style="font-size:.78rem;font-weight:700;color:#1e293b;flex:1;min-width:200px">${x.extra?'<span style="display:inline-block;font-size:.64rem;font-weight:800;color:#3730a3;background:#e0e7ff;border-radius:999px;padding:1px 8px;margin-right:6px;white-space:nowrap">➕ Achado pelo orçamentista</span>':''}${_orcavEsc(x.txt)}</div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap">${bt('verde')}${bt('amarelo')}${bt('vermelho')}${x.extra?`<button type="button" onclick="_orcavItemExtraDel(${i})" title="Tirar este item" style="border:1.5px solid #e2e8f0;background:#fff;color:#64748b;border-radius:999px;padding:4px 9px;font-size:.72rem;cursor:pointer;font-family:inherit">🗑</button>`:''}</div>
       </div>
       ${comErro?`<input type="text" class="no-upper" value="${_orcavEsc(x.obs||'')}" oninput="_orcavItemObs(${i},this.value)" placeholder="O que estava errado neste item?" style="margin-top:6px;width:100%;box-sizing:border-box;border:1.5px solid #e5e7eb;border-radius:8px;padding:6px 9px;font-size:.78rem;font-family:inherit;background:#fff">`:''}
     </div>`;}).join('');
@@ -78239,6 +78258,21 @@ function _orcavItemRes(i,k){
   const p=_orcavPend;if(!p||!p.itens||!p.itens[i]||!ORCAV_RES[k])return;
   p.itens[i].res=k;if(k==='verde')p.itens[i].obs='';
   _orcavItensRender();_orcavItensGeral(false);
+}
+// (2026-12-02, Clabonde) itens que o ORÇAMENTISTA achou no projeto e o vendedor não lançou: o aprovador inclui aqui,
+// avalia igual aos outros (entram na média da nota) e ficam marcados "➕ Achado pelo orçamentista" no registro.
+function _orcavItemExtraAdd(){
+  const p=_orcavPend,el=document.getElementById('orcav-extra-txt');if(!p||!el)return;
+  const t=String(el.value||'').trim().replace(/\s+/g,' ');
+  if(t.length<3){toast('Escreva o item que o orçamentista achou','twar');el.focus();return;}
+  if(!p.itens)p.itens=[];
+  if(p.itens.some(x=>x.extra&&x.txt.toUpperCase()===t.toUpperCase())){toast('Esse item já foi incluído','twar');return;}
+  p.itens.push({txt:t,res:'',obs:'',extra:true});el.value='';
+  _orcavItensRender();_orcavItensGeral(false);el.focus();
+}
+function _orcavItemExtraDel(i){
+  const p=_orcavPend;if(!p||!p.itens||!p.itens[i]||!p.itens[i].extra)return;
+  p.itens.splice(i,1);_orcavItensRender();_orcavItensGeral(false);
 }
 function _orcavItemObs(i,v){const p=_orcavPend;if(p&&p.itens&&p.itens[i])p.itens[i].obs=v;}
 function _orcavItensGeral(restaurando){
@@ -78376,7 +78410,7 @@ async function _orcavConfirmar(){
   const erros=[...document.querySelectorAll('#orcav-modal .orcav-erro:checked')].map(x=>x.value);
   const com=(document.getElementById('orcav-com')?.value||'').trim();
   if(p.res!=='nao_conta'&&!quem){erro.textContent='Selecione o orçamentista que fez o orçamento.';return;}
-  const itensAv=(p.itens||[]).map(x=>({txt:x.txt,res:x.res||'',obs:String(x.obs||'').trim()}));
+  const itensAv=(p.itens||[]).map(x=>Object.assign({txt:x.txt,res:x.res||'',obs:String(x.obs||'').trim()},x.extra?{extra:true}:{}));
   if(itensAv.length){
     const falta=itensAv.filter(x=>!x.res).length;
     if(falta){erro.textContent='Avalie todos os itens — faltam '+falta+'.';return;}
@@ -78402,7 +78436,7 @@ async function _orcavConfirmar(){
     try{evid=await _orcavEvidSubir();}catch(err){console.error('evidências',err);erro.textContent='Não consegui enviar as evidências ('+(err.message||err)+'). Tente de novo — nada foi salvo.';if(bt){bt.disabled=false;bt.textContent=tx;}return;}
     if(bt){bt.disabled=false;bt.textContent=tx;}}
   const agora=new Date().toISOString(),por=(usuarioLogado&&usuarioLogado.nomeExibicao)||'—';
-  const conta=_orcavConta(e,p.res),nota=_orcavNota(e,p.res,p.ciclo.atrasado);
+  const conta=_orcavConta(e,p.res),nota=_orcavNota(e,p.res,p.ciclo.atrasado,itensAv);
   const reg={id:'av_'+Date.now()+'_'+Math.random().toString(36).slice(2,6),em:agora,por,orcamentista:quem,resultado:p.res,erros,comentario:com,evidencias:evid,itens:itensAv,
     conta,nota,correcao:!!p.correcao,atrasado:!!p.ciclo.atrasado,msUteis:p.ciclo.msUteis,
     iniEm:p.ciclo.ini!=null?new Date(p.ciclo.ini).toISOString():null,fimEm:p.ciclo.fim!=null?new Date(p.ciclo.fim).toISOString():null,prazoDu:ORCAV_PRAZO_DU};
@@ -78449,7 +78483,7 @@ function _orcavRegHtml(a){
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:.78rem"><b style="color:${r.cor}">${r.ic} ${r.t}</b><span style="font-weight:800;color:#101B3D;white-space:nowrap">${nota}</span>${a.atrasado&&a.conta&&a.resultado!=='vermelho'?'<span style="font-size:.66rem;font-weight:800;background:#fee2e2;color:#991b1b;border-radius:999px;padding:1px 8px;white-space:nowrap">⏰ fora do prazo</span>':''}</div>
     ${errs.length?`<div style="font-size:.72rem;color:#334155;margin-top:3px">Erro: ${_orcavEsc(errs.join(', '))}</div>`:''}
     ${a.comentario?`<div style="font-size:.74rem;color:#1e293b;margin-top:3px">“${_orcavEsc(a.comentario)}”</div>`:''}
-    ${Array.isArray(a.itens)&&a.itens.length?`<div style="margin-top:4px;display:flex;flex-direction:column;gap:2px">${a.itens.map(x=>{const ri=ORCAV_RES[x.res]||ORCAV_RES.nao_conta;return`<div style="font-size:.72rem;color:#334155"><span style="white-space:nowrap">${ri.ic}</span> ${_orcavEsc(x.txt)}${x.obs?` — <span style="color:${ri.cor};font-weight:700">${_orcavEsc(x.obs)}</span>`:''}</div>`;}).join('')}</div>`:''}
+    ${Array.isArray(a.itens)&&a.itens.length?`<div style="margin-top:4px;display:flex;flex-direction:column;gap:2px">${a.itens.map(x=>{const ri=ORCAV_RES[x.res]||ORCAV_RES.nao_conta;return`<div style="font-size:.72rem;color:#334155"><span style="white-space:nowrap">${ri.ic}</span> ${x.extra?'<b style="color:#3730a3">➕ Achado pelo orçamentista:</b> ':''}${_orcavEsc(x.txt)}${x.obs?` — <span style="color:${ri.cor};font-weight:700">${_orcavEsc(x.obs)}</span>`:''}</div>`;}).join('')}</div>`:''}
     ${_orcavEvidHtml(a.evidencias)}
     <div style="font-size:.66rem;color:#94a3b8;margin-top:3px">${_orcavEsc(a.orcamentista||'—')} · avaliado por ${_orcavEsc(a.por||'—')} em ${_fmtDataHora(a.em)}</div>
   </div>`;
