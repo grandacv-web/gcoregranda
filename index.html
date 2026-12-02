@@ -73193,6 +73193,17 @@ function _orcxAereoAuto(){
     }else if(ligada&&visto!==undefined&&visto>ORCX_KM_AEREO){el.value='NÃO';setTimeout(orcxAtualizarVisibilidade,0);}
   }catch(e){console.warn('orcx aereo auto',e);}
 }
+// (2026-12-02, Clabonde) a passagem era cotada com 1 dia de instalação (campo ainda vazio) e não recotava quando o
+// orçamentista digitava os dias — a volta ficava errada (ex.: 3 dias de instalação, mas volta cotada 2 dias antes).
+// Agora, quando o USUÁRIO muda "Dias de instalação" e a passagem foi cotada pelo sistema pra outra volta, cota de novo.
+// Passagem digitada à mão (sem texto de cotação) não é mexida. Abrir orçamento salvo não recota.
+document.addEventListener('change',ev=>{try{
+  if(!ev.target||ev.target.id!=='orcx-dias'||!_orcxMobV2()||!_orcxSim('orcx-aereo'))return;
+  const c=document.getElementById('orcx-aereo-cot'),p=document.getElementById('orcx-aereo-pass');if(!c||!p||!c.value)return;
+  const dias=Math.max(1,Math.ceil(_orcxNum('orcx-dias'))||1),volta=_orcxIsoMaisDias(ORCX_AEREO_ANTECEDENCIA_DIAS+dias+1).split('-').reverse().join('/');
+  if(c.value.indexOf('volta '+volta)>=0)return;
+  p.value='';c.value='';orcxCotarPassagem();
+}catch(e){console.warn('recotar passagem',e);}},true);
 function _orcxCotarSeFaltar(){if(_orcxMobV2()&&_orcxSim('orcx-aereo')&&!_orcxMoney('orcx-aereo-pass')&&!orcxEstado.cotando)orcxCotarPassagem();}
 function _orcxIsoMaisDias(n){const d=new Date();d.setHours(12,0,0,0);d.setDate(d.getDate()+n);return _isoLocal(d);}
 async function orcxCotarPassagem(){
@@ -73219,7 +73230,12 @@ async function orcxCotarPassagem(){
     if(ka&&!(_orcxNum('orcx-km-aero')>0)&&kmA>0&&kmA<1000)ka.value=kmA;
     const hoje=new Date().toLocaleDateString('pt-BR');
     const c=document.getElementById('orcx-aereo-cot');
-    if(c)c.value='Cotada em '+hoje+': '+(out.aeroportoOrigem||'CWB')+' → '+(out.aeroportoDestino||cidade)+', ida '+br(ida)+' e volta '+br(volta)+(out.companhia?' ('+String(out.companhia).slice(0,40)+')':'')+(fontes&&fontes[0]?' — fonte: '+String(fontes[0].titulo||fontes[0].url).slice(0,60):'');
+    // (2026-12-02, Clabonde) a "fonte" era a 1ª página que a IA abriu (ex.: Curitiba → Rio pra uma obra em Manaus).
+    // Agora só mostra uma fonte que fale do destino (cidade ou sigla do aeroporto); senão não mostra nenhuma.
+    const nrm=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+    const sig=(String(out.aeroportoDestino||'').match(/\b[A-Z]{3}\b/)||[''])[0].toLowerCase();
+    const fonteOk=(fontes||[]).find(f=>{const t=nrm((f.titulo||'')+' '+(f.url||''));return t.includes(nrm(cidade))||(sig&&new RegExp('\\b'+sig+'\\b').test(t));});
+    if(c)c.value='Cotada em '+hoje+': '+(out.aeroportoOrigem||'CWB')+' → '+(out.aeroportoDestino||cidade)+', ida '+br(ida)+' e volta '+br(volta)+' ('+dias+(dias===1?' dia':' dias')+' de instalação)'+(out.companhia?' ('+String(out.companhia).slice(0,40)+')':'')+(fonteOk?' — fonte: '+String(fonteOk.titulo||fonteOk.url).slice(0,60):'');
     orcxEstado.cotStatus='';
     orcxAoMudar();
   }catch(e){
@@ -77987,8 +78003,7 @@ function _orcavAbrir(e,destKey){
       </select>
     </div>
     <div style="font-size:.76rem;color:#334155;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px 12px;margin-bottom:12px">${prazoTxt}</div>
-    ${_orcavOpsHtml(e)}
-    ${_orcavItensHtml()}
+    ${_orcavItensHtml(_orcavOpsHtml(e))}
     <div style="display:flex;flex-direction:column;gap:8px">${opc}</div>
     <div id="orcav-erros-box" style="display:none;margin-top:12px">
       <div style="font-size:.76rem;font-weight:800;color:#334155;margin-bottom:6px">Onde estava o erro? (opcional)</div>
@@ -78224,8 +78239,10 @@ function _orcavOpsHtml(e){
     return box(cab+quem+vend+`<div style="font-size:.74rem">${pre.join('')}</div>`+linhas);
   }catch(err){console.warn('avaliação: resumo dos operacionais',err);return'';}
 }
-function _orcavItensHtml(){
-  const l=(_orcavPend&&_orcavPend.itens)||[];if(!l.length)return'';
+// (2026-12-02, Clabonde) ordem da janela: primeiro os itens de produto, depois os operacionais, por último o resultado geral
+function _orcavItensHtml(opsH){
+  opsH=opsH||'';
+  const l=(_orcavPend&&_orcavPend.itens)||[];if(!l.length)return opsH;
   return`<div style="margin-bottom:12px">
     <div style="font-size:.76rem;font-weight:800;color:#334155">📋 Itens pedidos pelo vendedor (${l.length})</div>
     <div style="font-size:.7rem;color:#64748b;margin:2px 0 6px">Avalie cada item. A nota é a média dos itens (Dentro 100% · Médio 50% · Fora 0%). O resultado geral mostra o pior caso: tudo Dentro = Dentro · algum Fora = Fora · o resto = Médio.</div>
@@ -78237,6 +78254,7 @@ function _orcavItensHtml(){
         <button type="button" onclick="_orcavItemExtraAdd()" style="background:#3730a3;color:#fff;border:none;border-radius:8px;padding:6px 12px;font-size:.74rem;font-weight:800;cursor:pointer;white-space:nowrap;font-family:inherit">Incluir item</button>
       </div>
     </div>
+    <div style="margin-top:12px">${opsH}</div>
     <div style="font-size:.72rem;font-weight:800;color:#334155;margin-top:10px">Resultado geral</div>
   </div>`;
 }
