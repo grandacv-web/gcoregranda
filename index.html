@@ -34,7 +34,7 @@
      arquivo de propósito — ver _checarNovaVersaoSistema() mais abaixo, que lê só os
      primeiros KB do HTML publicado (sem baixar o arquivo de 2MB+ inteiro) pra comparar com
      este valor e avisar quem estiver com o navegador aberto que tem versão nova. -->
-<script>const APP_BUILD_VERSION='2026-12-01.22';</script>
+<script>const APP_BUILD_VERSION='2026-12-02.8';</script>
 <script>
 // ── Arquivos no Cloudinary com o NOME ORIGINAL (2026-10-27, a pedido do usuário: "ao baixar não
 // distorcer nem mudar o nome do arquivo") ──
@@ -5938,7 +5938,12 @@ window._db=db;
 // fica pior que o comportamento anterior.
 const _fbBases={};
 function _fbPlain(x){return x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.getPrototypeOf(x)===Object.prototype;}
-function _fbEq(a,b){if(a===b)return true;try{return JSON.stringify(a)===JSON.stringify(b);}catch(e){return false;}}
+// (2026-12-02) O Firestore devolve os campos de um objeto em ORDEM diferente conforme a leitura (getDoc x transação).
+// Comparar com JSON.stringify puro dava "diferente" pra dados idênticos (travou a migração dos produtos).
+// _fbEstavel = JSON com as chaves em ordem alfabética: dois objetos iguais dão sempre o mesmo texto.
+function _fbEstavel(x){try{return JSON.stringify(x,(k,v)=>(v&&typeof v==='object'&&!Array.isArray(v))?Object.keys(v).sort().reduce((o,q)=>(o[q]=v[q],o),{}):v);}catch(e){return null;}}
+window._fbEstavel=_fbEstavel;
+function _fbEq(a,b){if(a===b)return true;try{if(JSON.stringify(a)===JSON.stringify(b))return true;const x=_fbEstavel(a);return x!==null&&x===_fbEstavel(b);}catch(e){return false;}}
 function _fbMerge3(b,l,sv){
   if(_fbEq(l,b))return sv;
   if(_fbPlain(l)&&_fbPlain(sv)&&(b===undefined||_fbPlain(b))){
@@ -6463,11 +6468,11 @@ window._fbProdMigrar=async()=>{
     if(!shs[i].exists())await setDoc(ref2,{itens:it||{}});
     else if(it&&Object.keys(it).length){const args=[];Object.keys(it).forEach(id=>{args.push(new FieldPath('itens',id),it[id]);});await updateDoc(ref2,...args);}
   }
-  const jLista=JSON.stringify(lista);
+  const jLista=_fbEstavel(lista);
   await runTransaction(db,async(tx)=>{
     const s2=await tx.get(ref);const d2=s2.exists()?s2.data():{};const l2=d2.produtos;
     if(!Array.isArray(l2))return;
-    if(JSON.stringify(l2)!==jLista)throw new Error('a lista de produtos mudou durante a migração — tenta de novo');
+    if(jLista===null||_fbEstavel(l2)!==jLista)throw new Error('a lista de produtos mudou durante a migração — tenta de novo');
     const ant=(primeira||!Array.isArray(d2.produtosOrdem))?[]:d2.produtosOrdem.map(String);
     const vis=new Set(ant);const ordem=ant.slice();
     l2.forEach(p=>{if(p&&p.id!=null&&!vis.has(String(p.id))){vis.add(String(p.id));ordem.push(String(p.id));}});
@@ -6768,7 +6773,7 @@ window._fbTxTarefasGerais=(mutatorFn)=>{
       const id=t&&t.id!=null?String(t.id):null;
       if(id!==null&&arq[id]&&!vivos.has(id)){
         if(ficou.has(id))return;ficou.add(id);
-        if(JSON.stringify(t)!==arq[id].j){novas.push(t);tirados.push(id);}
+        if(_fbEstavel(t)!==_fbEstavel(JSON.parse(arq[id].j))){novas.push(t);tirados.push(id);}
       }else novas.push(t);
     });
     arqIds.forEach(id=>{if(!ficou.has(id))tirados.push(id);});
@@ -7981,9 +7986,9 @@ const _cfgMonAvisado={};
 function _cfgMonitorDoc(nome,data){
   try{
     if(!data||_cfgMonAvisado[nome])return;
-    const est=JSON.stringify(data).length*0.9; // o tamanho no Firestore fica ~10% abaixo do JSON
+    const est=JSON.stringify(data).length; // (2026-12-02) medida conservadora: o próprio tamanho do JSON
     const pct=Math.round(est/1048576*100);
-    if(pct<85)return;
+    if(pct<80)return;
     setTimeout(()=>{try{
       if(_cfgMonAvisado[nome]||!(_getUserCat().isAdm))return;_cfgMonAvisado[nome]=true;
       console.warn('Tamanho do documento sistema/'+nome+': ~'+pct+'% do limite');
@@ -8012,9 +8017,10 @@ function _tgIniciarArquivo(){
     Object.assign(window._tgArq,mapa);
     _tgAplicarArquivo();
     try{_refreshTarefasBadge();}catch(e){}
-    // Arquivamento automático: concluídas há mais de 30 dias saem do config (uma vez por abertura).
+    // Arquivamento automático: concluídas há mais de 15 dias saem do config (uma vez por abertura).
+    // (2026-12-02: era 30 dias; as arquivadas continuam aparecendo em todas as telas e relatórios.)
     setTimeout(()=>{
-      const lim=new Date(Date.now()-30*86400000).toISOString();
+      const lim=new Date(Date.now()-15*86400000).toISOString();
       window._fbTgArquivar(lim,1500).then(r=>{
         if(!r||!r.n)return;
         Object.assign(window._tgArq,r.mapa);
@@ -8671,11 +8677,40 @@ function setupRealtimeSync(){
 // aberto; o array `contasPagar` já fica atualizado, só o RE-RENDER fica pra depois de fechar
 // o modal (a própria confirmarImportacaoContasPagar chama o render uma vez ao final).
 let _cpImportEmAndamento=false;
+// (2026-12-02, a pedido do Clabonde) Previsão de Contas a Pagar de DEZEMBRO/2026 lançada como
+// um único valor (R$ 1.408.276,00) — o Financeiro ainda não usa o sistema nem importa a
+// planilha, e ele quer os indicadores de saúde financeira funcionando com o total do mês.
+// Lança 1x só, automático, no 1º carregamento de Contas a Pagar por um usuário do Financeiro/
+// Admin. Id fixo (nunca duplica) + flag persistida em cfg (se alguém excluir o lançamento
+// depois, ele NÃO volta sozinho).
+let _prevCpDez2026Tentou=false;
+async function _lancarPrevisaoCpDez2026(){
+  if(_prevCpDez2026Tentou)return;
+  if(!usuarioLogado||typeof _isFinanceiroUser!=='function'||!_isFinanceiroUser())return;
+  _prevCpDez2026Tentou=true;
+  if(cfg&&cfg.migPrevisaoCpDez2026Feita)return;
+  const ID='previsao-cp-2026-12';
+  try{
+    if(!(contasPagar||[]).some(c=>String(c.id)===ID)){
+      const desc='Previsão total de contas a pagar de dezembro/2026 (sem detalhamento)';
+      const forn='PREVISÃO CONTAS A PAGAR';
+      let cat='nao_classificado';try{cat=_classificarDespesaAuto(desc,forn)||cat;}catch(e){}
+      const c=novaContaPagar({origem:'manual',empresa:'GRANDA',fornecedor:forn,despesaDesc:desc,categoria:cat,
+        formaPagamento:'Boleto',parcela:'1/1',vencimento:'2026-12-31',valor:1408276,status:'pendente'});
+      c.id=ID;c.previsaoMensal=true;c.criadoPor='Lançamento automático (previsão do mês)';
+      try{_finxCpHist(c);}catch(e){}
+      await window._fbSaveContaPagar(c);
+    }
+    cfg.migPrevisaoCpDez2026Feita=true;
+    if(window._fbUpdateCfgField)await window._fbUpdateCfgField(['migPrevisaoCpDez2026Feita'],true);
+  }catch(e){_prevCpDez2026Tentou=false;console.error('Previsão de Contas a Pagar dez/2026',e);}
+}
 function setupContasPagarSync(){
   if(!window._fbWatchContasPagar)return;
   window._fbWatchContasPagar(function(snapshot){
     contasPagar=snapshot.docs.map(d=>d.data());
     _gcCpCarregado=true;
+    try{_lancarPrevisaoCpDez2026();}catch(e){}
     try{_finxSnapCp();}catch(e){}
     if(_cpImportEmAndamento)return;
     const elFin=document.getElementById('sec-cat-FINANCEIRO');
@@ -9798,7 +9833,10 @@ function abrirPainelAvisos(){
   const{email}=_getUserCat();
   const ids=_avisosParaUsuarioAtual().map(a=>a.id);
   const jaLidos=_avisosLidosDoUsuario();
-  const novosLidos=[...new Set([...jaLidos,...ids])];
+  // (2026-12-02) Só guarda marca de "lido" de aviso que ainda existe — a lista crescia pra sempre no config.
+  let _todosAv=null;try{_todosAv=new Set([..._avisosManuais(),..._avisosAutomaticos()].map(a=>a&&a.id).filter(Boolean));}catch(e){}
+  const _manter=(_todosAv&&_todosAv.size)?jaLidos.filter(id=>_todosAv.has(id)):jaLidos;
+  const novosLidos=[...new Set([..._manter,...ids])];
   cfg.avisosLidos=cfg.avisosLidos||{};
   cfg.avisosLidos[email]=novosLidos;
   if(window._fbUpdateCfgField)window._fbUpdateCfgField(['avisosLidos',email],novosLidos);
@@ -27027,7 +27065,7 @@ function _emailGrandaAvisoHtml(o){
   <tr><td style="background:${cor};height:6px;line-height:6px;font-size:0">&nbsp;</td></tr>
   <tr><td style="padding:16px 32px;border-bottom:1px solid #eef0f3">
     <table width="100%" cellpadding="0" cellspacing="0"><tr>
-      <td><img src="https://gcore.granda.ind.br/logo_granda.png" height="34" width="95" alt="Granda Comunicação Visual" style="height:34px;width:95px;display:block"></td>
+      <td><img src="https://gcore.granda.ind.br/logo_granda_email.png" height="34" width="95" alt="GRANDA" style="height:34px;width:95px;display:block;border:0;font-family:Arial,Helvetica,sans-serif;font-size:20px;font-weight:900;color:#1e3a8a;line-height:34px"></td>
       <td align="right"><span style="display:inline-block;background:${claro};color:${cor};border-radius:20px;padding:6px 12px;font-size:10px;font-weight:800;letter-spacing:1.5px;text-transform:uppercase;white-space:nowrap">Aviso interno · não é pedido novo</span></td>
     </tr></table>
   </td></tr>
@@ -84890,7 +84928,21 @@ function portalCopiarLinkEngenheiro(){_portalCopiar(_portalLinkEngenheiro(),'�
 // regravada ao copiar/enviar e na passada automática do admin.
 const PORTAL_DOMINIO_CLIENTE={'BURGER KING':'zamp.com.br'};
 function _portalCarteiraK(chave){return 'k'+_portalHash(String(chave));}
-function _portalLinkLista(token){return PORTAL_BASE_URL+'?lista='+encodeURIComponent(token||'');}
+// (2026-12-02, a pedido do Guilherme) Link da lista com nome legível: gcore.granda.ind.br/?acompanhamento-de-pedidos-burger-king-7k2q.
+// Mesmo esquema do endereço curto da obra: código de 4 letras no fim (ninguém adivinha o link de outro cliente) e um
+// documento "atalho" em portalObras/{endereço} apontando pro token da lista. Links antigos (?lista=TOKEN) seguem abrindo.
+function _portalCarteiraNovoSlug(chave){
+  const ch=String(chave||'');let n=ch.slice(2);
+  if(ch.indexOf('e:')===0){n=_portalEngNome(n)||n.split('@')[0];}
+  let s=String(n||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
+  s=s.slice(0,40).replace(/-+$/,'');
+  const AB='abcdefghjkmnpqrstuvwxyz23456789',a=new Uint8Array(4);crypto.getRandomValues(a);
+  return['acompanhamento-de-pedidos',s,Array.from(a,b=>AB[b%AB.length]).join('')].filter(Boolean).join('-');
+}
+function _portalLinkLista(token){
+  const r=Object.values((typeof cfg!=='undefined'&&cfg&&cfg.portalCarteiras)||{}).find(x=>x&&x.token===token&&x.slug);
+  return r?PORTAL_BASE_URL+'?'+r.slug:PORTAL_BASE_URL+'?lista='+encodeURIComponent(token||'');
+}
 function _portalEngNome(email){const n=cfg.portalEngNomes&&cfg.portalEngNomes[_portalCarteiraK('e:'+email)];return(n&&n.nome)||'';}
 function _portalCarteirasMontar(){
   const lim=_isoLocal(new Date(Date.now()-60*86400000));
@@ -84926,6 +84978,11 @@ function _portalCarteiraTokenSync(chave){
     cfg.portalCarteiras[k]=reg;
     try{window._fbUpdateCfgField(['portalCarteiras',k],reg).catch(e=>console.warn('portalCarteiras',e));}catch(e){}
   }
+  if(!reg.slug&&!window.__GCORE_PORTAL){
+    reg=Object.assign({},reg,{slug:_portalCarteiraNovoSlug(chave)});
+    cfg.portalCarteiras[k]=reg;
+    try{window._fbUpdateCfgField(['portalCarteiras',k],reg).catch(e=>console.warn('portalCarteiras slug',e));}catch(e){}
+  }
   return reg.token;
 }
 function _portalCarteiraLinkSync(chave){
@@ -84951,6 +85008,11 @@ async function _portalPublicarCarteira(chave,cart){
   const h=_portalHash(JSON.stringify([doc.titulo,doc.sub,tokens,engNomes,logo]));
   let ant=null;try{ant=localStorage.getItem('gcPortalLista_'+token);}catch(e){}
   if(ant!==h){await window._fbSetDocCol('portalObras',token,doc);try{localStorage.setItem('gcPortalLista_'+token,h);}catch(e){}}
+  // Atalho do endereço com nome (uma vez por navegador; regravar é inofensivo).
+  try{const reg=(cfg.portalCarteiras||{})[_portalCarteiraK(chave)];
+    if(reg&&reg.slug){const ck='gcPortalListaSlug_'+reg.slug;let a2=null;try{a2=localStorage.getItem(ck);}catch(e){}
+      if(a2!==token){await window._fbSetDocCol('portalObras',reg.slug,{v:1,tipo:'atalho',lista:true,token,atualizadoEm:new Date().toISOString()});try{localStorage.setItem(ck,token);}catch(e){}}}
+  }catch(e){console.warn('Portal: atalho da lista',e&&e.message);}
   return _portalLinkLista(token);
 }
 // Passada automática (admin): regrava as listas que já têm link, pra entrar obra nova e sair obra antiga.
@@ -85158,6 +85220,7 @@ async function _ptAbrirObra(token){
   try{
     const{F,db}=await _ptFb();
     let s=await F.getDoc(F.doc(db,'portalObras',token));
+    if(s.exists()&&s.data().tipo==='atalho'&&s.data().lista&&s.data().token)return _ptAbrirLista(String(s.data().token));
     if(s.exists()&&s.data().tipo==='atalho'&&s.data().token)s=await F.getDoc(F.doc(db,'portalObras',String(s.data().token)));
     if(!s.exists()){_ptMsg('Link não encontrado','Este link de acompanhamento não existe ou ainda está sendo preparado. Se você recebeu agora, tente de novo em alguns minutos ou fale com a Granda.');return;}
     const o=s.data();
@@ -85271,12 +85334,12 @@ function _ptListaHtml(obras){
   const fxNome=_pt.fx&&aba==='and'?'Próximos 7 dias: '+(semCont.find(x=>'sem:'+x.k===_pt.fx)||{t:''}).t:'';
   const engNome=_pt.eng?(_pt.eng==='__sem'?'Sem engenheiro informado':'Engenheiro(a): '+_ptEngNome(_pt.eng)):'';
   return _ptShell(`<div class="pt-hero">${cab}
-    <div class="pt-kpis"><button class="${aba==='and'?'on':''}" onclick="_pt.aba='and';_ptRenderLista()"><b>${nA}</b><span>em andamento</span></button><button class="${aba==='con'?'on':''}" onclick="_pt.aba='con';_pt.fx='';_ptRenderLista()"><b>${nC}</b><span>concluídas</span></button></div></div>
+    <div class="pt-kpis"><button class="${aba==='and'?'on':''}" onclick="_pt.aba='and';_ptRenderLista()"><b>${nA}</b><span>em andamento</span></button><button class="${aba==='con'?'on':''}" onclick="_pt.aba='con';_pt.fx='';_ptRenderLista()"><b class="pt-kpi-t">Histórico de pedidos realizados</b></button></div></div>
     ${selEng}
     ${aba==='and'?semHtml:''}
     ${obras.length>4?`<input class="pt-busca pt-noprint" placeholder="Buscar loja, OS ou cidade…" value="${_ptE(_pt.busca||'')}" oninput="_pt.busca=this.value;_ptRenderLista(true)">`:''}
-    <div class="pt-sec">${aba==='and'?'Em andamento':'Concluídas'} (${lista.length})${engNome?' · '+_ptE(engNome):''}${fxNome?' · '+_ptE(fxNome)+` <button class="pt-limpar pt-noprint" onclick="_pt.fx='';_ptRenderLista()">limpar</button>`:''}</div>${dica}
-    ${lista.length?`<div class="pt-obs">${lista.map(card).join('')}</div>`:(dica?'':`<div class="pt-vazio">${aba==='and'?'Nenhuma obra em andamento.':'Nenhuma obra concluída nos últimos 60 dias.'}</div>`)}
+    <div class="pt-sec">${aba==='and'?'Em andamento ('+lista.length+')':'Histórico de pedidos realizados'}${engNome?' · '+_ptE(engNome):''}${fxNome?' · '+_ptE(fxNome)+` <button class="pt-limpar pt-noprint" onclick="_pt.fx='';_ptRenderLista()">limpar</button>`:''}</div>${dica}
+    ${lista.length?`<div class="pt-obs">${lista.map(card).join('')}</div>`:(dica?'':`<div class="pt-vazio">${aba==='and'?'Nenhuma obra em andamento.':'Nenhum pedido realizado nos últimos 60 dias.'}</div>`)}
     <div class="pt-impresso">Impresso em ${_ptD(hj)} · granda.ind.br</div>`,_pt.lista?'Acompanhamento de obras':'Portal do engenheiro');
 }
 function _ptRenderLista(manterFoco){
@@ -85427,6 +85490,7 @@ function _portalBoot(){
 .pt-hero .pt-ola{color:#fff}.pt-hero .pt-ola small{color:#cbd5e1}
 .pt-hero .pt-pdf{background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.25);color:#fff}.pt-hero .pt-pdf:hover{border-color:#e91e63;background:rgba(233,30,99,.2)}
 .pt-hero .pt-kpis{margin:14px 0 0}
+.pt-kpis button{display:flex;flex-direction:column;justify-content:center}.pt-hero .pt-kpis b.pt-kpi-t{font-size:1.15rem;line-height:1.25;letter-spacing:0;text-transform:uppercase}
 .pt-hero .pt-kpis button{background:rgba(255,255,255,.07);border:1.5px solid rgba(255,255,255,.14);color:#fff;box-shadow:none}
 .pt-hero .pt-kpis button span{color:#cbd5e1}
 .pt-hero .pt-kpis button.on{background:#fff;border-color:#fff;color:#0f172a;box-shadow:inset 0 -4px 0 #e91e63}.pt-hero .pt-kpis button.on span{color:#475569}
@@ -85926,7 +85990,9 @@ window.chPrazoOutro=function(campo){
 // e pra qualquer Supervisor, Gestor ou Diretoria; nunca pra operador de outra equipe. Diretoria/admin: qualquer pessoa.
 // (2026-11-18.10, Guilherme) Entre setores é só Supervisor para cima — operador NUNCA aparece como destino (nem da própria equipe).
 // Demanda pra operador de Projetos vai pelos Chamados internos de Projetos.
-function _chSetorDe(email){const e=String(email||'').toLowerCase();let nv='OPERADOR';try{nv=_nivelDe(e);}catch(x){}const cat=(cfg.usuarioCats||{})[e]||'';const ex=(cfg.usuarioCatsExtras||{})[e];
+// (2026-12-02, Guilherme Clabonde: "não me considere da diretoria nos chamados, sou comercial") — admin fixo que está no
+// _CH_SETOR_FIXO conta como o setor de lá (antes caía em Diretoria por não ter categoria no cadastro).
+function _chSetorDe(email){const e=String(email||'').toLowerCase();try{const fx=_CH_SETOR_FIXO[e];if(fx&&fx.length)return fx[0];}catch(x){}let nv='OPERADOR';try{nv=_nivelDe(e);}catch(x){}const cat=(cfg.usuarioCats||{})[e]||'';const ex=(cfg.usuarioCatsExtras||{})[e];
   if(nv==='DIRETORIA'||(cat==='ADMINISTRADOR'&&!(Array.isArray(ex)&&ex.length)))return'DIRETORIA';return cat==='ADMINISTRADOR'?ex[0]:cat;}
 function _chPessoasPossiveis(){
   const eu=_chMeuEmail(),meus=_chMeusSetores(),tudo=_chVeTudo(),desl=cfg.vendDesligados||{};const out=[];
@@ -99493,8 +99559,16 @@ function _orcEscOpTxt(op){if(!op)return'';return['inst','frete'].filter(k=>op[k]
     // pedido do vendedor (CRM) preenche o que ainda não foi decidido
     try{if(d.crm&&d.crm.id&&typeof _orc5Card==='function'){const c=_orc5Card(d.crm.id),op=c&&c.orcChecklist&&c.orcChecklist.op;
       if(op){['inst','frete'].forEach(k=>{if(o.escopo[k]==null&&op[k]&&op[k]!=='naosei'){o.escopo[k]=op[k];o.escopo.doVendedor=true;}});o.escopo.vend=op;}}}catch(e){}
+    // (2026-12-02) orçamento antigo, já calculado antes da trava: assume o que já valia, pra nada mudar de valor só por abrir
+    try{const res=o.resultado;if(!o.escopo.legado&&d.id&&res&&(res.itens||[]).length){o.escopo.legado=true;
+      if(!o.escopo.inst)o.escopo.inst=o.instConta==='NÃO'?'cliente':'nossa';if(!o.escopo.frete)o.escopo.frete=o.freteConta==='NÃO'?'cliente':'nossa';
+      if(!o.escopo.elev)o.escopo.elev=res.itens.some(x=>/^Elevação/.test(x.nome||''))?'nossa':'nao';}}catch(e){}
     if(o.escopo.inst)o.instConta=o.escopo.inst==='nossa'?'SIM':'NÃO';if(o.escopo.frete)o.freteConta=o.escopo.frete==='nossa'?'SIM':'NÃO';
     return o.escopo;}
+  // (2026-12-02, Clabonde) TRAVA: sem escolher instalação, frete e elevação os valores dos operacionais não são formados
+  function falta(){if(!orc2||!orc2.doc)return[];const L=[];const i=valor('inst');if(!i)L.push('inst');if(!valor('frete'))L.push('frete');if(i==='nossa'&&!valor('elev'))L.push('elev');return L;}
+  window._orcEscFalta=falta;
+  const nomes=L=>L.map(k=>ORC_ESC[k].l.replace(/^\S+\s/,'').toLowerCase()).join(', ').replace(/, ([^,]*)$/,' e $1');
   function valor(k){const e=esc()||{},o=orc2.doc.operacionais;if(k==='elev')return e.elev==='sim'?'nossa':(['nossa','cliente','nao'].includes(e.elev)?e.elev:'');if(e[k])return e[k];
     if(k==='inst'&&o.instConta==='NÃO')return'cliente';if(k==='frete'&&o.freteConta==='NÃO')return'cliente';return'';}
   window.orcxEscopo=function(k,v){const e=esc();if(!e)return;e[k]=v;const o=orc2.doc.operacionais;
@@ -99511,7 +99585,8 @@ function _orcEscOpTxt(op){if(!op)return'';return['inst','frete'].filter(k=>op[k]
     return`<div class="oxt-cab"><div class="oxt-loc">📍 ${cid?E(cid.toUpperCase()):'<span style="color:#b45309">CIDADE NÃO INFORMADA</span>'}${uf?' / '+E(uf):''}</div>
       <div class="oxt-info">${cli?'<span>🏢 '+E(cli)+'</span>':''}<span>🛣️ ${km>0?km.toLocaleString('pt-BR')+' km de Ponta Grossa/PR':'distância não calculada'}</span><span>💰 Pedido ${vp>0?_orcxBRL(vp):'—'}</span></div></div>
       ${vend?`<div class="oxt-vend">📋 Pedido do vendedor: ${E(_orcEscOpTxt(vend))}</div>`:(d.crm&&d.crm.id?'<div class="oxt-vend" style="background:#fff7ed;color:#9a3412">📋 O vendedor não informou instalação e frete no card — confirme com ele.</div>':'')}
-      <div class="oxt-esc">${chips('inst')}${chips('frete')}${(()=>{const i=valor('inst');return(!i||i==='nossa')?chips('elev'):'';})()}</div>`;}
+      <div class="oxt-esc">${chips('inst')}${chips('frete')}${(()=>{const i=valor('inst');return(!i||i==='nossa')?chips('elev'):'';})()}</div>
+      ${(()=>{const L=falta();return L.length?`<div class="oxt-trava">🔒 Escolha ${E(nomes(L))} — os valores dos operacionais só são formados depois disso.</div>`:'';})()}`;}
   function pintarTopo(){const el=document.getElementById('orcx-topo');if(el)el.innerHTML=topoHtml();}
   window._orcxPintarTopo=pintarTopo;
   // HTML dos operacionais: topo + ids nos blocos pra esconder o que não tem
@@ -99526,12 +99601,16 @@ function _orcEscOpTxt(op){if(!op)return'';return['inst','frete'].filter(k=>op[k]
   // o que não é por nossa conta some da tela
   if(typeof orcxAtualizarVisibilidade==='function'){const _v=orcxAtualizarVisibilidade;orcxAtualizarVisibilidade=function(){const r=_v.apply(this,arguments);
     try{if(orc2&&orc2.doc){const vis=(id,on)=>{const el=document.getElementById(id);if(el)el.style.display=on?'':'none';};
-      const i=valor('inst'),f=valor('frete'),el=valor('elev');const inst=!i||i==='nossa',fr=!f||f==='nossa';
-      vis('orcx-w-cond',inst);vis('orcx-b-desl',inst);vis('orcx-b-acm',inst);vis('orcx-b-elev',inst&&(!el||el==='nossa'));
+      const i=valor('inst'),f=valor('frete'),el=valor('elev');const inst=i==='nossa',fr=f==='nossa';
+      vis('orcx-w-cond',inst);vis('orcx-b-desl',inst);vis('orcx-b-acm',inst);vis('orcx-b-elev',inst&&el==='nossa');
       vis('orcx-w-caminhao',fr);if(!fr)vis('orcx-w-frac',false);pintarTopo();}}catch(e){console.warn('operacionais escopo',e);}
     return r;};}
   // a conta: só o que é por nossa conta
   if(typeof orcxCalcular==='function'){const _c=orcxCalcular;orcxCalcular=function(){const r=_c.apply(this,arguments);
+    try{const d=orc2&&orc2.doc;if(d){const L=falta();if(L.length){
+        orcxEstado.resultado=Object.assign({},r||{},{itens:[],total:0,totalFrete:0,totalInstalacao:0,travado:true});
+        const box=document.getElementById('orcx-resultado');if(box)box.innerHTML='<div class="orcx-vazio">🔒<br>Escolha '+E(nomes(L))+' no topo da tela.<br>Sem isso os valores dos operacionais não são formados.</div>';
+        return orcxEstado.resultado;}}}catch(e){console.warn('operacionais trava',e);}
     try{const d=orc2&&orc2.doc;if(!d||!r||!Array.isArray(r.itens))return r;const i=valor('inst'),f=valor('frete'),el=valor('elev');
       const tira=it=>((i&&i!=='nossa')&&['instalacao','mobilizacao','extras'].includes(it.categoria))||((f&&f!=='nossa')&&it.categoria==='frete')||((el==='cliente'||el==='nao')&&/^Elevação/.test(it.nome||''));
       if(!r.itens.some(tira))return r;
@@ -99554,7 +99633,8 @@ function _orcEscOpTxt(op){if(!op)return'';return['inst','frete'].filter(k=>op[k]
     #sec-cat-ORCAMENTOS .oxt-ch{display:flex;gap:6px;flex-wrap:wrap}
     #sec-cat-ORCAMENTOS .oxt-ch button{border:1.5px solid #cbd5e1;background:#fff;border-radius:999px;padding:5px 12px;font-size:.76rem;font-weight:700;color:#334155;cursor:pointer;font-family:inherit;white-space:nowrap}
     #sec-cat-ORCAMENTOS .oxt-ch button.on{background:#1a2b5e;border-color:#1a2b5e;color:#fff}
-    #sec-cat-ORCAMENTOS .oxt-falta{font-size:.7rem;font-weight:800;color:#b45309;background:#fef3c7;border-radius:6px;padding:2px 7px}`;
+    #sec-cat-ORCAMENTOS .oxt-falta{font-size:.7rem;font-weight:800;color:#b45309;background:#fef3c7;border-radius:6px;padding:2px 7px}
+    #sec-cat-ORCAMENTOS .oxt-trava{margin-top:12px;background:#fef2f2;border:1.5px solid #fca5a5;color:#991b1b;border-radius:8px;padding:8px 11px;font-size:.8rem;font-weight:700}`;
   document.head.appendChild(st);
 })();
 
@@ -103420,6 +103500,7 @@ function _gcConfirmaPerigo(mensagem,titulo){
     const v=emailVendedor(p);if(v)s.add(v);
     (setores||[]).forEach(x=>emailsDoSetor(x).forEach(e=>s.add(e)));
     emailsAdmins().forEach(e=>s.add(e));
+    s.add('financeiro@granda.ind.br'); // (2026-12-02, a pedido do Guilherme) Financeiro sempre recebe o aviso de prazo adiado
     s.delete('pedidos@granda.ind.br');
     return[...s];
   }
@@ -103459,7 +103540,8 @@ function _gcConfirmaPerigo(mensagem,titulo){
     if(eu&&para.length>1)para=para.filter(e=>e!==eu);
     if(!para.length)return;
     if(!window.emailjs){toast('O prazo foi salvo, mas o serviço de e-mail não carregou — o aviso de prazo adiado não foi enviado','twar');return;}
-    const assunto=_assuntoEmail(`[Prazo adiado] ${_assuntoIdentPedido(p,p.locCidade,p.locUf)} · novo prazo ${dt(h.para)}`);
+    // (2026-12-02, a pedido do Guilherme) assunto com o número do pedido (OS) + nome fantasia
+    const assunto=_assuntoEmail(`[Prazo adiado] ${p.os?'OS '+p.os+' · ':''}${_assuntoIdentPedido(p,p.locCidade,p.locUf)} · novo prazo ${dt(h.para)}`);
     try{
       emailjs.init(cfg.k||'wtJbXi3uGODPaFIqc');
       await emailjs.send(cfg.s||'service_t99xeta',cfg.t||'template_lzow9ef',{html_content:pfaHtml(p,h,setores,antes,depois),to_email:para.join(','),cc:'',to_name:'Equipe Granda',os_numero:String(p.os||''),subject:assunto,name:'GCORE - Sistema Granda',reply_to:eu||'grandacv@gmail.com'});
