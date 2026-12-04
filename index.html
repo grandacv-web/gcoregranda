@@ -34,7 +34,7 @@
      arquivo de propósito — ver _checarNovaVersaoSistema() mais abaixo, que lê só os
      primeiros KB do HTML publicado (sem baixar o arquivo de 2MB+ inteiro) pra comparar com
      este valor e avisar quem estiver com o navegador aberto que tem versão nova. -->
-<script>const APP_BUILD_VERSION='2026-12-02.9';</script>
+<script>const APP_BUILD_VERSION='2026-12-04.3';</script>
 <script>
 // ── Arquivos no Cloudinary com o NOME ORIGINAL (2026-10-27, a pedido do usuário: "ao baixar não
 // distorcer nem mudar o nome do arquivo") ──
@@ -939,6 +939,11 @@ table.fx-t{font-size:.74rem;font-weight:400}
 .gx-ex-v{font-size:1.12rem;font-weight:900;color:#0f172a;margin:3px 0 1px}
 .gx-ex-s{font-size:.68rem;color:#64748b}
 .gx-ex-d{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:5px;font-size:.64rem;color:#94a3b8}
+.gx-op{margin-top:7px;padding-top:6px;border-top:1px dashed #e2e8f0;font-size:.66rem;color:#64748b;line-height:1.45}
+.gx-op-h,.gx-op-r{display:flex;justify-content:space-between;gap:8px;white-space:nowrap}
+.gx-op-h{font-weight:800;color:#334155;text-transform:uppercase;letter-spacing:.3px;font-size:.6rem;margin-bottom:1px}
+.gx-op-h b{font-size:.66rem;letter-spacing:0}
+.gx-op-r span:last-child{color:#334155;font-weight:600;font-variant-numeric:tabular-nums}
 .gx-bar{position:relative;height:9px;background:#f1f5f9;border-radius:10px;margin-top:4px;overflow:visible}
 .gx-bar>div{height:100%;border-radius:10px}
 .gx-bar>i{position:absolute;top:-3px;width:3px;height:15px;background:#0f172a;border-radius:2px}
@@ -6758,7 +6763,7 @@ window._fbTgArquivar=(limiteIso,maxN)=>{
 // Gravação de tarefa (mesma de antes) agora enxerga também as arquivadas: quem chama recebe a lista
 // ativa + arquivadas; tarefa arquivada que foi alterada (ex.: reaberta) volta pra lista ativa; tarefa
 // arquivada que foi excluída sai do arquivo; as demais arquivadas continuam onde estão.
-window._fbTxTarefasGerais=(mutatorFn)=>{
+window._fbTxTarefasGeraisRaw=(mutatorFn)=>{
   let tirados=[];
   return runTransaction(db,async(tx)=>{
     tirados=[];
@@ -6783,6 +6788,28 @@ window._fbTxTarefasGerais=(mutatorFn)=>{
     tx.update(ref,{tarefasGerais:novas});
   }).then(r=>{tirados.forEach(id=>{try{delete window._tgArq[id];}catch(e){}});return r;});
 };
+// Baixa rápida de tarefas (2026-12-04, a pedido do usuário: "tá demorando demais pra dar baixa em
+// tarefas") — várias baixas seguidas na mesma tela viravam várias transações disputando o mesmo
+// documento sistema/config ao mesmo tempo (cada uma lendo ~600 KB e o SDK refazendo as que
+// colidiam). Agora as gravações de tarefasGerais entram numa fila: enquanto uma está no servidor,
+// as próximas se juntam e vão TODAS numa transação só, na ordem em que foram pedidas. Mesma
+// garantia de antes (lê a lista fresca do servidor dentro da transação), só que sem colisão.
+window._tgFilaPend=[];window._tgFilaRodando=false;
+window._fbTxTarefasGerais=(mutatorFn)=>new Promise((resolve,reject)=>{
+  window._tgFilaPend.push({fn:mutatorFn,resolve,reject});
+  if(window._tgFilaRodando)return;
+  window._tgFilaRodando=true;
+  (async()=>{
+    while(window._tgFilaPend.length){
+      const lote=window._tgFilaPend.splice(0,window._tgFilaPend.length);
+      try{
+        const r=await window._fbTxTarefasGeraisRaw(lista=>{let l=lista;lote.forEach(x=>{l=x.fn(l.slice())||l;});return l;});
+        lote.forEach(x=>x.resolve(r));
+      }catch(e){lote.forEach(x=>x.reject(e));}
+    }
+    window._tgFilaRodando=false;
+  })();
+});
 // Versão GENÉRICA de _fbTxTarefasGerais pra qualquer campo de cfg que seja uma LISTA
 // (2026-09-21, a pedido do usuário: "nao pode sumir absolutamente mais nada do
 // sistema nunca mais" — auditoria encontrou mais 3 campos-lista salvos até então só
@@ -7288,6 +7315,7 @@ async function marcarTarefaComercial(pedidoId,tarefaId,concluida){
   if(!p||!p.tarefasComerciais)return;
   const t=p.tarefasComerciais.find(x=>x.id===tarefaId);
   if(!t)return;
+  const antesT=JSON.stringify(t);
   if(!_aplicarConclusaoTarefa(t,concluida))return;
   // Pendência do Conselho (2026-08-09, a pedido do usuário: "ao clicar como concluida em
   // qualquer uma das listas... conclui em tudo") — se esta tarefa nasceu de uma pendência
@@ -7297,8 +7325,9 @@ async function marcarTarefaComercial(pedidoId,tarefaId,concluida){
   // fazia o caminho inverso: resolver a pendência conclui a tarefa). Enviar pra aprovação
   // ainda NÃO resolve a pendência — só quando o admin aprovar de verdade (ver
   // aprovarTarefaComercial()) — por isso só mexe aqui se o status final for concluida/pendente.
-  let pendPatch=null;
+  let pendPatch=null,pendAntes=null;
   if(t.origemConselho&&p.conselhoPendencias&&t.status!=='aguardando_aprovacao'){
+    {const pa=p.conselhoPendencias.find(x=>x.tarefaId===t.id);if(pa)pendAntes={resolvida:pa.resolvida,resolvidaEm:pa.resolvidaEm,resolvidaPor:pa.resolvidaPor};}
     pendPatch={
       resolvida:t.status==='concluida',
       resolvidaEm:t.status==='concluida'?new Date().toISOString():null,
@@ -7307,11 +7336,22 @@ async function marcarTarefaComercial(pedidoId,tarefaId,concluida){
     const pend=p.conselhoPendencias.find(x=>x.tarefaId===t.id);
     if(pend)Object.assign(pend,pendPatch);
   }
+  // Baixa otimista (2026-12-04, mesmo motivo de marcarTarefaGeral): a lista de tarefas atualiza
+  // na hora; se o servidor recusar, a tarefa volta pro estado anterior com aviso de erro.
+  renderTarefasComerciais();
+  _refreshTarefasBadge();
   // Grava só tarefasComerciais/conselhoPendencias, lendo o pedido FRESCO do servidor na hora
   // de gravar (ver _salvarTarefaComercialFS) — nunca reescreve o pedido inteiro com a cópia
   // local, que pode estar desatualizada se outra aba tiver essa mesma venda aberta há um
   // tempo (2026-08-28, bug relatado: tarefa concluída "voltava" sozinha no dia seguinte).
-  if(!await _salvarTarefaComercialFS(p,t,pendPatch))return;
+  if(!await _salvarTarefaComercialFS(p,t,pendPatch)){
+    const pAt=pedidos.find(x=>x.id===pedidoId);
+    const i=pAt&&pAt.tarefasComerciais?pAt.tarefasComerciais.findIndex(x=>x.id===tarefaId):-1;
+    if(i>=0)pAt.tarefasComerciais[i]=JSON.parse(antesT);
+    if(pendAntes&&pAt&&pAt.conselhoPendencias){const pd=pAt.conselhoPendencias.find(x=>x.tarefaId===tarefaId);if(pd)Object.assign(pd,pendAntes);}
+    renderTarefasComerciais();_refreshTarefasBadge();
+    return;
+  }
   renderTarefasComerciais();
   renderAll();
   _refreshTarefasBadge();
@@ -7711,15 +7751,28 @@ function _tarefaAtrasada(t){
 async function marcarTarefaGeral(tarefaId,concluida){
   const t=(cfg.tarefasGerais||[]).find(x=>x.id===tarefaId);
   if(!t)return;
+  const antes=JSON.stringify(t);
   if(!_aplicarConclusaoTarefa(t,concluida))return;
-  // Grava via transação (2026-09-17, ver window._fbTxTarefasGerais) em vez de _fbSaveCfg(cfg)
-  // do documento inteiro.
-  try{await window._fbTxTarefasGerais(tarefas=>{const idx=tarefas.findIndex(x=>x.id===t.id);if(idx>=0)tarefas[idx]=t;else tarefas.push(t);return tarefas;});}
-  catch(e){toast('Erro ao salvar no servidor: '+(e&&e.message||e)+' — a alteração NÃO foi salva, tente de novo.','terr');console.error(e);return;}
-  localStorage.setItem('gcore_cfg',JSON.stringify(cfg));
+  // Baixa otimista (2026-12-04, a pedido do usuário: "tá demorando demais pra dar baixa em
+  // tarefas") — a tela atualiza NA HORA e a gravação segue por trás (mesma transação de sempre,
+  // ver window._fbTxTarefasGerais). Se o servidor recusar, a tarefa volta pro estado anterior e
+  // aparece o aviso de erro — nunca fica marcada na tela sem estar salva.
+  const tok={};
+  window._tgPend=window._tgPend||{};
+  window._tgPend[String(t.id)]={t,tok};
   renderTarefasComerciais();
   _refreshTarefasBadge();
   if(t.status==='aguardando_aprovacao')toast('Tarefa enviada para aprovação do administrador!','tok');
+  try{await window._fbTxTarefasGerais(tarefas=>{const idx=tarefas.findIndex(x=>x.id===t.id);if(idx>=0)tarefas[idx]=t;else tarefas.push(t);return tarefas;});}
+  catch(e){
+    if(window._tgPend[String(t.id)]&&window._tgPend[String(t.id)].tok===tok)delete window._tgPend[String(t.id)];
+    const lista=cfg.tarefasGerais||[];const i=lista.findIndex(x=>x&&x.id===tarefaId);
+    if(i>=0)lista[i]=JSON.parse(antes);
+    renderTarefasComerciais();_refreshTarefasBadge();
+    toast('Erro ao salvar no servidor: '+(e&&e.message||e)+' — a baixa NÃO foi salva, a tarefa voltou pra lista. Tente de novo.','terr');console.error(e);return;
+  }
+  if(window._tgPend[String(t.id)]&&window._tgPend[String(t.id)].tok===tok)delete window._tgPend[String(t.id)];
+  try{localStorage.setItem('gcore_cfg',JSON.stringify(cfg));}catch(e){}
 }
 // ── APROVAR / DEVOLVER TAREFA (aba "Aguardando Aprovação", 2026-08-11) ─────────────────────
 // Decisão do admin sobre uma tarefa que alguém marcou como feita: aprovar confirma de vez
@@ -8002,6 +8055,15 @@ window._cfgMonitorDoc=_cfgMonitorDoc;
 // Arquivo de tarefas concluídas (2026-12-01) — ver window._fbTxTarefasGerais/_fbTgArquivar.
 // Junta na memória as tarefas arquivadas à lista ativa que veio do servidor (sem duplicar).
 function _tgAplicarArquivo(){
+  // Baixa otimista pendente (2026-12-04): se chegar uma atualização do config enquanto a baixa de
+  // uma tarefa ainda está indo pro servidor, a versão local (já concluída) continua valendo na tela
+  // — senão a tarefa "voltaria" por um instante.
+  try{
+    const pend=window._tgPend||{};const pids=Object.keys(pend);
+    if(pids.length&&Array.isArray(cfg.tarefasGerais)){
+      pids.forEach(id=>{const i=cfg.tarefasGerais.findIndex(x=>x&&String(x.id)===id);if(i>=0)cfg.tarefasGerais[i]=pend[id].t;});
+    }
+  }catch(e){console.warn('baixa pendente de tarefa',e);}
   try{
     const arq=window._tgArq||{};const ks=Object.keys(arq);if(!ks.length)return;
     const live=Array.isArray(cfg.tarefasGerais)?cfg.tarefasGerais:[];
@@ -60846,12 +60908,12 @@ function gcRenderVendasPorSemana(y,m,todos){
 // continua igual; a concentração é só uma faixa em cima dele).
 function _gxRows(m,y){const yy=y||(typeof gcMes!=='undefined'&&gcMes&&gcMes.y)||_anoRef;return getVendaRowsMerged().filter(r=>_vrNoPeriodo(r,yy,m));}
 function _gxPct(v,d){return v==null||isNaN(v)?'—':v.toFixed(d==null?1:d).replace('.',',')+'%';}
-function _gxDelta(atual,ant,tipo){
+function _gxDelta(atual,ant,tipo,inv){
   if(ant==null||!isFinite(ant)||(tipo!=='pp'&&!(ant>0)))return'';
   let d,txt;
   if(tipo==='pp'){d=atual-ant;txt=(d>=0?'+':'')+d.toFixed(1).replace('.',',')+' p.p.';}
   else{d=(atual-ant)/ant*100;txt=(d>=0?'+':'')+d.toFixed(0)+'%';}
-  const cor=Math.abs(d)<0.05?'#64748b':(d>0?'#16a34a':'#dc2626');
+  const cor=Math.abs(d)<0.05?'#64748b':((inv?d<0:d>0)?'#16a34a':'#dc2626');
   return`<span style="color:${cor};font-weight:800">${d>0?'▲':(d<0?'▼':'■')} ${txt}</span>`;
 }
 function _gxNoPeriodo(iso,y,m){
@@ -60921,7 +60983,7 @@ function gcRenderGeralExtras(y,m,todos){
   const meta=todos.reduce((s,v)=>s+getMetaMesTodos(y,m,v),0);
   const mg=br>0?lq/br*100:null,tk=nPed?lq/nPed:0;
   let ant=null;
-  if(m&&m>1){const ra=_gxRows(m-1);const al=ra.reduce((s,r)=>s+(r.lq||0),0),ab=ra.reduce((s,r)=>s+(r.br||0),0);ant={lq:al,br:ab,mg:ab>0?al/ab*100:null,tk:ra.length?al/ra.length:null,n:ra.length};}
+  if(m&&m>1){const ra=_gxRows(m-1);const al=ra.reduce((s,r)=>s+(r.lq||0),0),ab=ra.reduce((s,r)=>s+(r.br||0),0);const ao=ra.reduce((s,r)=>s+(r.op||0),0);ant={lq:al,br:ab,mg:ab>0?al/ab*100:null,op:ab>0?ao/ab*100:null,tk:ra.length?al/ra.length:null,n:ra.length};}
   let ref25=null;
   if(typeof VENDAS_2025_REF!=='undefined'){
     if(m&&VENDAS_2025_REF[m])ref25={lq:VENDAS_2025_REF[m].lq,br:VENDAS_2025_REF[m].br,mg:VENDAS_2025_REF[m].br>0?VENDAS_2025_REF[m].lq/VENDAS_2025_REF[m].br*100:null};
@@ -60937,18 +60999,30 @@ function gcRenderGeralExtras(y,m,todos){
     let orcAb=0;try{orcAb=todos.reduce((s,v)=>s+_crmAbertoLiq(v),0);}catch(e){}
     // (2026-12-02) Funil em aberto: mesmo critério do _crmAbertoLiq (sem fechamento ou ganho ainda não emitido), com quantidade e bruto.
     let funN=0,funBr=0;try{todos.forEach(v=>crmEmpresas.forEach(e=>{if((!e.fechamento||_crmGanhoAguardandoEmissao(e))&&vendedorMatch(e.responsavel,v)){funN++;funBr+=(e.propostaValorBruto||0);}}));}catch(e){}
-    const tile=(l,v,s,d1,d2,click,cor)=>`<div class="gx-ex${click?' gx-click':''}"${click?` onclick="${click}" title="Clique para ver o detalhamento"`:''}><div class="gx-ex-l">${l}</div><div class="gx-ex-v"${cor?` style="color:${cor}"`:''}>${v}</div><div class="gx-ex-s">${s||''}</div><div class="gx-ex-d">${d1?`<span>vs mês ant. ${d1}</span>`:''}${d2?`<span>vs 2025 ${d2}</span>`:''}</div></div>`;
+    const tile=(l,v,s,d1,d2,click,cor,extra)=>`<div class="gx-ex${click?' gx-click':''}"${click?` onclick="${click}" title="Clique para ver o detalhamento"`:''}><div class="gx-ex-l">${l}</div><div class="gx-ex-v"${cor?` style="color:${cor}"`:''}>${v}</div><div class="gx-ex-s">${s||''}</div><div class="gx-ex-d">${d1?`<span>vs mês ant. ${d1}</span>`:''}${d2?`<span>vs 2025 ${d2}</span>`:''}</div>${extra||''}</div>`;
+    // (2026-12-04, Clabonde) Operacionais vendidos por categoria, dentro do card de Vendido (bruto).
+    // Mesmos campos/rótulos do Faturamento por Cliente (FATCLI_CAMPOS_DESPESA). "Outros" = o que
+    // sobra de r.op (laudo técnico + custos legados da planilha), pra a soma sempre bater com o total.
+    const _opCats=FATCLI_CAMPOS_DESPESA.filter(c=>c.key!=='outras').map(c=>({l:c.label,v:rows.reduce((t,r)=>t+(r[c.key]||0),0)}));
+    const _opTot=rows.reduce((t,r)=>t+(r.op||0),0);
+    const _opOutros=_opTot-_opCats.reduce((t,c)=>t+c.v,0);
+    if(_opOutros>0.005)_opCats.push({l:'Outros',v:_opOutros});
+    const _opLista=_opCats.filter(c=>c.v>0.005).sort((a,b)=>b.v-a.v);
+    // (2026-12-04) % dos operacionais sobre o bruto — mesma base do quadro de operacionais do card Vendido (bruto).
+    // 2025 só tem bruto/líquido guardados (VENDAS_2025_REF), então lá a comparação usa 100% − líquido/bruto.
+    const opPct=br>0?_opTot/br*100:null;
+    const opExtra=_opTot>0.005?`<div class="gx-op"><div class="gx-op-h"><span>Operacionais</span><b>${fmtR(_opTot)}</b></div>${_opLista.map(c=>`<div class="gx-op-r"><span>${c.l}</span><span>${fmtR(c.v)}</span></div>`).join('')}</div>`:'';
     const mArg=m==null?'null':m;
     const falta=meta<=0?{v:'—',s:'Meta não definida'}:faltaMes<=0?{v:'✅ Meta batida',s:'',c:'#16a34a'}:{v:fmtR(faltaMes),s:fpd.isMesAtual?(fpd.dias>0?`${fmtR(fpd.porDia)} por dia útil · ${fpd.dias} ${_plural(fpd.dias,'dia útil','dias úteis')}`:'último dia útil do mês'):'',c:'#e0245e'};
     exec.innerHTML=`<div class="gx-ex-row gx-ex-row4">
       ${tile('Vendido (líquido)',fmtR(lq),(meta>0?`<b style="color:${lq>=meta?'#16a34a':'#e0245e'}">${_gxPct(lq/meta*100,0)}</b> da meta de ${_crmFmtCurto(meta)}`:'Sem meta'),ant?_gxDelta(lq,ant.lq):'',ref25?_gxDelta(lq,ref25.lq):'',`gcAbrirDetalheVendasLiquidas(${y},${mArg},null)`)}
-      ${tile('Vendido (bruto)',fmtR(br),'valor cheio dos pedidos, antes dos operacionais',ant&&ant.br?_gxDelta(br,ant.br):'',ref25&&ref25.br?_gxDelta(br,ref25.br):'',`gcAbrirDetalheVendasBrutas(${y},${mArg},null)`)}
+      ${tile('Vendido (bruto)',fmtR(br),'valor cheio dos pedidos, antes dos operacionais',ant&&ant.br?_gxDelta(br,ant.br):'',ref25&&ref25.br?_gxDelta(br,ref25.br):'',`gcAbrirDetalheVendasBrutas(${y},${mArg},null)`,'',opExtra)}
       ${tile('Falta para a meta',falta.v,falta.s,'','','',falta.c)}
       ${tile('Previsão do mês',mesAtual?fmtR(pv.real):'—',mesAtual?(pv.meta>0?`${_gxPct(pv.real/pv.meta*100,0)} da meta`:''):'Só no mês corrente','','')}
       ${tile('Funil em aberto',fmtR(orcAb),`${funN} ${_plural(funN,'negócio','negócios')} em aberto hoje${funBr>0?` · bruto ${_crmFmtCurto(funBr)}`:''}`,'','')}
-      ${tile('Recebido',fmtR(ftMes),'parcelas confirmadas no período','','',`gcAbrirDetalheFaturado(${y},${mArg},null)`)}
       ${tile('Ticket médio',nPed?fmtR(tk):'—',`${nPed} ${_plural(nPed,'pedido','pedidos')} no período`,ant&&ant.tk?_gxDelta(tk,ant.tk):'','')}
-      ${tile('Líquido sobre bruto',_gxPct(mg),'quanto sobra depois dos operacionais',ant&&ant.mg!=null&&mg!=null?_gxDelta(mg,ant.mg,'pp'):'',ref25&&ref25.mg!=null&&mg!=null?_gxDelta(mg,ref25.mg,'pp'):'')}
+      ${tile('Operacionais sobre bruto',_gxPct(opPct),'quanto do vendido bruto vai para os operacionais',ant&&ant.op!=null&&opPct!=null?_gxDelta(opPct,ant.op,'pp',true):'',ref25&&ref25.mg!=null&&opPct!=null?_gxDelta(opPct,100-ref25.mg,'pp',true):'')}
+      ${tile('Recebido',fmtR(ftMes),'parcelas confirmadas no período','','',`gcAbrirDetalheFaturado(${y},${mArg},null)`)}
     </div>`;
   }
   // ── 2) Previsão + 9) Placar ──
@@ -70577,7 +70651,8 @@ function _crmVendPainelTopoHtml(v){
     {cls:'la',l:'Falta por Dia Útil',v:!fpd.isMesAtual||meta<=0?'—':(falta<=0?'✅ Batida':fmtR(fpd.porDia)),s:!fpd.isMesAtual?'Só no mês corrente':(falta<=0?'':fpd.dias+' dia'+(fpd.dias===1?'':'s')+' út'+(fpd.dias===1?'il':'eis'))},
   ];
   const kpisHtml=`<div class="crm-vp-kpis">${kpis.map(k=>`<div class="gc-kp ${k.cls}"${k.click?` onclick="${k.click}" style="cursor:pointer" title="Clique para ver o detalhamento"`:''}><div class="gc-kl">${k.l}</div><div class="gc-kv">${k.v}</div><div class="gc-ks">${k.s}</div></div>`).join('')}</div>`;
-  return strip+plano+kpisHtml;
+  let kep='';try{kep=_kepHtml(v,y,m);}catch(err){console.error('_kepHtml',err);}
+  return strip+kep+plano+kpisHtml;
 }
 function _crmVendGraficosHtml(v){
   const y=_crmPlanoMes().y;
@@ -70659,7 +70734,7 @@ function renderCrmIndicadores(){
     tabsElCrmInd.innerHTML=`<button class="gc-vend-tab ${crmIndVendIdx==='GERAL'?'active':''}" onclick="crmIndSetVend('GERAL')">⭐ Geral</button>`
       +todosVendTabs.map(v=>`<button class="gc-vend-tab ${crmIndVendIdx===v?'active':''}" onclick="crmIndSetVend('${v.replace(/'/g,"\\'")}')">${v}</button>`).join('')
       +todosOrcTabs.map(o=>`<button class="gc-vend-tab ${crmIndVendIdx==='ORC:'+o?'active':''}" onclick="crmIndSetVend('ORC:${o.replace(/'/g,"\\'")}')" title="Orçamentista">📐 ${o}</button>`).join('')
-      +(_podePdzCrmInd?`<button class="gc-vend-tab ${crmIndVendIdx==='PDZ'?'active':''}" onclick="crmIndSetVend('PDZ')" title="Por que perdemos — admin e orçamentistas">🔎 Por que perdemos</button>`:'');
+      +(_podePdzCrmInd?`<button class="gc-vend-tab ${crmIndVendIdx==='PDZ'?'active':''}" onclick="crmIndSetVend('PDZ')" title="KPIs Comerciais — admin e orçamentistas">📈 KPIs Comerciais</button>`:'');
   }
   // 🔎 Por que perdemos (2026-11-13, pedido do Clabonde: saiu de Orçamentos e veio pra cá)
   if(crmIndVendIdx==='PDZ'){
@@ -70678,7 +70753,9 @@ function renderCrmIndicadores(){
   // Topo do painel do vendedor (faixa Meta/Comissão + Plano do Mês/semanal + vendas do mês),
   // 2026-09-28 — só nas abas de vendedor. Protegido por try pra nunca derrubar o resto.
   let vpTopoHtml='';
-  if(vendedorFiltroCrmInd){try{vpTopoHtml=_crmVendPainelTopoHtml(vendedorFiltroCrmInd)+'<div class="crm-vp-sep">🧭 Funil no CRM</div>';}catch(err){console.error('_crmVendPainelTopoHtml',err);}}
+  if(vendedorFiltroCrmInd){try{vpTopoHtml=_crmVendPainelTopoHtml(vendedorFiltroCrmInd)+'<div class="crm-vp-sep">🧭 Funil no CRM</div>';}catch(err){console.error('_crmVendPainelTopoHtml',err);}
+    // 🎂 Aniversários dos clientes do vendedor (2026-12-04, Clabonde) — mesmo card do Meu Dia, filtrado pelo responsável do card.
+    try{vpTopoHtml=_anivMdHtml(vendedorFiltroCrmInd)+vpTopoHtml;}catch(err){console.error('aniv crm ind',err);}}
   if(!d.total){
     wrap.innerHTML=vpTopoHtml+'<div style="padding:24px 4px;color:#94a3b8;font-size:.85rem">Cadastre oportunidades no Funil pra ver os indicadores de saúde e produtividade aqui.</div>'+(vendedorFiltroCrmInd?_crmVendGraficosHtml(vendedorFiltroCrmInd):'');
     if(vendedorFiltroCrmInd){try{_crmVendRenderGraficos(vendedorFiltroCrmInd);}catch(err){console.error(err);}}
@@ -77980,11 +78057,13 @@ function _orcavAbrir(e,destKey){
   modal.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:10050;display:flex;align-items:center;justify-content:center;padding:20px';
   _dynModalSemFechaClique(modal);
   let orcs=[];try{orcs=getOrcamentistas();}catch(err){}
+  // (2026-12-04, Clabonde) janela mais limpa: prazo virou um selo curto ao lado do orçamentista (detalhe no "title")
+  const prazoTit=`Prazo: ${ORCAV_PRAZO_DU} dias úteis`+(ciclo.msUteis==null?'. Sem registro da entrada em ORÇAMENTO — o prazo não entra na nota.':ciclo.atrasado?`. Passou do ${ORCAV_PRAZO_DU+1}º dia útil — perde ${ORCAV_PEN_ATRASO} pontos.`:'.');
   const prazoTxt=ciclo.msUteis==null
-    ?'<span style="color:#64748b">Sem registro da entrada em ORÇAMENTO — o prazo não entra na nota.</span>'
+    ?'<span style="color:#64748b;font-weight:700">⏱️ Prazo sem registro</span>'
     :ciclo.atrasado
-      ?`<span style="color:#dc2626;font-weight:800">⏰ Fora do prazo</span> — ficou pronto em ${_fmtDuracaoUtil(ciclo.msUteis)} (prazo: ${ORCAV_PRAZO_DU} dias úteis; passou do ${ORCAV_PRAZO_DU+1}º dia útil). Perde ${ORCAV_PEN_ATRASO} pontos.`
-      :`<span style="color:#15803d;font-weight:800">✅ No prazo</span> — ficou pronto em ${_fmtDuracaoUtil(ciclo.msUteis)} (prazo: ${ORCAV_PRAZO_DU} dias úteis).`;
+      ?`<span style="color:#dc2626;font-weight:800">⏰ Fora do prazo</span> · ${_fmtDuracaoUtil(ciclo.msUteis)} · −${ORCAV_PEN_ATRASO} pontos`
+      :`<span style="color:#15803d;font-weight:800">✅ No prazo</span> · ${_fmtDuracaoUtil(ciclo.msUteis)}`;
   const opc=Object.entries(ORCAV_RES).filter(([k])=>k!=='nao_conta').map(([k,r])=>{
     const bloq=false;
     return`<button type="button" class="orcav-opt" data-k="${k}" ${bloq?'disabled title="Para aprovar, mova o card para frente"':''} onclick="_orcavEscolher('${k}',false,true)" style="text-align:left;border:2px solid ${r.bd};background:#fff;border-radius:12px;padding:10px 12px;cursor:${bloq?'not-allowed':'pointer'};opacity:${bloq?'.4':'1'};font-family:inherit;display:flex;gap:10px;align-items:flex-start">
@@ -77993,18 +78072,19 @@ function _orcavAbrir(e,destKey){
     </button>`;}).join('');
   modal.innerHTML=`<div style="background:#fff;border-radius:14px;padding:20px 22px;max-width:620px;width:100%;max-height:92vh;overflow:auto">
     <div style="font-size:1rem;font-weight:800;color:#101B3D">🎯 Avaliar o orçamento — ${_orcavEsc(e.nome||'')}</div>
-    <div style="font-size:.76rem;color:#64748b;margin:4px 0 12px">Dê a nota do orçamentista. Tudo é salvo automaticamente — pode fechar e continuar depois. O card só vai para aprovado quando você marcar que finalizou.</div>
-    <div id="orcav-salvo" style="font-size:.72rem;font-weight:700;color:#15803d;margin:-6px 0 10px;min-height:1em"></div>
+    <div style="font-size:.72rem;color:#64748b;margin:3px 0 14px;display:flex;gap:10px;flex-wrap:wrap;align-items:center"><span>Salva sozinho — pode fechar e continuar depois.</span><span id="orcav-salvo" style="font-weight:700;color:#15803d"></span></div>
     ${_orcavPend.correcao?`<div style="background:#fef2f2;border:1px solid #fca5a5;border-radius:10px;padding:8px 12px;font-size:.76rem;color:#991b1b;margin-bottom:10px">🔁 Este orçamento já levou nota FORA antes. Se agora estiver certo, não conta ponto. Se vier fora de novo, conta mais um 0.</div>`:''}
-    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
-      <label style="font-size:.76rem;font-weight:700;color:#334155">Orçamentista</label>
-      <select id="orcav-quem" style="padding:7px 10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:.8rem;font-weight:700;font-family:inherit">
-        <option value="">Selecione</option>${orcs.map(o=>`<option value="${_orcavEsc(o)}" ${o===ciclo.quem?'selected':''}>${_orcavEsc(o)}</option>`).join('')}
-      </select>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:16px">
+      <div style="display:flex;gap:8px;align-items:center">
+        <label style="font-size:.76rem;font-weight:700;color:#334155">Orçamentista</label>
+        <select id="orcav-quem" style="padding:6px 10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:.8rem;font-weight:700;font-family:inherit">
+          <option value="">Selecione</option>${orcs.map(o=>`<option value="${_orcavEsc(o)}" ${o===ciclo.quem?'selected':''}>${_orcavEsc(o)}</option>`).join('')}
+        </select>
+      </div>
+      <div title="${_orcavEsc(prazoTit)}" style="font-size:.74rem;color:#334155;background:#f8fafc;border:1px solid #e2e8f0;border-radius:999px;padding:5px 12px;white-space:nowrap">${prazoTxt}</div>
     </div>
-    <div style="font-size:.76rem;color:#334155;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px 12px;margin-bottom:12px">${prazoTxt}</div>
     ${_orcavItensHtml(_orcavOpsHtml(e))}
-    <div style="display:flex;flex-direction:column;gap:8px">${opc}</div>
+    <div id="orcav-opcs" style="display:${(_orcavPend.itens||[]).length?'none':'flex'};flex-direction:column;gap:8px">${opc}</div>
     <div id="orcav-erros-box" style="display:none;margin-top:12px">
       <div style="font-size:.76rem;font-weight:800;color:#334155;margin-bottom:6px">Onde estava o erro? (opcional)</div>
       <div style="display:flex;flex-wrap:wrap;gap:6px">${ORCAV_ERROS.map(([k,t])=>`<label style="display:inline-flex;align-items:center;gap:6px;border:1.5px solid #e2e8f0;border-radius:999px;padding:5px 12px;font-size:.76rem;cursor:pointer;white-space:nowrap"><input type="checkbox" class="orcav-erro" value="${k}" style="accent-color:#e91e63">${t}</label>`).join('')}</div>
@@ -78013,11 +78093,13 @@ function _orcavAbrir(e,destKey){
       <div id="orcav-com-lbl" style="font-size:.76rem;font-weight:800;color:#334155;margin-bottom:6px">Comentário</div>
       <textarea id="orcav-com" class="no-upper" rows="2" placeholder="Uma linha explicando o que aconteceu" style="width:100%;box-sizing:border-box;border:1.5px solid #e5e7eb;border-radius:8px;padding:8px 10px;font-size:.82rem;font-family:inherit;resize:vertical"></textarea>
     </div>
-    <div style="margin-top:12px">
-      <div style="font-size:.76rem;font-weight:800;color:#334155;margin-bottom:6px">📎 Evidências do que precisou arrumar (opcional)</div>
+    <details id="orcav-evid-det" style="margin-top:12px">
+      <summary style="font-size:.76rem;font-weight:800;color:#475569;cursor:pointer;list-style:none;padding:4px 0">📎 Anexar evidências (opcional)<span id="orcav-evid-cont" style="color:#15803d"></span> <span style="font-weight:600;color:#94a3b8">▾</span></summary>
+      <div style="margin-top:6px">
       <div id="orcav-evid" tabindex="0" onclick="if(event.target===this||event.target.classList.contains('orcav-evid-dica'))this.focus()" style="border:2px dashed #cbd5e1;border-radius:10px;padding:10px;min-height:64px;background:#f8fafc;outline:none;display:flex;flex-wrap:wrap;gap:8px;align-items:center"></div>
       <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap"><label class="dash-btn-conf" style="background:#475569;padding:5px 12px;font-size:.74rem;cursor:pointer;margin:0">🖼️ Escolher imagem<input type="file" accept="image/*" multiple style="display:none" onchange="_orcavEvidArquivos(this.files);this.value=''"></label><span style="font-size:.7rem;color:#64748b">ou tire o print e aperte <b>Ctrl+V</b> com esta janela aberta</span></div>
-    </div>
+      </div>
+    </details>
     <div id="orcav-nota" style="margin-top:12px;font-size:.82rem;font-weight:800;color:#101B3D;min-height:1.2em"></div>
     <div id="orcav-erro" style="font-size:.78rem;color:#dc2626;margin-top:6px;min-height:1em"></div>
     <label id="orcav-fim-box" style="display:flex;align-items:center;gap:8px;margin-top:10px;border:1.5px solid #cbd5e1;border-radius:10px;padding:9px 12px;font-size:.8rem;font-weight:800;color:#101B3D;cursor:pointer;background:#f8fafc"><input type="checkbox" id="orcav-fim" onchange="_orcavFimMudou()" style="width:17px;height:17px;accent-color:#15803d;flex-shrink:0">Finalizei a avaliação deste orçamento</label>
@@ -78124,6 +78206,7 @@ function _orcavEvidRender(){
   const box=document.getElementById('orcav-evid'),p=_orcavPend;if(!box||!p)return;const l=p.evid||[];
   box.innerHTML=(l.length?l.map((x,i)=>`<div style="position:relative;width:76px;height:56px;border-radius:8px;overflow:hidden;border:1px solid #cbd5e1;background:#fff"><img src="${x.prev}" alt="" style="width:100%;height:100%;object-fit:cover;cursor:zoom-in" onclick="_orcavEvidVer('${x.prev}','${_orcavEsc(x.nome).replace(/'/g,'')}')"><button type="button" onclick="_orcavEvidTirar(${i})" title="Tirar" style="position:absolute;top:2px;right:2px;width:18px;height:18px;border-radius:50%;border:none;background:rgba(15,23,42,.75);color:#fff;font-size:.62rem;line-height:18px;padding:0;cursor:pointer">✕</button></div>`).join(''):'')
     +`<span class="orcav-evid-dica" style="font-size:.74rem;color:#64748b">${l.length?'Cole mais com Ctrl+V':'📋 Cole aqui os prints (Ctrl+V) do que você precisou corrigir'}</span>`;
+  try{const d=document.getElementById('orcav-evid-det');if(d&&l.length)d.open=true;const c=document.getElementById('orcav-evid-cont');if(c)c.textContent=l.length?' · '+l.length+(l.length===1?' imagem':' imagens'):'';}catch(e){}
 }
 // visualizador: abre a imagem grande na tela; baixar é escolha de quem está vendo
 function _orcavEvidVer(url,nome){
@@ -78172,7 +78255,7 @@ function _orcavEscolher(k,restaurando,manual){
   const nEl=document.getElementById('orcav-nota');
   if(k==='nao_conta')nEl.textContent='Este orçamento não entra na conta da assertividade.';
   else if(nota==null)nEl.textContent='Correção aprovada — não conta ponto (só o erro anterior conta).';
-  else nEl.innerHTML=`Nota deste orçamento: <span style="color:${nota>=ORCAV_META?'#15803d':'#dc2626'}">${nota}%</span>${(()=>{const l=(p.itens||[]).filter(x=>x&&x.res);if(!l.length)return'';const c=r=>l.filter(x=>x.res===r).length;return' <span style="font-weight:600;color:#64748b">(média dos '+l.length+' itens: '+[['verde','Dentro'],['amarelo','Médio'],['vermelho','Fora']].filter(([r])=>c(r)).map(([r,t])=>c(r)+' '+t).join(' · ')+')</span>';})()}${p.ciclo.atrasado&&(k!=='vermelho'||(p.itens||[]).length)?' <span style="font-weight:600;color:#64748b">(perdeu '+ORCAV_PEN_ATRASO+' pontos pelo prazo)</span>':''}`;
+  else nEl.innerHTML=((p.itens||[]).length&&ORCAV_RES[k]?`${ORCAV_RES[k].ic} Resultado: <span style="color:${ORCAV_RES[k].cor}">${ORCAV_RES[k].t}</span> · `:'')+`Nota deste orçamento: <span style="color:${nota>=ORCAV_META?'#15803d':'#dc2626'}">${nota}%</span>${(()=>{const l=(p.itens||[]).filter(x=>x&&x.res);if(!l.length)return'';const c=r=>l.filter(x=>x.res===r).length;return' <span style="font-weight:600;color:#64748b">(média dos '+l.length+' itens: '+[['verde','Dentro'],['amarelo','Médio'],['vermelho','Fora']].filter(([r])=>c(r)).map(([r,t])=>c(r)+' '+t).join(' · ')+')</span>';})()}${p.ciclo.atrasado&&(k!=='vermelho'||(p.itens||[]).length)?' <span style="font-weight:600;color:#64748b">(perdeu '+ORCAV_PEN_ATRASO+' pontos pelo prazo)</span>':''}`;
   document.getElementById('orcav-erro').textContent='';
   _orcavFimMudou();
   if(!restaurando)_orcavRascAgendar();
@@ -78188,14 +78271,16 @@ function _orcavOpsHtml(e){
   try{
     try{if(typeof _orc2WatchLista==='function')_orc2WatchLista();}catch(x){}
     const E=_orcavEsc,brl=v=>'R$ '+(Number(v)||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
-    const box=(h)=>`<div style="border:1.5px solid #c7d2fe;background:#f8faff;border-radius:12px;padding:10px 12px;margin-bottom:12px">
-      <div style="font-size:.76rem;font-weight:800;color:#1a2b5e;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px">🚚 Operacionais considerados</div>${h}</div>`;
+    // (2026-12-04, Clabonde) "tela muito carregada": operacionais vêm FECHADOS — só a linha de resumo e o total; detalhes ao clicar
+    const box=(h,sub,dir)=>{const cab0=`<div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><div style="min-width:0"><div style="font-size:.78rem;font-weight:800;color:#1a2b5e">🚚 Operacionais</div>${sub?`<div style="font-size:.7rem;color:#64748b;margin-top:1px">${sub}</div>`:''}</div><div style="display:flex;align-items:center;gap:8px;flex-shrink:0">${dir?`<b style="font-size:.82rem;color:#101B3D;white-space:nowrap">${dir}</b>`:''}${h?'<span style="font-size:.7rem;font-weight:700;color:#3730a3;white-space:nowrap">ver detalhes ▾</span>':''}</div></div>`;
+      if(!h)return`<div style="border:1px solid #e2e8f0;background:#f8fafc;border-radius:10px;padding:9px 12px;margin-bottom:12px">${cab0}</div>`;
+      return`<details style="border:1px solid #e2e8f0;background:#f8fafc;border-radius:10px;padding:9px 12px;margin-bottom:12px"><summary style="list-style:none;cursor:pointer">${cab0}</summary><div style="margin-top:10px">${h}</div></details>`;};
     let lista=[];try{lista=_orc5OrcDoCard(e.id)||[];}catch(x){}
     const o=lista[0];
-    if(!o)return box('<div style="font-size:.76rem;color:#64748b">Nenhum orçamento do sistema ligado a este card — não há operacionais para conferir.</div>');
+    if(!o)return box('','Nenhum orçamento do sistema ligado a este card.');
     const num=o.numero?`Orçamento ${E(o.numero)}`:'Orçamento do card';
     const cab=`<div style="font-size:.7rem;color:#64748b;margin-bottom:8px">${num}${lista.length>1?' · último salvo':''}${o.atualizadoPor?' · por '+E(o.atualizadoPor):''}</div>`;
-    if(o.tipo==='produto')return box(cab+'<div style="font-size:.78rem;color:#334155;font-weight:700">Orçamento só de produto — sem operacionais.</div>');
+    if(o.tipo==='produto')return box('',(o.numero?'Orçamento '+E(o.numero)+' · ':'')+'só de produto — sem operacionais.');
     const op=o.operacionais||{},c=op.campos||{},r=op.resultado||null,esc=op.escopo||{};
     const V=k=>String(c['orcx-'+k]==null?'':c['orcx-'+k]).trim(),sim=k=>V(k).toUpperCase()==='SIM';
     const cid=V('cidade')||((o.projeto&&o.projeto.cidade)||''),uf=(V('uf')||((o.projeto&&o.projeto.uf)||'')).toUpperCase();
@@ -78236,7 +78321,9 @@ function _orcavOpsHtml(e){
       linhas+=`<div style="display:flex;justify-content:space-between;font-size:.82rem;font-weight:800;color:#101B3D;margin-top:8px"><span>Total de operacionais no orçamento</span><span style="white-space:nowrap">${brl(tot)}</span></div>`;
       if(r.total!=null&&tot!=null&&Math.abs(r.total-tot)>0.01)linhas+=`<div style="font-size:.68rem;color:#64748b;margin-top:2px">Calculado ${brl(r.total)} — entra no orçamento só o que é por nossa conta.</div>`;
     }else linhas='<div style="font-size:.76rem;color:#64748b;margin-top:8px">Nenhum operacional calculado neste orçamento.</div>';
-    return box(cab+quem+vend+`<div style="font-size:.74rem">${pre.join('')}</div>`+linhas);
+    const resumo=[['Instalação','inst'],['Frete','frete']].map(([l,k])=>l+': '+E(escTxt(k).toLowerCase())).concat((!escV('inst')||iN)?['Elevação: '+E(escTxt('elev').toLowerCase())]:[]).join(' · ');
+    const dir=(r&&r.travado)?'<span style="color:#b45309">🔒 não formados</span>':(tot!=null?brl(tot):'');
+    return box(cab+quem+vend+`<div style="font-size:.74rem">${pre.join('')}</div>`+linhas,(o.numero?'Orç. '+E(o.numero)+' · ':'')+resumo,dir);
   }catch(err){console.warn('avaliação: resumo dos operacionais',err);return'';}
 }
 // (2026-12-02, Clabonde) ordem da janela: primeiro os itens de produto, depois os operacionais, por último o resultado geral
@@ -78244,18 +78331,16 @@ function _orcavItensHtml(opsH){
   opsH=opsH||'';
   const l=(_orcavPend&&_orcavPend.itens)||[];if(!l.length)return opsH;
   return`<div style="margin-bottom:12px">
-    <div style="font-size:.76rem;font-weight:800;color:#334155">📋 Itens pedidos pelo vendedor (${l.length})</div>
-    <div style="font-size:.7rem;color:#64748b;margin:2px 0 6px">Avalie cada item. A nota é a média dos itens (Dentro 100% · Médio 50% · Fora 0%). O resultado geral mostra o pior caso: tudo Dentro = Dentro · algum Fora = Fora · o resto = Médio.</div>
+    <div style="font-size:.8rem;font-weight:800;color:#334155;margin-bottom:8px" title="A nota é a média dos itens (Dentro 100% · Médio 50% · Fora 0%). O resultado geral mostra o pior caso: tudo Dentro = Dentro · algum Fora = Fora · o resto = Médio.">📋 Avalie cada item <span style="font-weight:600;color:#94a3b8">(${l.length})</span></div>
     <div id="orcav-itens" style="display:flex;flex-direction:column;gap:6px"></div>
-    <div style="margin-top:8px;border:1.5px dashed #a5b4fc;border-radius:10px;padding:8px 10px;background:#f8faff">
-      <div style="font-size:.72rem;font-weight:800;color:#3730a3;margin-bottom:5px">➕ Item que o orçamentista achou no projeto e o vendedor não lançou</div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap">
+    <details style="margin-top:8px">
+      <summary style="font-size:.74rem;font-weight:700;color:#3730a3;cursor:pointer;list-style:none;padding:2px 0">➕ Incluir item que o orçamentista achou e o vendedor não lançou</summary>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
         <input type="text" id="orcav-extra-txt" class="no-upper" placeholder="Ex.: Totem 2,00 × 0,80 m da entrada" onkeydown="if(event.key==='Enter'){event.preventDefault();_orcavItemExtraAdd();}" style="flex:1;min-width:200px;box-sizing:border-box;border:1.5px solid #e5e7eb;border-radius:8px;padding:6px 9px;font-size:.78rem;font-family:inherit;background:#fff">
         <button type="button" onclick="_orcavItemExtraAdd()" style="background:#3730a3;color:#fff;border:none;border-radius:8px;padding:6px 12px;font-size:.74rem;font-weight:800;cursor:pointer;white-space:nowrap;font-family:inherit">Incluir item</button>
       </div>
-    </div>
-    <div style="margin-top:12px">${opsH}</div>
-    <div style="font-size:.72rem;font-weight:800;color:#334155;margin-top:10px">Resultado geral</div>
+    </details>
+    <div style="margin-top:14px">${opsH}</div>
   </div>`;
 }
 function _orcavItensRender(){
@@ -81731,7 +81816,12 @@ function _cqxCss(){
 //    resultado,obs,ncs:[{id,desc,tipo,grav,foto,corrigido:{em,por,obs}}]}], aprovadoEm, aprovadoPor, baixaStamp}
 // Quem revisa: cfg.projRevisores (e-mails, o admin escolhe no ⚙). Vazio = usuários de PROJETOS com nível
 // Supervisor ou acima + quem aprova FP. O administrador sempre pode agir (substituto).
+// ⛔ DESLIGADA em 04/12/2026 (Clabonde): "quero tirar o mecanismo de revisão de projetos, quando o projetista
+// finalizar as etapas já dar como finalizado o projeto". Nada abaixo roda mais: projeto concluído pelo projetista
+// conta como concluído na hora (data da baixa dele), sem fila de revisão, devolução, avisos, etiquetas ou
+// indicadores de revisão. Os dados antigos (p.projAprov) ficam guardados, só não são mais usados.
 (function(){
+  if(true)return;   // revisão desligada — ver comentário acima
   const INICIO='2026-11-09T20:30:00.000Z';   // conclusões a partir desta versão entram na revisão
   const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const js=s=>"'"+String(s==null?'':s).replace(/\\/g,'\\\\').replace(/'/g,"\\'")+"'";
@@ -84351,11 +84441,12 @@ function _anivEscopoContatos(){
   return _contatosComAniversarioUnificado().filter(c=>{if(tudo)return true;const e=_anivxEmpresa(c);const r=(e&&e.responsavel)||'';return r?r===meu:comercial;});
 }
 window._anivEscopoContatos=_anivEscopoContatos;
-function _anivMdLista(){
+// (2026-12-04) vend = nome do vendedor → só os clientes dos cards em que ele é responsável (aba do vendedor em CRM → Indicadores).
+function _anivMdLista(vend){
   let acesso=false;try{acesso=_podeVerVisaoComercial()||_temAcessoProspeccao();}catch(e){}
   if(!acesso||typeof _contatosComAniversarioUnificado!=='function')return null;
-  const tudo=_anivMdVeTudo();
-  const base=_anivEscopoContatos();
+  const tudo=vend?false:_anivMdVeTudo();
+  const base=vend?_contatosComAniversarioUnificado().filter(c=>{const e=_anivxEmpresa(c);return !!(e&&e.responsavel&&vendedorMatch(e.responsavel,vend));}):_anivEscopoContatos();
   const dow=new Date().getDay(),ateDom=(7-dow)%7; // dias até domingo desta semana (domingo = 0)
   const g={passou:[],hoje:[],semana:[],prox:[]};
   base.forEach(c=>{
@@ -84369,15 +84460,15 @@ function _anivMdLista(){
   g.hoje.sort(ord);g.semana.sort(ord);g.prox.sort(ord);g.passou.sort((a,b)=>a._passou-b._passou);
   g.tudo=tudo;return g;
 }
-function _anivMdHtml(){
-  const g=_anivMdLista();if(!g)return'';
+function _anivMdHtml(vend){
+  const g=_anivMdLista(vend);if(!g)return'';
   const n=g.passou.length+g.hoje.length+g.semana.length+g.prox.length;
   const fmt=d=>{const x=new Date();x.setHours(12,0,0,0);x.setDate(x.getDate()+d);return x.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});};
   const dow=new Date().getDay(),ateDom=(7-dow)%7;
   const sec=(tit,cor,l,modo,sub)=>l.length?`<div class="md-g" style="color:${cor}">${tit} (${l.length})${sub?` <span style="font-weight:600;text-transform:none;letter-spacing:0;color:#94a3b8">· ${sub}</span>`:''}</div><div class="md-aniv-grid">${l.map(c=>_anivxLinha(c,modo)).join('')}</div>`:'';
   const semParab=[...g.hoje,...g.semana,...g.prox].filter(c=>!_anivxParabenizado(c)).length;
-  return`<div class="dash-card" id="md-aniversarios" style="margin:0 0 14px">
-    <div class="dash-sec-title" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">🎂 Aniversários dos clientes${n?' ('+n+')':''}<span style="font-weight:600;font-size:.72rem;color:#94a3b8">${g.tudo?'todos os clientes':'seus clientes'}</span>${(()=>{try{return window._gcalAnivBotaoHtml?window._gcalAnivBotaoHtml():'';}catch(e){return'';}})()}</div>
+  return`<div class="dash-card" id="${vend?'crm-ind-aniversarios':'md-aniversarios'}" style="margin:0 0 14px">
+    <div class="dash-sec-title" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">🎂 Aniversários dos clientes${n?' ('+n+')':''}<span style="font-weight:600;font-size:.72rem;color:#94a3b8">${vend?'clientes de '+_uxEsc(vend):(g.tudo?'todos os clientes':'seus clientes')}</span>${vend?'':(()=>{try{return window._gcalAnivBotaoHtml?window._gcalAnivBotaoHtml():'';}catch(e){return'';}})()}</div>
     ${n?sec('⚠️ Passou sem parabéns','#b91c1c',g.passou,'passou','últimos 7 dias — ainda dá tempo')
       +sec('🎉 Hoje','#dc2626',g.hoje)
       +sec('📅 Esta semana','#1d4ed8',g.semana,null,ateDom?fmt(1)+' a '+fmt(ateDom):'')
@@ -84387,7 +84478,8 @@ function _anivMdHtml(){
   </div>`;
 }
 // Depois de parabenizar (WhatsApp / e-mail / "já parabenizei" / desfazer), o Meu Dia atualiza sozinho.
-(function(){if(typeof anivxMarcar!=='function')return;const o=anivxMarcar;anivxMarcar=async function(){const r=await o.apply(this,arguments);try{_uxMdRefresh();}catch(e){}return r;};})();
+(function(){if(typeof anivxMarcar!=='function')return;const o=anivxMarcar;anivxMarcar=async function(){const r=await o.apply(this,arguments);try{_uxMdRefresh();}catch(e){}
+  try{if(document.getElementById('crm-ind-aniversarios')&&typeof renderCrmIndicadores==='function')renderCrmIndicadores();}catch(e){}return r;};})();
 function _uxMdAbrirTarefa(i){const t=(window._uxMdTfs||[])[i];if(t)t.abrir();}
 function _uxMdAviso(i){const a=(window._uxMdAvisos||[])[i];if(!a)return;try{const d=_avisoDestino(a);if(d)d.go();}catch(e){console.error(e);}}
 function _uxAbrirAprovTarefas(){setSection('cat:FERRAMENTAS');setTimeout(()=>{try{const b=[...document.querySelectorAll('#tf-subtabs .dash-tab')].find(x=>/Aguardando/.test(x.textContent));if(b)b.click();}catch(e){}},150);}
@@ -93788,6 +93880,19 @@ function _apzAlertasOrc(d){try{if(!d||d.tipo==='produto'||!(d.operacionais&&d.op
 (function(){
   const st=document.createElement('style');
   st.textContent=`.apz-sub{font-size:.72rem;color:var(--ink4);margin:2px 0 10px;line-height:1.45}
+  .kep-linha{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);gap:8px;align-items:stretch;margin-top:10px}
+  .kep-linha2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);gap:8px;margin-top:8px}
+  .kep-op{display:flex;align-items:center;justify-content:center;font-size:1.2rem;font-weight:800;color:#94a3b8}
+  .kep-box{border:1px solid var(--border-lt);border-left:4px solid #94a3b8;border-radius:10px;padding:9px 12px;background:#fff;min-width:0}
+  .kep-box[onclick]{cursor:pointer}.kep-box[onclick]:hover{background:#f8fafc}
+  .kep-l{font-size:.66rem;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:.02em}
+  .kep-v{font-size:1.05rem;font-weight:800;color:#1e293b;margin-top:2px;white-space:nowrap}
+  .kep-s{font-size:.68rem;color:#94a3b8;margin-top:1px}
+  .kep-ab{border-left-color:#64748b}.kep-or{border-left-color:#2563eb}.kep-to{border-left-color:#1a2b5e;background:#f1f5f9}
+  .kep-pe{border-left-color:#dc2626}.kep-pe .kep-v{color:#dc2626}
+  .kep-pct{display:flex;flex-direction:column;justify-content:center;border-radius:10px;background:#fef2f2;padding:9px 12px;min-width:0}
+  .kep-pct b{font-size:1.15rem;color:#b91c1c;white-space:nowrap}.kep-pct span{font-size:.7rem;color:#7f1d1d}
+  @media(max-width:640px){.kep-linha{grid-template-columns:minmax(0,1fr)}.kep-op{font-size:1rem;line-height:1}.kep-linha2{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.kep-linha2 .kep-box{grid-column:1/-1}.kep-v{font-size:.98rem}}
   .apz-tab{width:100%;table-layout:fixed;font-size:.76rem}
   .apz-tab th,.apz-tab td{white-space:normal;overflow-wrap:anywhere;vertical-align:middle}
   .apz-tab .apz-nm{width:30%;text-align:left}
@@ -93800,6 +93905,7 @@ function _apzAlertasOrc(d){try{if(!d||d.tipo==='produto'||!(d.operacionais&&d.op
   .apz-est-n{cursor:pointer;font-weight:700;color:#1a1f36;min-width:0;overflow-wrap:anywhere}.apz-est-n:hover{color:#e91e63}
   .apz-est-v{font-weight:800;color:#dc2626;white-space:nowrap;text-align:right}
   .apz-est-c{color:var(--ink2);min-width:0;overflow-wrap:anywhere}
+  .apz-datas{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:4px;font-size:.7rem;font-weight:600;color:#64748b;cursor:default}.apz-datas span{white-space:nowrap}.apz-dur{color:#1a1f36;background:#f1f5f9;border-radius:6px;padding:0 6px}
   .apz-orc{margin-top:14px;border-left:4px solid #6366f1}
   @media(max-width:640px){.apz-est{grid-template-columns:minmax(0,1fr) auto}.apz-est-c{grid-column:1/-1}.apz-tab{font-size:.68rem}.apz-tab .apz-nm{width:26%}.apz-tab th,.apz-tab td{padding:7px 3px;overflow-wrap:normal;word-break:normal}.apz-tab th{letter-spacing:0;font-size:.6rem}.apz-l{display:none}.apz-s{display:inline}.apz-onde{display:block}}`;
   document.head.appendChild(st);
@@ -93892,6 +93998,96 @@ function _pdzProdutosCard(e){
   }catch(err){}
   return tipos.size?[...tipos]:['❔ Sem produto informado'];
 }
+// ── ORÇADO × PERDIDO (KPIs Comerciais e topo de cada vendedor, 2026-12-04) ───────────────
+// Tudo em valor LÍQUIDO (propostaValorLiquido = valor atual da proposta, já com revisões).
+// Orçado no período = oportunidades que receberam a 1ª proposta/orçamento no período.
+// Em aberto no início = já tinham proposta antes do 1º dia e ainda não tinham saído do funil
+// (perdido = data da perda; ganho = data da emissão do pedido, igual _crmGanhoInfo).
+// Perdido no período = fechamento perdido com data dentro do período (mesma regra da lista de perdas).
+function _kepEntrada(e){
+  if(!((Number(e&&e.propostaValorLiquido)||0)>0))return'';
+  const ds=((e&&e.propostaHistorico)||[]).map(h=>Date.parse(h&&h.anexadoEm||'')).filter(t=>!isNaN(t));
+  let t=ds.length?Math.min(...ds):Date.parse(e.propostaAtualizadoEm||'');
+  if(isNaN(t))t=Date.parse(e.criadoEm||'');
+  return isNaN(t)?'':_isoLocal(new Date(t));
+}
+function _kepSaida(e){
+  const f=e&&e.fechamento;if(!f)return'';
+  if(f.status==='ganho'){const g=_crmGanhoInfo(e);return g.emitido&&g.em?_isoLocal(new Date(g.em)):'';}
+  return f.em?_isoLocal(new Date(f.em)):'';
+}
+function _kepPeriodo(y,m){
+  if(m){const ult=new Date(y,m,0).getDate(),mm=String(m).padStart(2,'0');return{ini:`${y}-${mm}-01`,fim:`${y}-${mm}-${String(ult).padStart(2,'0')}`,rot:`${MESES_PT[m].charAt(0)+MESES_PT[m].slice(1).toLowerCase()} de ${y}`};}
+  return{ini:`${y}-01-01`,fim:`${y}-12-31`,rot:`${y} (todos os meses)`};
+}
+function _kepDados(vend,y,m){
+  const P=_kepPeriodo(y,m);
+  const r={P,aberto:[],orcado:[],perdido:[]};
+  _orc5Crm().forEach(e=>{
+    if(vend&&!vendedorMatch(e.responsavel,vend))return;
+    const ent=_kepEntrada(e),sai=_kepSaida(e);
+    if(ent&&ent<P.ini&&(!sai||sai>=P.ini))r.aberto.push({e,d:ent});
+    if(ent&&ent>=P.ini&&ent<=P.fim)r.orcado.push({e,d:ent});
+    const f=e.fechamento;
+    if(f&&f.status==='perdido'&&f.em){const d=_isoLocal(new Date(f.em));if(d>=P.ini&&d<=P.fim)r.perdido.push({e,d});}
+  });
+  const soma=a=>a.reduce((s,x)=>s+(Number(x.e.propostaValorLiquido)||0),0);
+  r.vAberto=soma(r.aberto);r.vOrcado=soma(r.orcado);r.vPerdido=soma(r.perdido);r.vBase=r.vAberto+r.vOrcado;
+  r.pctOrcado=r.vOrcado>0?r.vPerdido/r.vOrcado:null;
+  r.pctBase=r.vBase>0?r.vPerdido/r.vBase:null;
+  return r;
+}
+function _kepPct(v){if(v==null)return'—';const p=v*100;return(p>0&&p<1?'menos de 1':Math.round(p))+'%';}
+function _kepHtml(vend,y,m){
+  const r=_kepDados(vend,y,m);
+  const a=`'${vend?_escJs(vend):''}',${y},${m||0}`;
+  const box=(cls,tipo,lab,val,sub,tit)=>`<div class="kep-box ${cls}"${tipo?` onclick="kepAbrir('${tipo}',${a})" title="${tit||'Clique para ver as oportunidades'}"`:''}><div class="kep-l">${lab}</div><div class="kep-v">${fmtR(val)}</div><div class="kep-s">${sub}</div></div>`;
+  const n=(q,s,p)=>`${q} ${_plural(q,s,p)}`;
+  return`<div class="dash-card kep" style="margin-bottom:14px">
+    <div class="dash-sec-title">📥 Orçado × perdido — valor líquido · ${r.P.rot}</div>
+    <div class="kep-linha">
+      ${box('kep-ab','aberto',`Em aberto em ${fmtD(r.P.ini)}`,r.vAberto,n(r.aberto.length,'oportunidade','oportunidades'),'Já tinham proposta antes do período e ainda estavam no funil')}
+      <div class="kep-op">+</div>
+      ${box('kep-or','orcado','Orçado no período',r.vOrcado,n(r.orcado.length,'orçamento novo','orçamentos novos'),'Oportunidades que receberam a 1ª proposta no período')}
+      <div class="kep-op">=</div>
+      ${box('kep-to','','Total trabalhado',r.vBase,'em aberto + orçado')}
+    </div>
+    <div class="kep-linha2">
+      ${box('kep-pe','perdido','Perdido no período',r.vPerdido,n(r.perdido.length,'oportunidade','oportunidades'))}
+      <div class="kep-pct"><b>${_kepPct(r.pctOrcado)}</b><span>do que foi orçado no período</span></div>
+      <div class="kep-pct"><b>${_kepPct(r.pctBase)}</b><span>do total trabalhado</span></div>
+    </div></div>`;
+}
+function kepAbrir(tipo,vend,y,m){
+  const r=_kepDados(vend||null,y,m);
+  const cfgT={aberto:['📂 Em aberto em '+fmtD(r.P.ini),'Já tinham proposta antes do período e ainda estavam no funil','Proposta desde'],
+    orcado:['📐 Orçado no período — '+r.P.rot,'Receberam a 1ª proposta no período','Orçado em'],
+    perdido:['❌ Perdido no período — '+r.P.rot,'Dadas como perdidas no período','Perdeu em']}[tipo];
+  if(!cfgT)return;
+  const itens=(r[tipo]||[]).slice().sort((x,z)=>(Number(z.e.propostaValorLiquido)||0)-(Number(x.e.propostaValorLiquido)||0));
+  document.getElementById('crm-ind-detalhe-titulo').textContent=cfgT[0];
+  document.getElementById('crm-ind-detalhe-sub').textContent=cfgT[1]+(vend?' — '+vend:'')+' · valor líquido:';
+  document.getElementById('crm-ind-detalhe-lista').innerHTML=itens.length?itens.map(({e,d})=>`<div onclick="fecharJanela('mo-crm-ind-detalhe');crmAbrirCard('${e.id}')" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border:1px solid var(--border-lt);border-radius:9px;margin-bottom:6px;cursor:pointer;background:#f8fafc">
+    <div style="min-width:0"><div style="font-weight:700;font-size:.8rem;color:#1e293b;overflow-wrap:anywhere">${_pdzE(e.nome||'—')}</div>
+    <div style="font-size:.7rem;color:#64748b;margin-top:2px">${e.responsavel?'🧑\u200d💼 '+_pdzE(e.responsavel)+' · ':''}<span style="white-space:nowrap">${cfgT[2]} ${fmtD(d)}</span></div></div>
+    <div style="flex-shrink:0;font-weight:800;font-size:.78rem;color:#1a2b5e;white-space:nowrap">${fmtR(Number(e.propostaValorLiquido)||0)}</div></div>`).join('')
+    :'<div style="text-align:center;padding:16px;color:var(--ink4);font-size:.8rem">Nenhuma oportunidade aqui neste período.</div>';
+  openM('mo-crm-ind-detalhe');
+}
+// Data em que a oportunidade entrou no funil: criação do card; se faltar, o 1º registro da linha do tempo.
+function _pdzEntradaFunil(e){
+  let t=Date.parse(e&&e.criadoEm||'');
+  if(isNaN(t)){const evs=((e&&e.timeline)||[]).map(v=>Date.parse(v&&v.em||'')).filter(x=>!isNaN(x));if(evs.length)t=Math.min(...evs);}
+  return isNaN(t)?'':_isoLocal(new Date(t));
+}
+// Linha de datas da perda: entrada no funil → perda + dias úteis de negociação.
+function _pdzDatasPerda(x){
+  const per=x.em&&!isNaN(Date.parse(x.em))?_isoLocal(new Date(x.em)):'';
+  const ent=x.ent&&(!per||x.ent<=per)?x.ent:'';
+  const n=ent&&per?_lpDuEntre(ent,per):null;
+  const dur=n==null?'':n===0?'perdida no mesmo dia':`${n} ${_plural(n,'dia útil','dias úteis')}`;
+  return`<div class="apz-datas"><span title="Data em que a oportunidade entrou no funil">📥 Entrou ${ent?fmtD(ent):'—'}</span><span title="Data em que a oportunidade foi dada como perdida">❌ Perdeu ${per?fmtD(per):'—'}</span>${dur?`<span class="apz-dur" title="Dias úteis de negociação (sem fins de semana e feriados)">⏱ ${dur}</span>`:''}</div>`;
+}
 function _pdzLinhas(y,m){
   const out=[];
   _orc5Crm().forEach(e=>{
@@ -93901,13 +94097,13 @@ function _pdzLinhas(y,m){
     const uf=String((o&&o.projeto&&o.projeto.uf)||e.sedeUf||'').trim().toUpperCase();
     const valor=Number(e.propostaValorBruto)||(o&&o.totalCliente)||0;
     const mot=f.status==='perdido'?((CRM_MOTIVOS_PERDA.find(x=>x.k===f.motivo)||{}).l||f.motivo||'Sem motivo'):'';
-    out.push({e,f,ganho:f.status==='ganho',valor,uf:uf||'—',vend:e.responsavel||'Sem responsável',prods:_pdzProdutosCard(e),
-      motivo:f.motivo||'',motivoL:mot,conc:f.concorrente||'',precoC:Number(f.precoConcorrente)||0,coment:String(f.comentario||'').trim(),em:f.em});
+    out.push({e,f,ganho:f.status==='ganho',valor,liq:Number(e.propostaValorLiquido)||0,uf:uf||'—',vend:e.responsavel||'Sem responsável',prods:_pdzProdutosCard(e),
+      motivo:f.motivo||'',motivoL:mot,conc:f.concorrente||'',precoC:Number(f.precoConcorrente)||0,coment:String(f.comentario||'').trim(),em:f.em,ent:_pdzEntradaFunil(e)});
   });
   return out.sort((a,b)=>String(b.em).localeCompare(String(a.em)));
 }
 function _pdzAgg(){return{n:0,g:0,p:0,vg:0,vp:0,mot:{}};}
-function _pdzSomar(a,x){a.n++;if(x.ganho){a.g++;a.vg+=x.valor;}else{a.p++;a.vp+=x.valor;a.mot[x.motivoL]=(a.mot[x.motivoL]||0)+1;}}
+function _pdzSomar(a,x){a.n++;if(x.ganho){a.g++;a.vg+=x.liq;}else{a.p++;a.vp+=x.liq;a.mot[x.motivoL]=(a.mot[x.motivoL]||0)+1;}}
 function _pdzAgrupar(L,dim){
   const g={};
   L.forEach(x=>{
@@ -93952,9 +94148,9 @@ function _pdzPadroes(L){
     ruins.push({imp:a.vp+1,txt:`Perdemos <b>${a.p} vezes</b> pra <b>${_pdzE(k)}</b>${ufs.length?' ('+ufs.map(_pdzE).join(', ')+')':''}${m?`, ${m.n===a.p?'sempre':'principalmente'} por <b>${_pdzE(m.k)}</b>`:''}${gap!=null&&gap>0?`. O preço dele ficou em média <b>${Math.round(gap*100)}% abaixo</b> do nosso (${comP.length} ${_plural(comP.length,'proposta','propostas')} com preço informado)`:''}.`});
   });
   // ticket
-  const pp=L.filter(x=>!x.ganho&&x.motivo==='PRECO'&&x.valor>0),gg=L.filter(x=>x.ganho&&x.valor>0);
-  if(pp.length>=2&&gg.length>=2){const tp=pp.reduce((s,x)=>s+x.valor,0)/pp.length,tg=gg.reduce((s,x)=>s+x.valor,0)/gg.length;
-    info.push(`Propostas perdidas por preço tinham ticket médio de <b>${_pdzR(tp)}</b>; as ganhas, <b>${_pdzR(tg)}</b>.`);}
+  const pp=L.filter(x=>!x.ganho&&x.motivo==='PRECO'&&x.liq>0),gg=L.filter(x=>x.ganho&&x.liq>0);
+  if(pp.length>=2&&gg.length>=2){const tp=pp.reduce((s,x)=>s+x.liq,0)/pp.length,tg=gg.reduce((s,x)=>s+x.liq,0)/gg.length;
+    info.push(`Propostas perdidas por preço tinham ticket médio líquido de <b>${_pdzR(tp)}</b>; as ganhas, <b>${_pdzR(tg)}</b>.`);}
   const semConc=L.filter(x=>!x.ganho&&!x.conc).length;
   if(semConc)info.push(`${semConc} ${_plural(semConc,'perda está','perdas estão')} sem concorrente informado — a partir de agora o formulário de perda pede essa informação.`);
   ruins.sort((a,b)=>b.imp-a.imp);bons.sort((a,b)=>b.n-a.n);
@@ -93987,8 +94183,8 @@ function _pdzListaPerdas(L){
   const P=L.filter(x=>!x.ganho);
   if(!P.length)return'';
   return`<div class="dash-card" style="margin-bottom:14px"><div class="dash-sec-title">❌ Perdas do período (${P.length})</div>
-    ${P.slice(0,40).map(x=>`<div class="apz-est"><div class="apz-est-n" onclick="crmAbrirCard('${x.e.id}')" title="Abrir o card no CRM">${_pdzE(x.e.nome||'—')}<div class="apz-sub" style="margin:2px 0 0">${_pdzE(x.vend)} · ${_pdzE(x.uf)} · ${fmtD(String(x.em).slice(0,10))}</div></div>
-      <div class="apz-est-v" style="color:#475569">${_pdzR(x.valor)}</div>
+    ${P.slice(0,40).map(x=>`<div class="apz-est"><div class="apz-est-n" onclick="crmAbrirCard('${x.e.id}')" title="Abrir o card no CRM">${_pdzE(x.e.nome||'—')}<div class="apz-sub" style="margin:2px 0 0">${_pdzE(x.vend)} · ${_pdzE(x.uf)}</div>${_pdzDatasPerda(x)}</div>
+      <div class="apz-est-v" style="color:#475569" title="Valor líquido da proposta">${_pdzR(x.liq)}</div>
       <div class="apz-est-c"><b>${_pdzE(x.motivoL)}</b>${x.conc?` · 🥊 ${_pdzE(x.conc)}${x.precoC>0?' por '+_pdzR(x.precoC):''}`:''} · ${x.prods.map(_pdzE).join(', ')}${x.coment?`<div style="color:#64748b;margin-top:2px">“${_pdzE(x.coment.length>220?x.coment.slice(0,220)+'…':x.coment)}”</div>`:''}</div></div>`).join('')}
     ${P.length>40?`<div class="apz-sub" style="margin:8px 0 0">Mostrando as 40 mais recentes.</div>`:''}</div>`;
 }
@@ -94029,15 +94225,16 @@ function _pdzRenderTela(c){
   const anos=[...new Set(_orc5Crm().map(e=>e.fechamento&&e.fechamento.em?new Date(e.fechamento.em).getFullYear():0).filter(a=>a>2000).concat([new Date().getFullYear()]))].sort((a,b)=>b-a);
   const L=_pdzLinhas(y,m);const periodo=m?`${MESES_PT[m]} de ${y}`:`${y} (todos os meses)`;
   const filtros=`<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:14px">
-    <span style="font-size:.78rem;font-weight:700;color:var(--ink3)">Propostas decididas em:</span>
+    <span style="font-size:.78rem;font-weight:700;color:var(--ink3)">Período:</span>
     <select id="pdz-mes" class="fc" style="width:auto;padding:6px 10px" onchange="pdzSetPeriodo()"><option value="0"${!m?' selected':''}>Todos os meses</option>${MESES_PT.slice(1).map((n,i)=>`<option value="${i+1}"${m===i+1?' selected':''}>${n}</option>`).join('')}</select>
     <select id="pdz-ano" class="fc" style="width:auto;padding:6px 10px" onchange="pdzSetPeriodo()">${anos.map(a=>`<option value="${a}"${a===y?' selected':''}>${a}</option>`).join('')}</select></div>`;
-  const intro=`<div class="dash-card" style="margin-bottom:14px;border-left:4px solid #dc2626"><div style="font-weight:800;color:#7f1d1d;font-size:.92rem">🔎 Por que perdemos — e o que ajustar</div>
-    <div class="apz-sub" style="margin:4px 0 0">Cruza o resultado de cada proposta do CRM (ganhou ou perdeu, motivo, concorrente) com o produto, o estado e o vendedor. Quando um recorte fecha bem menos que o geral, ele aparece em <b>Padrões encontrados</b>.</div></div>`;
-  if(!L.length){c.innerHTML=filtros+intro+`<div class="dash-card"><div style="padding:24px;text-align:center;color:var(--ink4);font-size:.84rem">Nenhuma proposta ganha ou perdida em ${periodo}.</div></div>`;_pdzMesx();return;}
+  const intro=`<div class="dash-card" style="margin-bottom:14px;border-left:4px solid #1a2b5e"><div style="font-weight:800;color:#1a2b5e;font-size:.92rem">📈 KPIs Comerciais</div>
+    <div class="apz-sub" style="margin:4px 0 0">Quanto foi orçado, ganho e perdido no período, sempre em valor líquido. Mais abaixo, o motivo das perdas cruzado com produto, estado, concorrente e vendedor: quando um recorte fecha bem menos que o geral, ele aparece em <b>Padrões encontrados</b>.</div></div>`;
+  let kep='';try{kep=_kepHtml(null,y,m);}catch(err){console.error('_kepHtml',err);}
+  if(!L.length){c.innerHTML=filtros+intro+kep+`<div class="dash-card"><div style="padding:24px;text-align:center;color:var(--ink4);font-size:.84rem">Nenhuma proposta ganha ou perdida em ${periodo}.</div></div>`;_pdzMesx();return;}
   const T=_pdzAgg();L.forEach(x=>_pdzSomar(T,x));const cG=_pdzConv(T);
   const tiles=`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:14px">
-    <div class="gc-kp az"><div class="gc-kl">📨 Propostas decididas</div><div class="gc-kv">${T.n}</div><div class="gc-ks">${_pdzR(T.vg+T.vp)} em propostas</div></div>
+    <div class="gc-kp az"><div class="gc-kl">📨 Propostas decididas</div><div class="gc-kv">${T.n}</div><div class="gc-ks">${_pdzR(T.vg+T.vp)} líquido</div></div>
     <div class="gc-kp vd"><div class="gc-kl">🏆 Ganhas</div><div class="gc-kv">${T.g}</div><div class="gc-ks">${_pdzR(T.vg)}</div></div>
     <div class="gc-kp ro"><div class="gc-kl">❌ Perdidas</div><div class="gc-kv">${T.p}</div><div class="gc-ks">${_pdzR(T.vp)}</div></div>
     <div class="gc-kp tl"><div class="gc-kl">🎯 Conversão</div><div class="gc-kv">${_pdzPct(cG)}</div><div class="gc-ks">${T.vg+T.vp?Math.round(T.vg/(T.vg+T.vp)*100)+'% em valor':'—'}</div></div></div>`;
@@ -94048,7 +94245,7 @@ function _pdzRenderTela(c){
     ${P.info.map(t=>`<div class="apz-li apz-ext">📌 ${t}</div>`).join('')}
     ${!P.ruins.length&&!P.bons.length&&!P.info.length?'<div class="apz-li">Ainda não há perdas suficientes pra mostrar padrões neste período.</div>':''}
     <div class="apz-sub" style="margin:8px 0 0">Um recorte só vira padrão com 3 ou mais propostas decididas.</div></div>`;
-  c.innerHTML=filtros+intro+tiles+pad+_pdzIaHtml(L)+_pdzTabela(L)+_pdzListaPerdas(L);
+  c.innerHTML=filtros+intro+kep+tiles+pad+_pdzIaHtml(L)+_pdzTabela(L)+_pdzListaPerdas(L);
   _pdzMesx();
 }
 function _pdzMesx(){try{if(typeof _MESX_SELECTS!=='undefined'&&_MESX_SELECTS.indexOf('pdz-mes')<0)_MESX_SELECTS.push('pdz-mes');_mesxSelect('pdz-mes');}catch(e){}}
@@ -106401,6 +106598,41 @@ if(typeof _uxMdRender==='function'){
       return _ad.apply(this,arguments);
     };
   }catch(err){console.error('conta-alvo ganchos aviso',err);}
+})();
+</script>
+
+<script>
+// ══ CARD DO CRM → "O QUE ORÇAR" MOSTRA OS OPERACIONAIS PEDIDOS PELO VENDEDOR (2026-12-04, Clabonde) ══
+// "Na solicitação do vendedor eu quero que apareça se ele solicitou instalação por nossa conta, do cliente ou não tem,
+// frete mesma coisa." Só leitura: mostra e.orcChecklist.op (o que o vendedor respondeu na janela "O que orçar").
+// Card antigo sem resposta → aparece "não informado" em amarelo. Elevação não entra (é decisão do orçamentista).
+(function(){
+  'use strict';
+  if(typeof _crmCkBlocoCard!=='function'||typeof ORC_ESC==='undefined')return;
+  const esc=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  const COR={nossa:['#dcfce7','#166534','#86efac'],cliente:['#dbeafe','#1e40af','#93c5fd'],nao:['#f1f5f9','#475569','#cbd5e1']};
+  function opHtml(e){
+    const op=(e&&e.orcChecklist&&e.orcChecklist.op)||{};
+    const chip=k=>{const v=op[k];const t=(ORC_ESC[k].op.find(x=>x[0]===v)||[])[1];
+      const c=t?(COR[v]||COR.nao):['#fffbeb','#92400e','#fcd34d'];
+      return`<span style="display:inline-flex;align-items:center;gap:5px;background:${c[0]};color:${c[1]};border:1px solid ${c[2]};border-radius:999px;padding:3px 11px;font-size:.74rem;white-space:nowrap"><span style="font-weight:600">${esc(ORC_ESC[k].l)}:</span><b>${esc(t||'não informado')}</b></span>`;};
+    return`<div class="crm-ck-op-vend" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px">${chip('inst')}${chip('frete')}</div>`;
+  }
+  const _o=_crmCkBlocoCard;
+  _crmCkBlocoCard=function(e){
+    const h=_o.apply(this,arguments);
+    try{
+      if(!h||h.indexOf('id="crm-ck-bloco"')<0||h.indexOf('crm-ck-op-vend')>=0)return h;
+      const ck=e&&e.orcChecklist;
+      if(!ck||!(ck.op||(typeof _crmCkTem==='function'&&_crmCkTem(e))))return h;
+      const ins=opHtml(e);
+      const marca='<div style="font-size:.66rem;color:#94a3b8;margin-top:';
+      const i=h.lastIndexOf(marca);
+      if(i>=0)return h.slice(0,i)+ins+h.slice(i);
+      const j=h.lastIndexOf('</div>');
+      return j>=0?h.slice(0,j)+ins+h.slice(j):h;
+    }catch(err){console.warn('o que orçar: operacionais do vendedor no card',err);return h;}
+  };
 })();
 </script>
 
