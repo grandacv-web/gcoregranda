@@ -34,7 +34,7 @@
      arquivo de propósito — ver _checarNovaVersaoSistema() mais abaixo, que lê só os
      primeiros KB do HTML publicado (sem baixar o arquivo de 2MB+ inteiro) pra comparar com
      este valor e avisar quem estiver com o navegador aberto que tem versão nova. -->
-<script>const APP_BUILD_VERSION='2026-12-04.3';</script>
+<script>const APP_BUILD_VERSION='2026-12-07.8';</script>
 <script>
 // ── Arquivos no Cloudinary com o NOME ORIGINAL (2026-10-27, a pedido do usuário: "ao baixar não
 // distorcer nem mudar o nome do arquivo") ──
@@ -51863,7 +51863,7 @@ function _plObrasLinhasFiltradas(ignorarStatus){
   if(lblEl)lblEl.textContent=(_plMes?MESES_PT[_plMes]:'Todos os meses')+' ▾';
   const busca=(document.getElementById('pl-fil-busca')?.value||'').toUpperCase().trim();
   const filStatus=document.getElementById('pl-fil-status')?.value||'';
-  let lista=_plPedidosElegiveis();
+  let lista=_plPedidosElegiveis().concat(_plPedidosSoEmbalagem());
   // Mês aqui é o de ENTREGA (prazo de finalização), não o da venda (2026-07-29, a pedido do
   // usuário — reaproveita _fgMesPrazo, mesma conta já usada em Indicadores de Planejamento).
   if(_plMes)lista=lista.filter(p=>_fgMesPrazo(p)===_plMes&&_anoDeIso(_normPrazoIso(p.prazo))===_anoRef);
@@ -51880,12 +51880,13 @@ function _plObrasLinhasFiltradas(ignorarStatus){
   // uma etapa só sai da conta quando recebe baixa; chegar na etapa seguinte não "apaga" a anterior.
   let rows=lista.map(p=>{
     const prazoIso=_normPrazoIso(p.prazo);
-    const concl=!!(p.finalizacao&&p.finalizacao.dataFinalizacao);
+    const soEmb=_plSoEmbala(p),etSo=soEmb?_plEtapasPedido(p,hojeISO):null;
+    const concl=soEmb?_plSoEmbalaConcluido(p,etSo):!!(p.finalizacao&&p.finalizacao.dataFinalizacao);
     const atrasoPrazo=!concl&&!!prazoIso&&prazoIso<hojeISO;
-    const et=concl?null:_plEtapasPedido(p,hojeISO);
+    const et=concl?null:(etSo||_plEtapasPedido(p,hojeISO));
     const etapasAtr=et?et.tarefas.filter(t=>t.st==='atrasado').length:0;
     const atrasado=atrasoPrazo||etapasAtr>0;
-    return{p,concl,atrasado,atrasoPrazo,etapasAtr,et,prazoIso};
+    return{p,concl,atrasado,atrasoPrazo,etapasAtr,et,prazoIso,soEmb};
   });
   // Concluídas somem da lista por padrão — só aparecem quando o filtro "✅ Concluídas" é
   // escolhido explicitamente (2026-07-23, a pedido do usuário: a lista principal é de
@@ -51938,6 +51939,20 @@ function _plObrasToggleExpandir(id,ev){
 function _plEsc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');}
 function _plDdMm(iso){return iso?iso.slice(8,10)+'/'+iso.slice(5,7):'—';}
 function _plDiasAte(iso,hoje){return Math.round((new Date(iso+'T00:00:00')-new Date(hoje+'T00:00:00'))/86400000);}
+// ── EMBALAGEM É SEMPRE DO PLANEJAMENTO (2026-12-07, regra do Clabonde: "mesmo que não tenha frete por nossa
+// conta e instalação por nossa conta, eles que embalam os pedidos") ── Caso das OS 368 e 382: pedido sem frete,
+// instalação nem medição não entra em _plPedidosElegiveis, e a baixa da Embalagem só existe no Planejamento.
+// Estes pedidos aparecem em Hoje e em Obras (Lista/Kanban/Calendário) SÓ pra embalar (e receber a ART, se tiver).
+// _plPedidosElegiveis não mudou de propósito: indicadores, comissão, fornecedores e Finalização de Obra ficam iguais.
+function _plSoEmbala(p){return !!(p&&p.origemComercial&&!p.importadoPlanilha&&!p.isChumbador&&!p.foraPlanejamento&&!p.copiaOsRepetida&&!(p.os&&isVendaCancelada(p.os))&&!_lpTemFrete(p)&&!_lpTemInstalacao(p)&&!_lpPlanejamentoCuida(p));}
+function _plPedidosSoEmbalagem(){
+  return _lpPedidosElegiveis().filter(p=>{
+    if(!_plSoEmbala(p))return false;
+    const c=_lpCalcEtapas(p);
+    return !!(c&&c.ok&&c.etapas.some(e=>e.key==='embalagem'&&e.aplicavel));
+  });
+}
+function _plSoEmbalaConcluido(p,et){return _lpObraFinalizada(p)||!!(et&&et.ok&&et.tarefas.length&&et.tarefas.every(t=>t.st==='ok'));}
 function _plObrasAbertas(){
   return _plPedidosElegiveis().filter(p=>!(p.finalizacao&&p.finalizacao.dataFinalizacao));
 }
@@ -52076,9 +52091,10 @@ function plAbrirFicha(pid){
   let scrollAnt=null;if(old){const bx=old.querySelector('#pl-ficha-box');scrollAnt=bx?bx.scrollTop:null;old.remove();}
   _plFichaAberta=pid;
   const concl=!!(p.finalizacao&&p.finalizacao.dataFinalizacao);
+  const soEmb=_plSoEmbala(p);
   const et=_plEtapasPedido(p,hoje);
   const calc=et.calc;
-  const pront=(!concl&&et.ok)?_plProntidao(p,hoje):null;
+  const pront=(!concl&&et.ok&&!soEmb)?_plProntidao(p,hoje):null;
   const podeEditar=_isPlanejamentoUser();
   const lc=_plCidadeObra(p);
   const c=_fgCalc(p);
@@ -52101,11 +52117,11 @@ function plAbrirFicha(pid){
     </div>
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px">
       ${podeEditar&&!concl?btn('⏱️ Alterar prazo',`_plFichaSai(()=>abrirAlterarPrazoObra('${pid}'))`):''}
-      ${btn('📔 Diário de obra'+((p.diarios||[]).length?' ('+p.diarios.length+')':''),`_plFichaSai(()=>abrirDiarioObra('${pid}'))`)}
-      ${btn('🧰 Lançamento completo de fornecedores',`_plFichaSai(()=>abrirFgLancar('${pid}'))`)}
-      ${typeof rcAbrir==='function'&&!concl?btn('💬 Roteiro do cliente',`_plFichaSai(()=>rcAbrir('${pid}'))`):''}
+      ${soEmb?'':btn('📔 Diário de obra'+((p.diarios||[]).length?' ('+p.diarios.length+')':''),`_plFichaSai(()=>abrirDiarioObra('${pid}'))`)}
+      ${soEmb?'':btn('🧰 Lançamento completo de fornecedores',`_plFichaSai(()=>abrirFgLancar('${pid}'))`)}
+      ${typeof rcAbrir==='function'&&!concl&&!soEmb?btn('💬 Roteiro do cliente',`_plFichaSai(()=>rcAbrir('${pid}'))`):''}
       ${btn('🔍 Histórico',`_plFichaSai(()=>abrirHistoricoPedido('${pid}','${esc(String(p.os||''))}'))`)}
-      ${btn(concl?'👁️ Ver finalização':'🏁 Finalizar obra',`_plFichaSai(()=>abrirFinalizacaoObra('${pid}'))`,concl?'':'#e91e63')}
+      ${soEmb&&!concl?'':btn(concl?'👁️ Ver finalização':'🏁 Finalizar obra',`_plFichaSai(()=>abrirFinalizacaoObra('${pid}'))`,concl?'':'#e91e63')}
     </div>`;
   // Tarefas
   let tarefasHtml='';
@@ -52125,6 +52141,7 @@ function plAbrirFicha(pid){
     ${lin('🔧 Instalação',c.vendidoInst,c.budgetInst,c.fechadoInst,c.saveInst,c.temInst,fg.instalador)}
     ${lin('🚚 Frete',c.vendidoFrete,c.budgetFrete,c.fechadoFrete,c.saveFrete,c.temFrete,fg.transportadora)}
     ${lin('🏗️ Munque / Elevação',c.vendidoMunque,c.budgetMunque,c.fechadoMunque,c.saveMunque,c.temMunque,fg.munque)}
+    ${(a=>a?lin('📜 ART',a.vendido,a.budget,a.fechado,a.save,a.tem,a.forn):'')(c.servicos&&c.servicos.art)}
     </tbody></table>${c.gastosExtras?`<div style="font-size:.72rem;color:#b45309;margin-top:6px">🧾 Gastos extras: <b>${fmtR(c.gastosExtras)}</b> (não entram no save)</div>`:''}`;
   // Arquivos do projeto
   const arqs=(p.projArquivos||[]);
@@ -52146,11 +52163,11 @@ function plAbrirFicha(pid){
     ${cab}
     ${sec('✅ Tarefas de planejamento',tarefasHtml,et.ok&&et.tarefas.length?`<span style="font-size:.72rem;color:var(--ink4)">${et.tarefas.filter(t=>t.st==='ok').length}/${et.tarefas.length} feitas</span>`:'')}
     ${tl}
-    ${sec('💰 Fornecedores e custos',custos)}
+    ${soEmb?'':sec('💰 Fornecedores e custos',custos)}
     ${pendHtml}
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px">
       ${sec('📎 Arquivos do projeto',arqHtml)}
-      ${sec('📔 Diário de obra (últimos registros)',diaHtml)}
+      ${soEmb?'':sec('📔 Diário de obra (últimos registros)',diaHtml)}
     </div>
   </div>`;
   document.body.appendChild(m);
@@ -52165,7 +52182,7 @@ function _plFichaTarefaHtml(p,t,hoje,calc,c,fg,concl,podeEditar){
     if(t.key==='art'||t.key==='rao')acao=`<button type="button" onclick="plFichaToggleTarefa('${p.id}','${t.key}')" style="border:1.5px solid ${t.st==='ok'?'#e2e8f0':'#16a34a'};background:#fff;color:${t.st==='ok'?'#64748b':'#16a34a'};border-radius:8px;padding:5px 11px;font-size:.72rem;font-weight:800;cursor:pointer">${t.st==='ok'?'↩️ Desfazer':'✅ Marcar feito'}</button>`;
     else if(t.key==='embalagem')acao=`<button type="button" onclick="plFichaEmbalagem('${p.id}',${t.st==='ok'})" style="border:1.5px solid ${t.st==='ok'?'#e2e8f0':'#16a34a'};background:#fff;color:${t.st==='ok'?'#64748b':'#16a34a'};border-radius:8px;padding:5px 11px;font-size:.72rem;font-weight:800;cursor:pointer">${t.st==='ok'?'↩️ Desfazer':'✅ Embalado'}</button>`;
   }
-  let extra='';
+  let extra=t.key==='art'?_plFichaArtHtml(p,c,concl,podeEditar):'';
   if(papel){
     const nomeAtual=fg[papel.fg]||'';
     const fech=c[papel.fech]||0,bud=c[papel.bud]||0;
@@ -52202,6 +52219,41 @@ function _plFichaTarefaHtml(p,t,hoje,calc,c,fg,concl,podeEditar){
       ${acao}
     </div>${extra}
   </div>`;
+}
+// (2026-12-07, a pedido do Clabonde) Valor da ART lançado direto na Ficha da Obra, igual aos outros
+// custos, sem esperar a finalização. Grava em p.fornGestao.servicos.art — o mesmo dado do Lançamento
+// completo, da trava da finalização e da Qualidade. NÃO dá baixa em "Receber ART": pagar ≠ receber.
+function _plFichaArtHtml(p,c,concl,podeEditar){
+  const esc=_plEsc,a=(c.servicos&&c.servicos.art)||{vendido:0,budget:0,fechado:0,forn:''};
+  const lancado=!!a.forn&&a.fechado>0,edita=!concl&&podeEditar,bud=c.semBudget?0:a.budget;
+  if(!edita||(lancado&&!_plFichaForm[p.id+'|art'])){
+    if(!a.forn&&!a.fechado)return'';
+    return`<div style="font-size:.74rem;margin-top:4px">Valor lançado: <b>${esc(a.forn||'—')}</b> · ${fmtR(a.fechado)}${bud>0?` · budget ${fmtR(bud)} · ${_plv3SemaforoHtml(a.fechado,bud)}`:''}${edita?` <a href="#" onclick="_plFichaForm['${p.id}|art']=true;plAbrirFicha('${p.id}');return false;" style="margin-left:6px;white-space:nowrap">✏️ alterar</a>`:''}</div>`;
+  }
+  const nomes=[...new Set((pedidos||[]).map(q=>String((((q.fornGestao||{}).servicos||{}).art||{}).forn||'').trim().toUpperCase()).filter(Boolean))].sort();
+  return`<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px;padding:8px 10px;background:#f8fafc;border-radius:10px">
+        <input id="plf-forn-art" list="plf-lista-art" autocomplete="off" placeholder="Engenheiro / empresa da ART" value="${esc(a.forn||'')}" style="padding:7px 9px;border-radius:8px;border:1.5px solid #e5e7eb;font-size:.78rem;width:240px;max-width:100%"><datalist id="plf-lista-art">${nomes.map(n=>`<option value="${esc(n)}"></option>`).join('')}</datalist>
+        <input id="plf-valor-art" placeholder="Valor fechado (R$)" oninput="fmtMoney(this);plFichaPreviewValor('art',${bud})" value="${a.fechado?fmtR(a.fechado):''}" style="padding:7px 9px;border-radius:8px;border:1.5px solid #e5e7eb;font-size:.78rem;width:150px">
+        <span id="plf-sem-art" style="font-size:.72rem">${c.semBudget?'':a.fechado?_plv3SemaforoHtml(a.fechado,bud):'budget '+fmtR(bud)}</span>
+        <button type="button" onclick="plFichaSalvarArt('${p.id}')" style="background:#0891b2;color:#fff;border:none;border-radius:8px;padding:7px 13px;font-size:.74rem;font-weight:800;cursor:pointer">💾 Salvar valor</button>
+        ${lancado?`<a href="#" onclick="delete _plFichaForm['${p.id}|art'];plAbrirFicha('${p.id}');return false;" style="font-size:.72rem">cancelar</a>`:''}
+      </div>`;
+}
+async function plFichaSalvarArt(pid){
+  if(!_isPlanejamentoUser()){toast('Só Planejamento ou administrador pode lançar o valor da ART.','terr');return;}
+  const p=pedidos.find(x=>x.id===pid);if(!p)return;
+  const forn=(document.getElementById('plf-forn-art')?.value||'').trim().toUpperCase();
+  const valor=moneyToNum(document.getElementById('plf-valor-art')?.value||'0')||0;
+  if(!forn){toast('Informe o engenheiro ou a empresa da ART','terr');return;}
+  if(!(valor>0)){toast('Informe o valor da ART','terr');return;}
+  const fgAnt=p.fornGestao||{};
+  p.fornGestao=Object.assign({},fgAnt,{servicos:Object.assign({},fgAnt.servicos||{},{art:{forn,fechado:fmtR(valor)}}),status:fgAnt.status||'aberto',atualizadoPor:usuarioLogado?.nomeExibicao||usuarioLogado?.email||'—',atualizadoEm:new Date().toISOString()});
+  delete _plFichaForm[pid+'|art'];
+  await savePedidoFS(p);
+  toast('Valor da ART salvo ✅','tok');
+  _plFichaReabrir(pid);
+  try{renderPlanejamentoObras();}catch(e){}
+  try{if(_plHojeVisivel())renderPlHoje();}catch(e){}
 }
 function plFichaPreviewValor(key,bud){
   const v=moneyToNum(document.getElementById('plf-valor-'+key)?.value||'0')||0;
@@ -52255,8 +52307,9 @@ function renderPlHoje(){
   const amanha=_agProxDiaUtil(hoje),lim3=prox(hoje,3);
   const atr=[],hj=[],pr=[],campo=[];
   const podeEditar=_isPlanejamentoUser();
-  _plObrasAbertas().forEach(p=>{
+  _plObrasAbertas().concat(_plPedidosSoEmbalagem().filter(p=>!_lpObraFinalizada(p))).forEach(p=>{
     const et=_plEtapasPedido(p,hoje);if(!et.ok)return;
+    if(_plSoEmbala(p)&&_plSoEmbalaConcluido(p,et))return;
     et.tarefas.filter(t=>t.st!=='ok').forEach(t=>{
       const it={p,t};
       if(t.iso<hoje)atr.push(it);else if(t.iso===hoje)hj.push(it);else if(t.iso<=lim3)pr.push(it);
@@ -52815,8 +52868,9 @@ function _plEtapasPedido(p,hojeISO){
   let d=_lpTarefaData('art',p,calc);
   if(d.aplicavel){const f=_plTarefaFeita(p,'art');push('art','Receber ART','📜',d.iso,f.feito,f.data);}
   const emb=calc.etapas.find(e=>e.key==='embalagem'&&e.aplicavel);
-  if(emb){const f=_plTarefaFeita(p,'embalagem');push('embalagem','Embalagem','📦',emb.iso,f.feito,f.data);}
-  [['instalador','Contratar Instalador','👷'],['frete','Contratar Frete','🚚'],['elevacao','Contratar Elevação','🏗️'],['rao','RAO','🤝']].forEach(([k,l,ic])=>{
+  const soEmb=_plSoEmbala(p);
+  if(emb){const bxE=bx.embalagem,f=soEmb?{feito:!!bxE,data:(bxE&&bxE.data)||''}:_plTarefaFeita(p,'embalagem');push('embalagem','Embalagem','📦',emb.iso,f.feito,f.data);}
+  if(!soEmb)[['instalador','Contratar Instalador','👷'],['frete','Contratar Frete','🚚'],['elevacao','Contratar Elevação','🏗️'],['rao','RAO','🤝']].forEach(([k,l,ic])=>{
     const r=_lpTarefaData(k,p,calc);
     if(r.aplicavel){const f=_plTarefaFeita(p,k);push(k,l,ic,r.iso,f.feito,f.data);}
   });
@@ -52862,7 +52916,7 @@ function _plObrasRenderLista(){
       <th style="text-align:right">Status</th>
     </tr></thead>
     <tbody>
-    ${rows.map(({p,concl,atrasado,atrasoPrazo,etapasAtr,et,prazoIso})=>{
+    ${rows.map(({p,concl,atrasado,atrasoPrazo,etapasAtr,et,prazoIso,soEmb})=>{
       const cid=(p.locCidade||'').toUpperCase(),uf=(p.locUf||'').toUpperCase();
       const loc=cid&&uf?`${cid}/${uf}`:(cid||uf||'');
       const aberto=_plObrasExpandidos.has(p.id);
@@ -52871,15 +52925,15 @@ function _plObrasRenderLista(){
       const diasAtraso=atrasoPrazo?Math.floor((new Date(hojeISO)-new Date(prazoIso))/86400000):0;
       const prazoInvalido=!!p.prazo&&!prazoIso;
       const _st=(cor,t,tit)=>`<span style="color:#334155;font-weight:600;white-space:nowrap"${tit?` title="${tit}"`:''}>${_plDot(cor)}${t}</span>`;
-      const statusHtml=concl?_st('#22c55e','Concluída')
+      const statusHtml=concl?_st('#22c55e',soEmb?'Embalado':'Concluída')
         :prazoInvalido?_st('#f59e0b','Prazo inválido','Prazo gravado não bate com uma data válida — corrija com o ✏️')
         :atrasoPrazo?_st('#ef4444',`Atrasada ${diasAtraso} ${diasAtraso===1?'dia':'dias'}`)
         :etapasAtr?_st('#ef4444','Etapa atrasada','Prazo final ainda no prazo, mas tem etapa vencida sem baixa')
         :_st('#cbd5e1','Em andamento');
-      const verFormLink=concl?`<div><a href="#" onclick="verFormularioFinalizacao('${p.id}');return false;" style="font-size:.7rem;color:var(--brand);text-decoration:underline">Ver Formulário de Finalização</a></div>`:'';
+      const verFormLink=concl&&!soEmb?`<div><a href="#" onclick="verFormularioFinalizacao('${p.id}');return false;" style="font-size:.7rem;color:var(--brand);text-decoration:underline">Ver Formulário de Finalização</a></div>`:'';
       const prazoOrigTag=p.prazoOriginal&&p.prazoOriginal!==p.prazo?`<div title="Prazo original: ${fmtD(p.prazoOriginal)}" style="font-size:.68rem;color:var(--ink4);cursor:help">orig. ${fmtD(p.prazoOriginal)}</div>`:'';
       const editPrazoBtn=podeEditarPrazo?`<button onclick="abrirAlterarPrazoObra('${p.id}')" title="Alterar prazo de finalização" style="background:none;border:none;cursor:pointer;color:#1d4ed8;font-size:.85rem;padding:0;margin-left:4px;vertical-align:middle">✏️</button>`:'';
-      const sub=[/^venda$/i.test(String(p.tipo||'').trim())?'':p.tipo,p.responsavel,loc].filter(Boolean).map(esc).join(' · ');
+      const sub=[/^venda$/i.test(String(p.tipo||'').trim())?'':p.tipo,p.responsavel,loc,soEmb?'só embalagem':''].filter(Boolean).map(esc).join(' · ');
       // Próxima ação
       let proxHtml;
       if(concl)proxHtml='<span style="color:var(--ink4)">—</span>';
@@ -52905,7 +52959,7 @@ function _plObrasRenderLista(){
           const stTxt=t.st==='ok'?`feito${t.dataFeito?' em '+fmtD(t.dataFeito):''}`:t.st==='atrasado'?'ATRASADO':'pendente';
           return `<span title="${esc(t.label+' · '+fmtD(t.iso)+' · '+stTxt)}" style="width:11px;height:11px;border-radius:50%;background:${cor};display:inline-block;${t===et.proxima?'box-shadow:0 0 0 2px #fff,0 0 0 3.5px '+cor:''}"></span>`;
         }).join('')}<span style="font-size:.7rem;color:var(--ink4);margin-left:4px">${feitas}/${et.tarefas.length}</span></div>`;
-      }else if(concl)trilha='<span style="font-size:.72rem;color:#15803d">✔ finalizada</span>';
+      }else if(concl)trilha=`<span style="font-size:.72rem;color:#15803d">✔ ${soEmb?'embalado':'finalizada'}</span>`;
       // Painel expandido — as mesmas 10 colunas de antes, com os mesmos cliques
       let painel='';
       if(aberto){
@@ -52935,7 +52989,7 @@ function _plObrasRenderLista(){
             ['📍 Chegada do frete',_lpCell(_lpc.temFrete?_lpc.chegadaIso:null,'Pedido sem Frete')],
             ['🛠️ Início da instalação',_lpCell(_lpc.temInst?_lpc.chegadaIso:null,'Pedido sem Instalação')],
             ['🏁 Fim da instalação',_lpCell(_lpc.temInst?_lpc.prazoIso:null,'Pedido sem Instalação')]
-          ]:[['📄 Receber ART',_lpArtHtml]];
+          ].filter((x,i)=>!soEmb||i<2):[['📄 Receber ART',_lpArtHtml]];
         const _lpErro=_lpc.ok?'':_lpc.curto?'⚠️ Prazo curto demais pro frete + instalação — confira o prazo do pedido':'⚠️ '+_lpProblemasTexto(_lpc.problemas);
         const thp='padding:6px 10px;font-size:.66rem;text-transform:uppercase;color:var(--ink4);font-weight:700;white-space:nowrap';
         painel=`<tr class="pl-pipe-painel plx-painel"><td></td><td colspan="5">
@@ -52958,7 +53012,7 @@ function _plObrasRenderLista(){
           <div class="plx-v">${fmtD(p.prazo)||'—'}${editPrazoBtn}</div>${prazoOrigTag}
         </td>
         <td>${proxHtml}</td>
-        <td>${trilha}<div style="margin-top:8px">${_rcCelula(p,concl)}</div></td>
+        <td>${trilha}${soEmb?'':`<div style="margin-top:8px">${_rcCelula(p,concl)}</div>`}</td>
         <td style="text-align:right">
           <div class="plx-status">${statusHtml}</div>
           <div class="plx-acoes">${p.arq_os_url?`<a href="${String(p.arq_os_url).replace(/"/g,'&quot;')}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="Abrir a Ordem de Serviço (PDF) do pedido" style="${_acaoBtnSt('ver')};display:inline-block;text-decoration:none;border-radius:8px;padding:6px 11px;font-size:.74rem;font-weight:700;cursor:pointer;white-space:nowrap;margin-right:6px;vertical-align:middle">📄 Pedido (PDF)</a>`:`<span title="Este pedido não tem a Ordem de Serviço em PDF anexada" style="display:inline-block;margin-right:8px;font-size:.7rem;color:#94a3b8;white-space:nowrap;vertical-align:middle">sem PDF</span>`}<button onclick="_planAbrirMenuAcoes(this,'${p.id}',${concl})" title="Mais ações" class="plan-acoes-btn plan-menu-trigger">⋮</button></div>
@@ -53116,6 +53170,8 @@ function _planAbrirMenuAcoes(btn,pedidoId,concl){
   if(!concl&&_getUserCat().isAdm){
     itens.push({icone:'⚡',label:'Finalizar sem Formulário',fn:`finalizarObraSemFormulario('${pedidoId}')`});
   }
+  // pedido que está no Planejamento só pra embalar: sem diário, fornecedores nem Finalização de Obra
+  if(_plSoEmbala(pedidos.find(x=>x.id===pedidoId)))itens.splice(1);
   const menu=document.createElement('div');
   menu.className='plan-acoes-menu';
   menu.innerHTML=itens.map(it=>`<button onclick="_planFecharMenuAcoes();${it.fn}">${it.icone} ${it.label}</button>`).join('');
@@ -62089,12 +62145,20 @@ function _prospEtapaEfetiva(e){
   return(e.etapa&&chavesValidas.has(e.etapa))?e.etapa:etapas[0].key;
 }
 async function _prospSalvarEtapas(etapas){
+  const anterior=cfg.prospEtapas;
   cfg.prospEtapas=etapas;
   try{
     if(window._fbUpdateCfgField)await window._fbUpdateCfgField(['prospEtapas'],etapas);
     else if(window._fbSaveCfg)await window._fbSaveCfg(cfg);
     localStorage.setItem('gcore_cfg',JSON.stringify(cfg));
-  }catch(e){console.error('Erro ao salvar etapas da Prospecção:',e);toast('Erro ao salvar etapas: '+(e.message||e),'terr');}
+  }catch(e){
+    console.error('Erro ao salvar etapas da Prospecção:',e);
+    cfg.prospEtapas=anterior;
+    toast('⚠️ A alteração nas etapas NÃO foi salva — tente de novo. ('+(e.message||e)+')','terr');
+    try{if(typeof _prospRenderEtapasModal==='function')_prospRenderEtapasModal();}catch(_){}
+    try{if(typeof renderProspKanban==='function')renderProspKanban();}catch(_){}
+    throw e;
+  }
 }
 
 const REGIOES_BR=['Norte','Nordeste','Centro-Oeste','Sudeste','Sul'];
@@ -65595,13 +65659,25 @@ function _crmEtapaEfetiva(e){
   const chavesValidas=new Set(etapas.map(et=>et.key));
   return(e.etapa&&chavesValidas.has(e.etapa))?e.etapa:etapas[0].key;
 }
+// (2026-12-04) Se a gravação falhar, DESFAZ a mudança na tela e interrompe quem chamou.
+// Antes a etapa ficava na tela como se tivesse salvado e sumia no próximo recarregamento —
+// foi o que aconteceu com "REUNIÃO DE APRESENTAÇÃO" (criada quando o config estava recusando
+// gravações por passar de 1 MB).
 async function _crmSalvarEtapas(etapas){
+  const anterior=cfg.crmEtapas;
   cfg.crmEtapas=etapas;
   try{
     if(window._fbUpdateCfgField)await window._fbUpdateCfgField(['crmEtapas'],etapas);
     else if(window._fbSaveCfg)await window._fbSaveCfg(cfg);
     localStorage.setItem('gcore_cfg',JSON.stringify(cfg));
-  }catch(e){console.error('Erro ao salvar etapas do CRM:',e);toast('Erro ao salvar etapas: '+(e.message||e),'terr');}
+  }catch(e){
+    console.error('Erro ao salvar etapas do CRM:',e);
+    cfg.crmEtapas=anterior;
+    toast('⚠️ A alteração nas etapas NÃO foi salva — tente de novo. ('+(e.message||e)+')','terr');
+    try{_crmRenderEtapasModal();}catch(_){}
+    try{if(_crmTabAtiva==='kanban')_crmRenderFunilAtivo();}catch(_){}
+    throw e;
+  }
 }
 // Migração 1x pro novo funil (2026-09-09, build .15) — mesmo padrão de flag PERSISTIDO
 // (cfg.migCrmEtapasNovoFunilFeita) das outras migrações deste arquivo (ver
@@ -68363,9 +68439,11 @@ function _crmCardPropostaResumo(){
   if(d>0&&d/b>0.2)alertas.push(`Desconto de ${Math.round(d/b*100)}% sobre o Bruto — acima de 20%.`);
   const calc=Math.max(0,b-o-d);
   if(l>0&&Math.abs(l-calc)>1)alertas.push(`Líquido informado (${f(l)}) diferente da conta Bruto − Operacionais − Desconto (${f(calc)}).`);
+  let cmvH='';try{cmvH=_cmvLinhaHtml(crmEmpresas.find(x=>x.id===_crmCardAtualId),l);}catch(err){console.warn('cmv card',err);}
   box.innerHTML=`<div style="background:${alertas.length?'#fff7ed':'#f0fdfa'};border:1px solid ${alertas.length?'#fed7aa':'#99f6e4'};border-radius:10px;padding:10px 12px">
     <div style="font-size:.74rem;color:var(--ink3);line-height:1.6">${f(b)} <span style="color:var(--ink4)">bruto</span> − ${f(o)} <span style="color:var(--ink4)">operac.</span> − ${f(d)} <span style="color:var(--ink4)">desc.</span></div>
     <div style="font-size:1.05rem;font-weight:800;color:${l>0?'#0f766e':'#b45309'};margin-top:2px">= ${f(l)} <span style="font-size:.74rem;font-weight:700;color:var(--ink4)">líquido · ${pct}% do bruto</span></div>
+    ${cmvH}
     ${alertas.map(a=>`<div style="font-size:.72rem;font-weight:700;color:#c2410c;margin-top:6px">⚠️ ${a}</div>`).join('')}
   </div>`;
 }
@@ -70306,8 +70384,8 @@ function _crmOrcamentosHtml(orcNome){
     <table class="dash-table"><thead><tr><th>Negócio</th><th>Etapa</th><th>Responsável</th><th>Entrou em</th><th>Esperando há</th></tr></thead>
     <tbody>${[...d.filaOrc,...d.filaRev].length?[...d.filaOrc,...d.filaRev].map(c=>`<tr onclick="crmAbrirCard('${c.e.id}')" style="cursor:pointer"><td style="font-weight:600">${esc(c.e.nome||'—')}</td><td>${c.tipo==='orcamento'?'Orçamento':'Revisão'}</td><td>${esc(c.e.responsavel||'—')}</td><td>${_fmtDataHora(new Date(c.iniMs).toISOString())}</td><td>${_fmtDuracaoUtil(_msUteisEntre(c.iniMs,Date.now()))}</td></tr>`).join(''):'<tr><td colspan="5" style="text-align:center;color:#94a3b8;padding:14px">Nenhum orçamento na fila.</td></tr>'}</tbody></table></div></div>`;
   const ultHtml=`<div class="dash-card"><div class="dash-sec-title">🧾 Últimos concluídos${orcNome?' por '+esc(orcNome):''}</div><div style="overflow-x:auto;margin-top:8px">
-    <table class="dash-table"><thead><tr><th>Negócio</th><th>Tipo</th><th>Entrou</th><th>Saiu</th><th>Tempo</th><th>Foi para</th>${orcNome?'':'<th>Quem fez</th>'}<th>Proposta (líq.)</th></tr></thead>
-    <tbody>${d.ultimos.length?d.ultimos.map(c=>`<tr onclick="crmAbrirCard('${c.e.id}')" style="cursor:pointer"><td style="font-weight:600">${esc(c.e.nome||'—')}</td><td>${c.tipo==='orcamento'?'Orçamento':'Revisão'}</td><td>${_fmtDataHora(new Date(c.iniMs).toISOString())}</td><td>${_fmtDataHora(new Date(c.fimMs).toISOString())}</td><td style="font-weight:700">${_fmtDuracaoUtil(c.msUteis)}</td><td>${esc(c.destino)}</td>${orcNome?'':`<td>${esc(c.quem||'—')}</td>`}<td>${c.e.propostaValorLiquido?fmtR(c.e.propostaValorLiquido):'—'}</td></tr>`).join(''):'<tr><td colspan="8" style="text-align:center;color:#94a3b8;padding:14px">Nenhum orçamento concluído registrado ainda.</td></tr>'}</tbody></table></div>
+    <table class="dash-table"><thead><tr><th>Negócio</th><th>Tipo</th><th>Entrou</th><th>Saiu</th><th>Tempo</th><th>Foi para</th>${orcNome?_ORC_TH_PROD+_ORC_TH_OP:'<th>Quem fez</th><th>Proposta (líq.)</th>'}</tr></thead>
+    <tbody>${d.ultimos.length?d.ultimos.map(c=>`<tr onclick="crmAbrirCard('${c.e.id}')" style="cursor:pointer"><td style="font-weight:600">${esc(c.e.nome||'—')}</td><td>${c.tipo==='orcamento'?'Orçamento':'Revisão'}</td><td>${_fmtDataHora(new Date(c.iniMs).toISOString())}</td><td>${_fmtDataHora(new Date(c.fimMs).toISOString())}</td><td style="font-weight:700">${_fmtDuracaoUtil(c.msUteis)}</td><td>${esc(c.destino)}</td>${orcNome?(v=>v.b>0||v.l>0?_orcTdProd(v.l)+_orcTdOp(v.o):'<td>—</td><td>—</td>')(_orcValorDoCiclo(c)):`<td>${esc(c.quem||'—')}</td><td>${c.e.propostaValorLiquido?fmtR(c.e.propostaValorLiquido):'—'}</td>`}</tr>`).join(''):'<tr><td colspan="8" style="text-align:center;color:#94a3b8;padding:14px">Nenhum orçamento concluído registrado ainda.</td></tr>'}</tbody></table></div>
     <div style="font-size:.7rem;color:#94a3b8;margin-top:8px">${orcNome?'Tempo = da entrada do card em ORÇAMENTO até ele ir para REVISÃO DE ORÇAMENTO, contando só dias úteis. O tempo que o card fica na revisão não conta para o orçamentista.':'Tempo = da entrada na etapa ORÇAMENTO (ou REVISÃO DE ORÇAMENTO) até o card sair dela, contando só dias úteis. Baseado no histórico de mudança de etapa de cada card.'}</div></div>`;
   let valHtml='';
   if(orcNome){try{valHtml=_orcValorOrcadoHtml(d.orcC);}catch(err){console.error('valor orçado',err);}}
@@ -70326,6 +70404,22 @@ function _orcValorDoCiclo(c){
   const b=+e.propostaValorBruto||0,o=+e.propostaOperacionais||0;
   return{b,o,l:+e.propostaValorLiquido||Math.max(0,b-o)};
 }
+// ══ PRODUTO × OPERACIONAL SEPARADOS (2026-12-07, Clabonde: "deixar mais separado o que foi orçado que é operacional
+// do que é produto… o verdadeiro indicador dele é com base no valor líquido de produtos"). Em todo o Painel e
+// indicadores de Orçamentos: 📦 Produtos (líquido) = bruto − operacionais − desconto, em destaque; 🚚 Operacionais à
+// parte; o bruto é só referência. A nota da assertividade (que libera a comissão) não mudou.
+const _ORC_TH_PROD='<th style="background:#dcfce7;color:#166534">📦 Produtos (líquido)</th>',_ORC_TH_OP='<th style="background:#f1f5f9;color:#475569">🚚 Operacionais</th>';
+function _orcTdProd(v){return`<td style="white-space:nowrap;font-weight:800;color:#15803d;background:#f0fdf4">${fmtR(v)}</td>`;}
+function _orcTdOp(v){return`<td style="white-space:nowrap;color:#475569;background:#f8fafc">${fmtR(v)}</td>`;}
+function _orcBlocoProdOp(prod,op,rot,subP,subO){return`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px;margin-top:10px">
+  <div style="background:#f0fdf4;border:1.5px solid #86efac;border-radius:11px;padding:10px 14px;min-width:0"><div style="font-size:.72rem;font-weight:800;color:#166534">📦 Produtos (líquido)${rot?' · '+rot:''}</div><div style="font-size:1.5rem;font-weight:900;color:#15803d;white-space:nowrap">${fmtR(prod)}</div>${subP?`<div style="font-size:.7rem;color:#475569">${subP}</div>`:''}</div>
+  <div style="background:#f8fafc;border:1.5px solid #e2e8f0;border-radius:11px;padding:10px 14px;min-width:0"><div style="font-size:.72rem;font-weight:800;color:#475569">🚚 Operacionais${rot?' · '+rot:''}</div><div style="font-size:1.15rem;font-weight:800;color:#475569;white-space:nowrap">${fmtR(op)}</div>${subO?`<div style="font-size:.7rem;color:#64748b">${subO}</div>`:''}</div></div>`;}
+// Orçamento salvo no GCore: mesma divisão que vai pro card do CRM (_orc5EnviarParaCrm); o total é o que ficou salvo.
+function _orcDocProdOp(o){
+  const t=+(o&&o.totalCliente)||0;if(!o)return{p:0,o:0};if(o.tipo==='operacionais')return{p:0,o:t};
+  let op=0;try{op=+orc2Totais(o).opConta||0;}catch(err){console.error('produto x operacional',o.id,err);}
+  return{p:Math.max(0,t-op),o:op};
+}
 function _orcValorOrcadoHtml(ciclos){
   const agora=new Date(),meses=[];
   for(let i=5;i>=0;i--){const dt=new Date(agora.getFullYear(),agora.getMonth()-i,1);meses.push({y:dt.getFullYear(),m:dt.getMonth(),rot:MESES_PT[dt.getMonth()+1]+' '+dt.getFullYear(),porCard:{}});}
@@ -70333,15 +70427,12 @@ function _orcValorOrcadoHtml(ciclos){
     const ant=mm.porCard[c.e.id];if(!ant||ant.fimMs<c.fimMs)mm.porCard[c.e.id]={fimMs:c.fimMs,v:_orcValorDoCiclo(c)};});
   const linhas=meses.map(mm=>{const l=Object.values(mm.porCard);return{rot:mm.rot,qtd:l.length,semValor:l.filter(x=>!(x.v.b>0)).length,b:l.reduce((s,x)=>s+x.v.b,0),o:l.reduce((s,x)=>s+x.v.o,0),l:l.reduce((s,x)=>s+x.v.l,0)};}).reverse();
   const at=linhas[0];
-  const mini=(lbl,val,cor)=>`<div style="background:#f8fafc;border:1px solid var(--border-lt);border-radius:9px;padding:8px 12px;min-width:0"><div style="color:var(--ink4);font-size:.68rem">${lbl}</div><div style="font-weight:800;color:${cor||'var(--ink)'};font-size:1rem;white-space:nowrap">${val}</div></div>`;
   return`<div class="dash-card" style="margin-bottom:14px">
     <div class="dash-sec-title">💰 Valor orçado por mês</div>
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:10px">
-      ${mini(at.rot+' · Bruto',fmtR(at.b))}${mini('Operacionais',fmtR(at.o))}${mini('Líquido',fmtR(at.l),'#15803d')}${mini('Orçamentos entregues',String(at.qtd))}
-    </div>
-    <div style="overflow-x:auto;margin-top:12px"><table class="dash-table"><thead><tr><th>Mês</th><th>Orçamentos</th><th>Bruto</th><th>Operacionais</th><th>Líquido</th></tr></thead>
-    <tbody>${linhas.map(x=>`<tr><td style="font-weight:700;white-space:nowrap">${x.rot}</td><td style="white-space:nowrap">${x.qtd}${x.semValor?` <span style="color:#b45309;font-size:.7rem">(${x.semValor} sem valor no card)</span>`:''}</td><td style="white-space:nowrap">${fmtR(x.b)}</td><td style="white-space:nowrap">${fmtR(x.o)}</td><td style="white-space:nowrap;font-weight:800;color:#15803d">${fmtR(x.l)}</td></tr>`).join('')}</tbody></table></div>
-    <div style="font-size:.7rem;color:#94a3b8;margin-top:8px">Valores da proposta do card no momento em que o orçamento foi para a revisão, no mês em que o orçamentista entregou. Card orçado de novo no mesmo mês conta uma vez só, com o último valor.</div>
+    ${_orcBlocoProdOp(at.l,at.o,at.rot,`${at.qtd} ${_plural(at.qtd,'orçamento entregue','orçamentos entregues')}`,'Instalação, frete, elevação, ART…')}
+    <div style="overflow-x:auto;margin-top:12px"><table class="dash-table"><thead><tr><th>Mês</th><th>Orçamentos</th>${_ORC_TH_PROD}${_ORC_TH_OP}<th>Bruto</th></tr></thead>
+    <tbody>${linhas.map(x=>`<tr><td style="font-weight:700;white-space:nowrap">${x.rot}</td><td style="white-space:nowrap">${x.qtd}${x.semValor?` <span style="color:#b45309;font-size:.7rem">(${x.semValor} sem valor no card)</span>`:''}</td>${_orcTdProd(x.l)}${_orcTdOp(x.o)}<td style="white-space:nowrap;color:#94a3b8">${fmtR(x.b)}</td></tr>`).join('')}</tbody></table></div>
+    <div style="font-size:.7rem;color:#94a3b8;margin-top:8px">Produtos (líquido) = bruto menos operacionais e desconto. Valores da proposta do card no momento em que o orçamento foi para a revisão, no mês em que o orçamentista entregou. Card orçado de novo no mesmo mês conta uma vez só, com o último valor.</div>
   </div>`;
 }
 // ══ COBERTURA DE META (2026-09-24, a pedido do usuário) ══
@@ -71245,6 +71336,8 @@ function _crmxCss(){
   .crmx-chips{gap:5px;margin:0 0 8px}.crmx-chip{padding:3px 9px;font-size:.68rem;border-width:1px}.crmx-chip b{font-size:.72rem}
   .crmx-prevd{margin:0 0 10px}.crmx-prevd>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:.72rem;color:#475569;background:#f8fafc;border:1px solid #e2e8f0;border-radius:20px;padding:4px 12px;width:max-content;max-width:100%}
   .crmx-prevd>summary::-webkit-details-marker{display:none}.crmx-prevd[open]>summary{border-color:#bae6fd}.crmx-prevd .crmx-prev{margin-top:6px}
+  .crmx-resumo{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:flex-start;margin:0 0 10px}.crmx-resumo .crmx-prevd{margin:0;max-width:100%}
+  .crmx-aberto{display:inline-flex;align-items:center;gap:5px;font-size:.72rem;line-height:normal;color:#475569;background:#f8fafc;border:1px solid #e2e8f0;border-radius:20px;padding:4px 12px;white-space:nowrap}.crmx-aberto b{color:#0369a1}
   .crmx-bar-mini{display:inline-block;flex:0 0 70px;min-width:70px;height:6px}
   .crmx-fx.on{border-color:#0284c7;background:#e0f2fe}
   #crmx-drawer-row{margin-bottom:10px}
@@ -71390,7 +71483,13 @@ function _crmxRenderTopo(){
   const chipsVis=_CRMX_CHIPS.filter(([k])=>cont[k]||f.rapido===k);
   const temAlgo=chipsVis.length||extrasAtivos.length||f.rapido;
   const chips=temAlgo?`<div class="crmx-chips">${chipsVis.map(([k,ic,l])=>`<span class="crmx-chip ${f.rapido===k?'on':''}" onclick="crmxChip('${k}')" title="${l}">${ic} ${l} <b>${cont[k]||0}</b></span>`).join('')}${(extrasAtivos.length||f.rapido)?`<span class="crmx-chip" onclick="crmxLimpar()" style="border-style:dashed;color:#64748b" title="Limpar filtros">✕ Limpar${extrasAtivos.length?' ('+extrasAtivos.join(', ')+')':''}</span>`:''}</div>`:'';
-  const prev=_crmSituacaoFiltro==='aberto'?_crmxPrevisaoHtml(base):'';
+  // (2026-12-07, Clabonde) soma dos negócios em aberto no funil: mesmos cards e mesmo valor (líquido) das colunas,
+  // então segue os filtros da tela e sempre bate com a soma das etapas.
+  let prev='';
+  if(_crmSituacaoFiltro==='aberto'){
+    const ab=_crmxFiltrar(buscaTxt,false),vAb=ab.reduce((t,e)=>t+(e.propostaValorLiquido||0),0);
+    prev=`<div class="crmx-resumo"><span class="crmx-aberto" title="Soma do valor líquido de todas as etapas do funil, com os filtros da tela">💰 Em aberto no funil <b>${fmtR(vAb)}</b> · ${ab.length} ${_plural(ab.length,'oportunidade','oportunidades')}</span>${_crmxPrevisaoHtml(base)}</div>`;
+  }
   let faixa='';
   if(_crmFunilView==='lista'){
     const porEt={};const vis=_crmxFiltrar(buscaTxt,false);
@@ -75559,6 +75658,82 @@ async function orc8AplicarFator(k,f){
 function _orc8RotGrupo(o){const k=_orc8TipoDom(o);if(k)return _orc8RotTipo(k);const ps=o.produtos||[];if(ps.some(p=>p.tipo==='bk'))return'🍔 Tabela BK';if(ps.length)return'📚 Catálogo / avulso';return'🚚 Só serviço (instalação/frete)';}
 // ── 11) Painel ───────────────────────────────────────────────────────────────────────────────────
 function _orc8DuEntre(a,b){try{return _msUteisEntre(a,b)/3600000;}catch(e){return(b-a)/3600000;}}
+// ── 🗓️ Visão da semana (2026-12-07, Clabonde: "quero uma visão também por semana, o que foi feito na
+// semana anterior e o que tem pra fazer nesta semana"). SÓ LEITURA. Não depende do filtro de mês/ano.
+// Feito = card que saiu de ORÇAMENTO pra frente (revisão em diante) na semana, segunda a domingo. Voltar pra
+// etapa anterior não é orçamento feito. Mesmo card entregue 2x na semana conta 1x, com o último valor.
+// A fazer = fila de ORÇAMENTO agora, na mesma ordem da fila do menu (_crmFilaCmp). Prazo = 2 dias úteis;
+// "Atrasado" usa a mesma regra da avaliação (_orcavForaPrazo). Orçamento salvo no GCore sem card fica à parte,
+// sem somar, porque pode ser parte de um card já contado.
+function _orcSemPrazoIso(ms){
+  const d=new Date(ms);d.setHours(12,0,0,0);
+  while(!_isDiaUtil(_isoLocal(d)))d.setDate(d.getDate()+1);
+  let n=0;while(n<ORCAV_PRAZO_DU){d.setDate(d.getDate()+1);if(_isDiaUtil(_isoLocal(d)))n++;}
+  return _isoLocal(d);
+}
+function _orcSemDados(){
+  const agora=new Date(),seg=new Date(agora.getFullYear(),agora.getMonth(),agora.getDate()-((agora.getDay()+6)%7));
+  const mais=n=>new Date(seg.getFullYear(),seg.getMonth(),seg.getDate()+n);
+  const ini=+mais(-7),meio=+seg,fim=+mais(7);
+  const adm=_orcavIsAdm(),meu=adm?'':_orcavCanon((usuarioLogado&&usuarioLogado.nomeExibicao)||'');
+  const etapas=_crmEtapas(),iOrc=etapas.findIndex(x=>x.key==='orcamento');
+  const pos=l=>etapas.findIndex(x=>x.label===l);
+  const ent=_crmCiclosOrcamento().filter(c=>{
+    if(c.tipo!=='orcamento'||c.fimMs==null||c.fimMs<ini||c.fimMs>=fim)return false;
+    const p=pos(c.destino);if(p>=0&&p<=iOrc)return false;
+    return adm||(!!meu&&_orcavCanon(c.quem)===meu);
+  });
+  const unicos=(a,b)=>{const m={};ent.forEach(c=>{if(c.fimMs>=a&&c.fimMs<b&&(!m[c.e.id]||m[c.e.id].fimMs<c.fimMs))m[c.e.id]=c;});
+    return Object.values(m).sort((x,y)=>x.fimMs-y.fimMs).map(c=>{const v=_orcValorDoCiclo(c);return{c,v:v.l,o:v.o,tem:v.b>0||v.l>0};});};
+  const hoje=_isoLocal(agora);
+  const fila=_orc5Crm().filter(e=>e.etapa==='orcamento'&&!e.fechamento).sort((a,b)=>typeof _crmFilaCmp==='function'?_crmFilaCmp(a,b):_crmEtapaEntradaTs(a)-_crmEtapaEntradaTs(b)).map(e=>{
+    const t=_crmEtapaEntradaTs(e),prazo=t?_orcSemPrazoIso(t):'';
+    return{e,t,prazo,atrasado:!!t&&_orcavForaPrazo(_msUteisEntre(t,+agora)),hoje:!!prazo&&prazo<=hoje};});
+  const semCard=Object.values(orc2.salvos||{}).filter(o=>{if(!o||!o.tipo||(o.crm&&o.crm.id&&_orc5Card(o.crm.id)))return false;const t=Date.parse(o.dataSalvo||'');
+    return t>=ini&&t<meio&&(adm||(!!meu&&_orcavCanon(o.por)===meu));});
+  return{adm,passada:unicos(ini,meio),nesta:unicos(meio,fim),fila,semCard,
+    revisao:_orc5Crm().filter(e=>e.etapa==='revisao_orcamento'&&!e.fechamento).length,
+    rot:[[mais(-7),mais(-1)],[seg,mais(6)]].map(p=>p.map(d=>d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'})).join(' a '))};
+}
+function _orcSemanaHtml(){
+  if(!_orcavPodeVer())return'';
+  let D;try{D=_orcSemDados();}catch(err){console.error('visão da semana',err);return'<div class="dash-card" style="color:#dc2626">Erro ao calcular a visão da semana.</div>';}
+  const E=_orcxEsc,DS=['dom','seg','ter','qua','qui','sex','sáb'];
+  const dia=d=>DS[d.getDay()]+' '+d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
+  const neg=(e,x)=>`<td><b>${E(e.nome||'—')}</b><small>${E([e.responsavel,[e.sedeCidade,e.sedeUf].filter(Boolean).join('/'),e.job].filter(Boolean).join(' · '))}</small>${x||''}</td>`;
+  const num=(v,l,cor)=>`<div><b style="color:${cor||'#1a2b5e'}">${v}</b><span>${l}</span></div>`;
+  const P=D.passada,F=D.fila,soma=P.reduce((s,x)=>s+x.v,0),somaO=P.reduce((s,x)=>s+x.o,0),semV=P.filter(x=>!x.tem).length,atr=F.filter(x=>x.atrasado).length;
+  const linP=P.map(({c,v,o,tem})=>`<tr onclick="crmAbrirCard('${c.e.id}')">${neg(c.e,D.adm&&c.quem?`<small>Feito por ${E(c.quem)}</small>`:'')}<td class="r" data-sort="${c.fimMs}">${dia(new Date(c.fimMs))}</td><td class="r" data-sort="${v||0}" style="color:#15803d;font-weight:800">${tem?_orcxBRL(v):'—'}</td><td class="r" data-sort="${o||0}" style="color:#64748b">${tem?_orcxBRL(o):'—'}</td></tr>`).join('');
+  const linF=F.map((x,i)=>{const pz=x.prazo?dia(new Date(x.prazo+'T12:00:00')):'—';
+    const st=x.atrasado?`<span class="orcsem-st at">Atrasado</span>`:x.hoje?`<span class="orcsem-st hj">Entregar hoje</span>`:'';
+    const pr=typeof _crmOrcPrioAtiva==='function'&&_crmOrcPrioAtiva(x.e)?'<small style="color:#b91c1c;font-weight:800">🔴 Prioridade · voltou da revisão</small>':'';
+    return`<tr onclick="crmAbrirCard('${x.e.id}')"><td class="p">${i+1}º</td>${neg(x.e,pr)}<td class="r" data-sort="${x.t}">${x.t?dia(new Date(x.t)):'—'}</td><td class="r" data-sort="${x.prazo?Date.parse(x.prazo):0}">${pz}${st}</td></tr>`;}).join('');
+  return`<style>#sec-cat-ORCAMENTOS .orcsem{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:14px;margin-bottom:14px;align-items:start}
+  #sec-cat-ORCAMENTOS .orcsem>.dash-card{margin:0;min-width:0}
+  #sec-cat-ORCAMENTOS .orcsem-n{display:flex;flex-wrap:wrap;gap:6px 24px;margin:-4px 0 10px}
+  #sec-cat-ORCAMENTOS .orcsem-n b{display:block;font-size:1.3rem;line-height:1.2;white-space:nowrap}
+  #sec-cat-ORCAMENTOS .orcsem-n span{font-size:.7rem;color:#64748b}
+  #sec-cat-ORCAMENTOS .orcsem table{width:100%;border-collapse:collapse}
+  #sec-cat-ORCAMENTOS .orcsem tbody tr{cursor:pointer}
+  #sec-cat-ORCAMENTOS .orcsem tbody tr:hover{background:#f8fafc}
+  #sec-cat-ORCAMENTOS .orcsem td{vertical-align:top}
+  #sec-cat-ORCAMENTOS .orcsem td b{font-weight:700;overflow-wrap:anywhere}
+  #sec-cat-ORCAMENTOS .orcsem td small{display:block;color:#64748b;font-size:.7rem;margin-top:1px}
+  #sec-cat-ORCAMENTOS .orcsem td.p{color:#94a3b8;white-space:nowrap;width:1%}
+  #sec-cat-ORCAMENTOS .orcsem-st{display:block;font-size:.68rem;font-weight:800}
+  #sec-cat-ORCAMENTOS .orcsem-st.at{color:#b91c1c}#sec-cat-ORCAMENTOS .orcsem-st.hj{color:#b45309}
+  @media(max-width:600px){#sec-cat-ORCAMENTOS .orcsem td,#sec-cat-ORCAMENTOS .orcsem th{padding:8px 3px;font-size:.7rem}}</style>
+  <div class="crm-vp-sep">🗓️ Visão da semana</div>
+  <div class="orcsem">
+    <div class="dash-card"><div class="dash-sec-title">✅ Feito na semana passada · ${D.rot[0]}</div>
+      <div class="orcsem-n">${num(P.length,_plural(P.length,'orçamento entregue','orçamentos entregues'),'#166534')}${num(_orcxBRL(soma),'📦 produtos (líquido)'+(semV?` · ${semV} sem valor no card`:''),'#15803d')}${num(_orcxBRL(somaO),'🚚 operacionais','#64748b')}</div>
+      ${P.length?`<table class="orc2-res-tab"><thead><tr><th>Negócio</th><th class="r">Entregue</th><th class="r">Produtos (líq.)</th><th class="r">Operac.</th></tr></thead><tbody>${linP}</tbody></table>`:'<div class="orc2-vazio">Nenhum orçamento entregue na semana passada.</div>'}
+      ${D.semCard.length?`<div class="orcx-hint" style="margin-top:10px">Fora desta conta: ${D.semCard.length} ${_plural(D.semCard.length,'orçamento salvo','orçamentos salvos')} no GCore sem card no CRM (${(l=>`produtos ${_orcxBRL(l.reduce((s,x)=>s+x.p,0))} · operacionais ${_orcxBRL(l.reduce((s,x)=>s+x.o,0))}`)(D.semCard.map(_orcDocProdOp))}).</div>`:''}</div>
+    <div class="dash-card"><div class="dash-sec-title">📥 Para fazer nesta semana · ${D.rot[1]}</div>
+      <div class="orcsem-n">${num(F.length,'na fila para orçar')}${num(atr,_plural(atr,'atrasado','atrasados'),atr?'#b91c1c':'')}${num(D.nesta.length,_plural(D.nesta.length,'já entregue nesta semana','já entregues nesta semana'),'#166534')}${D.adm?num(D.revisao,'em revisão, para você avaliar'):''}</div>
+      ${F.length?`<table class="orc2-res-tab"><thead><tr><th></th><th>Negócio</th><th class="r">Chegou</th><th class="r">Prazo</th></tr></thead><tbody>${linF}</tbody></table>`:'<div class="orc2-vazio">Fila vazia. Nenhum orçamento para fazer agora.</div>'}</div>
+  </div>`;
+}
 function _orc8RenderPainel(c){
   // 2026-11-13 (pedido do Clabonde): 📊 Painel + 🎯 Indicadores do orçamentista viraram um menu só —
   // "📊 Painel e indicadores". Admin vê a visão geral + todos os orçamentistas; orçamentista vê só o dele.
@@ -75571,24 +75746,26 @@ function _orc8RenderPainel(c){
   const anos=[...new Set([new Date().getFullYear(),...todos.map(x=>{const d=new Date(x.dataSalvo);return isNaN(d)?null:d.getFullYear();}).filter(Boolean)])].sort((a,b)=>b-a);
   const L=todos.filter(x=>{const d=new Date(x.dataSalvo);if(isNaN(d))return false;if(String(d.getFullYear())!==anoF)return false;return!mesF||String(d.getMonth()+1)===mesF;});
   const st=o=>_orc8Status(o),gan=L.filter(o=>st(o)==='ganho'),per=L.filter(o=>st(o)==='perdido');
-  const soma=a=>a.reduce((s,o)=>s+(o.totalCliente||0),0);
+  const _po=new Map(L.map(o=>[o,_orcDocProdOp(o)])),po=o=>_po.get(o);
+  const soma=a=>a.reduce((s,o)=>s+po(o).p,0),somaOp=a=>a.reduce((s,o)=>s+po(o).o,0),comProd=L.filter(o=>po(o).p>0).length;
   const conv=(g,p)=>g+p?Math.round(g/(g+p)*100)+'%':'—';
   const tempos=L.map(o=>{const a=Date.parse(o.crm&&o.crm.filaDesde||''),b=Date.parse(o.criadoEm||'');return a&&b&&b>a?_orc8DuEntre(a,b):null;}).filter(v=>v!=null);
   const tMed=tempos.length?tempos.reduce((s,v)=>s+v,0)/tempos.length:null;
   let fila=0,filaVelho=0;try{_orc5Crm().filter(e=>!e.fechamento&&e.etapa==='orcamento'&&!_orc5OrcDoCard(e.id).length).forEach(e=>{fila++;const d=(Date.now()-_crmEtapaEntradaTs(e))/86400000;if(d>filaVelho)filaVelho=d;});}catch(e){}
-  const grupo=fn=>{const g={};L.forEach(o=>{const k=fn(o)||'—';const x=g[k]||(g[k]={n:0,v:0,g:0,p:0,vg:0});x.n++;x.v+=o.totalCliente||0;if(st(o)==='ganho'){x.g++;x.vg+=o.totalCliente||0;}if(st(o)==='perdido')x.p++;});return Object.entries(g).sort((a,b)=>b[1].v-a[1].v);};
-  const tabG=(tit,rows)=>`<div class="dash-card"><div class="dash-sec-title">${tit}</div>${rows.length?`<table class="orc2-res-tab" style="width:100%;border-collapse:collapse"><thead><tr><th></th><th class="r">Orçamentos</th><th class="r">Valor orçado</th><th class="r">Ganhos</th><th class="r">Perdidos</th><th class="r">Conversão</th><th class="r">Ticket médio</th></tr></thead><tbody>${rows.map(([k,x])=>`<tr><td>${_orcxEsc(k)}</td><td class="r">${x.n}</td><td class="r">${_orcxBRL(x.v)}</td><td class="r">${x.g} <small>(${_orcxBRL(x.vg)})</small></td><td class="r">${x.p}</td><td class="r"><b>${conv(x.g,x.p)}</b></td><td class="r">${_orcxBRL(x.n?x.v/x.n:0)}</td></tr>`).join('')}</tbody></table>`:'<div class="orc2-vazio">Sem orçamentos no período.</div>'}</div>`;
+  const grupo=fn=>{const g={};L.forEach(o=>{const k=fn(o)||'—';const x=g[k]||(g[k]={n:0,np:0,v:0,op:0,g:0,p:0,vg:0});const w=po(o);x.n++;if(w.p>0)x.np++;x.v+=w.p;x.op+=w.o;if(st(o)==='ganho'){x.g++;x.vg+=w.p;}if(st(o)==='perdido')x.p++;});return Object.entries(g).sort((a,b)=>b[1].v-a[1].v||b[1].op-a[1].op);};
+  const tabG=(tit,rows)=>`<div class="dash-card"><div class="dash-sec-title">${tit}</div>${rows.length?`<table class="orc2-res-tab" style="width:100%;border-collapse:collapse"><thead><tr><th></th><th class="r">Orçamentos</th><th class="r" style="background:#dcfce7;color:#166534">📦 Produtos (líquido)</th><th class="r" style="background:#f1f5f9;color:#475569">🚚 Operacionais</th><th class="r">Ganhos (produtos)</th><th class="r">Perdidos</th><th class="r">Conversão</th><th class="r">Ticket médio (produtos)</th></tr></thead><tbody>${rows.map(([k,x])=>`<tr><td>${_orcxEsc(k)}</td><td class="r">${x.n}</td><td class="r" style="background:#f0fdf4;color:#15803d;font-weight:800">${_orcxBRL(x.v)}</td><td class="r" style="background:#f8fafc;color:#475569">${_orcxBRL(x.op)}</td><td class="r">${x.g} <small>(${_orcxBRL(x.vg)})</small></td><td class="r">${x.p}</td><td class="r"><b>${conv(x.g,x.p)}</b></td><td class="r">${x.np?_orcxBRL(x.v/x.np):'—'}</td></tr>`).join('')}</tbody></table>`:'<div class="orc2-vazio">Sem orçamentos no período.</div>'}</div>`;
   const vend=o=>{const e=o.crm&&o.crm.id?_orc5Card(o.crm.id):null;return(e&&e.responsavel)||'Sem card no CRM';};
   const mot={};per.forEach(o=>{const e=_orc5Card(o.crm.id);const m=(e&&e.fechamento&&e.fechamento.motivo)||'Sem motivo';mot[m]=(mot[m]||0)+1;});
   const R=_orc8Realizado(),S=_orc8Sugestoes(R),fatAtivos=Object.entries((orc8.cfg&&orc8.cfg.fatores)||{});
   const k=(l,v,s,cor)=>`<div class="orc8-kpi"><small>${l}</small><b style="color:${cor||'#1a2b5e'}">${v}</b>${s?`<i>${s}</i>`:''}</div>`;
   c.innerHTML=`${_orc2HtmlSubAbas()}<div class="orc2-top"><h3>📊 Painel e indicadores</h3></div>
+  ${_orcSemanaHtml()}
   <div class="dash-card" style="padding:12px 14px"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
     <select id="orcx-fil-mes" class="fc" style="width:auto" onchange="orc2Filtro('mes',this.value)"><option value="">Todos os meses</option>${_MESX_MESES_ORCX().map((m,i)=>`<option value="${i+1}" ${mesF===String(i+1)?'selected':''}>${m}</option>`).join('')}</select>
     <select id="orcx-fil-ano" class="fc" style="width:auto" onchange="orc2Filtro('ano',this.value)">${anos.map(a=>`<option ${String(a)===anoF?'selected':''}>${a}</option>`).join('')}</select>
-    <span class="orcx-hint" style="margin:0">O mês e o ano valem pra tela inteira.</span></div></div>
-  ${_admPi?`<div class="crm-vp-sep">🏢 Visão geral dos orçamentos</div><div class="orcx-hint" style="margin:-4px 0 10px">Período pela data em que o orçamento foi feito no GCore. Ganho/perdido vem do card do CRM.</div>
-  <div class="orc8-kpis">${k('Orçamentos feitos',L.length)}${k('Valor orçado',_orcxBRL(soma(L)))}${k('Ticket médio',_orcxBRL(L.length?soma(L)/L.length:0))}${k('Ganhos',gan.length,_orcxBRL(soma(gan)),'#166534')}${k('Perdidos',per.length,_orcxBRL(soma(per)),'#b91c1c')}${k('Conversão',conv(gan.length,per.length),'ganhos ÷ (ganhos + perdidos)')}</div>
+    <span class="orcx-hint" style="margin:0">O mês e o ano valem para os números abaixo.</span></div></div>
+  ${_admPi?`<div class="crm-vp-sep">🏢 Visão geral dos orçamentos</div><div class="orcx-hint" style="margin:-4px 0 10px">Período pela data em que o orçamento foi feito no GCore. Ganho/perdido vem do card do CRM. Produtos (líquido) = total sem os operacionais e já com o desconto.</div>
+  <div class="orc8-kpis">${k('Orçamentos feitos',L.length)}${k('📦 Produtos (líquido)',_orcxBRL(soma(L)),'ticket médio '+_orcxBRL(comProd?soma(L)/comProd:0),'#15803d')}${k('🚚 Operacionais',_orcxBRL(somaOp(L)),'instalação, frete, elevação, ART…','#64748b')}${k('Ganhos',gan.length,_orcxBRL(soma(gan))+' em produtos','#166534')}${k('Perdidos',per.length,_orcxBRL(soma(per))+' em produtos','#b91c1c')}${k('Conversão',conv(gan.length,per.length),'ganhos ÷ (ganhos + perdidos)')}</div>
   ${tabG('📦 Por tipo de produto',grupo(_orc8RotGrupo))}
   ${tabG('👤 Por vendedor (responsável do card)',grupo(vend))}
   <div class="dash-card"><div class="dash-sec-title">⚖️ Orçado × realizado (obras ganhas, todos os períodos)</div>
@@ -77375,7 +77552,7 @@ function _crmAbrirChecklistOrc(e,etapaKey,modo){
   modal.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:10050;display:flex;align-items:center;justify-content:center;padding:20px';
   _dynModalSemFechaClique(modal);
   const cidade=[e.sedeCidade,e.sedeUf].filter(Boolean).join('/');
-  modal.innerHTML=`<style>#crm-ck-modal>div>*{flex-shrink:0}#crm-ck-modal #crm-ck-itens-area{flex:1 1 auto;min-height:0}#crm-ck-modal #crm-ck-lista{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}#crm-ck-modal #crm-ck-lista>*{flex-shrink:0}</style><div style="background:#fff;border-radius:14px;padding:20px 22px;max-width:620px;width:100%;max-height:90vh;display:flex;flex-direction:column;overflow:hidden">
+  modal.innerHTML=`<style>#crm-ck-modal>div>*{flex-shrink:0}#crm-ck-modal #crm-ck-itens-area{flex:1 1 auto;min-height:0}#crm-ck-modal #crm-ck-lista{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}#crm-ck-modal #crm-ck-lista>*{flex-shrink:0}@media(max-width:760px),(max-height:820px){#crm-ck-modal>div{overflow-y:auto!important}#crm-ck-modal #crm-ck-itens-area,#crm-ck-modal #crm-ck-lista{flex:0 0 auto;overflow:visible!important}}</style><div style="background:#fff;border-radius:14px;padding:20px 22px;max-width:620px;width:100%;max-height:90vh;display:flex;flex-direction:column;overflow:hidden">
     <div style="font-size:1rem;font-weight:800;color:#101B3D">📋 O que orçar — ${_crmCkEsc(e.nome||'')}</div>
     <div style="font-size:.76rem;color:#64748b;margin:4px 0 12px">Adicione cada produto com as medidas. Pode repetir o mesmo produto com medidas diferentes.${cidade?' Cidade da obra: <b>'+_crmCkEsc(cidade)+'</b> (do card).':''}</div>
     <label id="crm-ck-cad-box" style="display:flex;gap:10px;align-items:flex-start;border:1.5px solid ${_crmCkCaderno(e)?'#2563eb':'#e2e8f0'};background:${_crmCkCaderno(e)?'#eff6ff':'#fff'};border-radius:10px;padding:10px 12px;cursor:pointer;margin-bottom:10px">
@@ -78402,6 +78579,50 @@ function _orcavItensResumoTxt(l){
 // (planilha, PDF de fora) ou PDF que não deu pra ler → preencher Bruto (obrigatório), Operacionais e Desconto.
 // Grava no Histórico de propostas como "Aprovado" (mesmo padrão do chip ✅ Aprovado) e atualiza os valores do card.
 // Cancelar = nada é salvo e o card não se move.
+// ── CMV DA PROPOSTA (2026-12-07, Clabonde) ──
+// Na aprovação do orçamento o gestor informa o CMV (%) e o sistema grava o custo para produzir = líquido × CMV.
+// e.cmvAprov={pct,custo,liquido,em,por,propId}. Todos veem nos valores do card; só administrador informa ou corrige.
+// O registro guarda o líquido sobre o qual o CMV foi informado: se a proposta mudar depois, o custo NÃO é recalculado
+// sozinho (a tela diz sobre qual líquido ele vale). Base do futuro CMV médio por vendedor.
+function _cmvNum(t){const x=String(t==null?'':t).replace(/[%\s]/g,'').replace(',','.');if(!/^\d+(\.\d+)?$/.test(x))return null;const n=Math.round(parseFloat(x)*100)/100;return n>0&&n<100?n:null;}
+function _cmvPctTxt(n){return(Number(n)||0).toLocaleString('pt-BR',{maximumFractionDigits:2})+'%';}
+function _cmvRegistro(pct,liq,por,em,propId){return{pct,custo:Math.round(liq*pct)/100,liquido:Math.round(liq*100)/100,em,por,propId:propId||''};}
+function _cmvPrevia(pct,liq){return pct==null?'<span style="color:#94a3b8">O custo aparece aqui</span>':'Custo para produzir: <b style="color:#101B3D;white-space:nowrap">R$ '+_fmtValorPdf(_cmvRegistro(pct,liq).custo)+'</b>';}
+function _cmvLinhaHtml(e,liq){
+  if(!e)return'';
+  const c=e.cmvAprov,adm=_orcavIsAdm(),i=_orcavIdx('revisao_orcamento'),passou=i>=0&&_orcavIdx(e.etapa)>i;
+  const bt=t=>adm&&liq>0?`<button type="button" onclick="_cmvEditar('${e.id}')" style="background:none;border:none;padding:0;margin-left:8px;font-size:.7rem;font-weight:700;color:#3730a3;text-decoration:underline;cursor:pointer;font-family:inherit;white-space:nowrap">${t}</button>`:'';
+  if(!c||!(c.pct>0))return adm&&passou&&liq>0?`<div id="crm-card-cmv" style="font-size:.72rem;color:var(--ink4);margin-top:4px">CMV não informado${bt('informar')}</div>`:'';
+  const mudou=Math.abs((Number(c.liquido)||0)-liq)>0.01;
+  return`<div id="crm-card-cmv" title="Informado por ${_orcavEsc(c.por||'—')} em ${_fmtDataHora(c.em)}" style="font-size:.74rem;color:var(--ink3);margin-top:4px"><span style="white-space:nowrap">CMV <b>${_cmvPctTxt(c.pct)}</b></span> · <span style="white-space:nowrap">custo para produzir <b>R$ ${_fmtValorPdf(c.custo)}</b></span>${bt('corrigir')}${mudou?`<div style="font-size:.7rem;color:#b45309;margin-top:2px">Informado sobre o líquido de <span style="white-space:nowrap">R$ ${_fmtValorPdf(c.liquido)}</span> — o valor da proposta mudou depois.</div>`:''}</div>`;
+}
+function _cmvEditar(id){
+  if(!_orcavIsAdm()){toast('Só administrador informa o CMV','terr');return;}
+  const e=crmEmpresas.find(x=>x.id===id);if(!e)return;
+  const liq=Number(e.propostaValorLiquido)||0;if(!(liq>0)){toast('A proposta não tem valor líquido','terr');return;}
+  const old=document.getElementById('cmv-modal');if(old)old.remove();
+  const m=document.createElement('div');m.id='cmv-modal';m.style.cssText='position:fixed;inset:0;background:rgba(15,23,42,.6);z-index:10070;display:flex;align-items:center;justify-content:center;padding:16px';
+  m.innerHTML=`<div style="background:#fff;border-radius:14px;padding:20px 22px;width:400px;max-width:96vw;box-sizing:border-box;box-shadow:0 10px 40px rgba(0,0,0,.3)">
+    <label for="cmv-in" style="font-size:1rem;font-weight:800;color:#101B3D">Qual é o CMV desta proposta?</label>
+    <div style="font-size:.76rem;color:#64748b;margin:4px 0 12px">${_orcavEsc(e.nome||'')}<br>Líquido atual: <b style="white-space:nowrap">R$ ${_fmtValorPdf(liq)}</b></div>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap"><input id="cmv-in" class="no-upper" inputmode="decimal" autocomplete="off" placeholder="Ex.: 33" value="${e.cmvAprov&&e.cmvAprov.pct?String(e.cmvAprov.pct).replace('.',','):''}" style="width:96px;box-sizing:border-box;border:1.5px solid #e5e7eb;border-radius:8px;padding:8px 10px;font-size:.86rem;font-weight:800;font-family:inherit"><b style="color:#334155">%</b></span><span id="cmv-prev" style="font-size:.82rem;color:#334155"></span></div>
+    <div id="cmv-err" style="font-size:.76rem;color:#dc2626;margin-top:8px;min-height:1em"></div>
+    <div style="display:flex;gap:8px;margin-top:8px"><button type="button" id="cmv-nao" class="dash-btn-conf" style="background:#94a3b8;flex:1">Cancelar</button><button type="button" id="cmv-ok" class="dash-btn-conf" style="background:#101B3D;flex:2">Salvar CMV</button></div></div>`;
+  document.body.appendChild(m);
+  const $=k=>m.querySelector('#'+k),prev=()=>{$('cmv-prev').innerHTML=_cmvPrevia(_cmvNum($('cmv-in').value),liq);};
+  prev();$('cmv-in').addEventListener('input',prev);$('cmv-in').addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();$('cmv-ok').click();}});$('cmv-nao').onclick=()=>m.remove();setTimeout(()=>{try{$('cmv-in').select();}catch(x){}},30);
+  $('cmv-ok').onclick=async()=>{
+    const pct=_cmvNum($('cmv-in').value);if(pct==null){$('cmv-err').textContent='Informe o CMV em % (maior que 0 e menor que 100).';return;}
+    const x=crmEmpresas.find(y=>y.id===id);if(!x){m.remove();return;}
+    if(Math.abs((Number(x.propostaValorLiquido)||0)-liq)>0.01){m.remove();toast('O valor da proposta mudou agora há pouco — confira e informe o CMV de novo','twar');_cmvEditar(id);return;}
+    const ag=new Date().toISOString(),por=(usuarioLogado&&usuarioLogado.nomeExibicao)||'—',ant=x.cmvAprov||null,novo=_cmvRegistro(pct,liq,por,ag,ant&&ant.propId);
+    const tl={id:'pcm_'+Date.now()+'_'+Math.random().toString(36).slice(2,7),texto:(ant?'✏️ CMV corrigido: '+_cmvPctTxt(ant.pct)+' (custo R$ '+_fmtValorPdf(ant.custo)+') → ':'CMV informado: ')+_cmvPctTxt(pct)+' (custo R$ '+_fmtValorPdf(novo.custo)+')',autor:por,em:ag,sistema:true};
+    $('cmv-ok').disabled=true;$('cmv-nao').disabled=true;$('cmv-ok').textContent='Salvando…';
+    x.cmvAprov=novo;if(!x.timeline)x.timeline=[];x.timeline.push(tl);
+    try{await _crmSalvarEmpresaObj(x);}catch(err){x.cmvAprov=ant;x.timeline=x.timeline.filter(t=>t!==tl);$('cmv-ok').disabled=false;$('cmv-nao').disabled=false;$('cmv-ok').textContent='Salvar CMV';$('cmv-err').textContent='Não consegui salvar — tente de novo.';return;}
+    m.remove();toast('CMV salvo','tok');try{if(_crmCardAtualId===id)_crmRenderCard(x);}catch(err){}
+  };
+}
 function _orcavPedirPropostaAprovada(e){
   return new Promise(resolve=>{
     const esc=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
@@ -78412,7 +78633,7 @@ function _orcavPedirPropostaAprovada(e){
     const inp='width:100%;box-sizing:border-box;border:1.5px solid #e5e7eb;border-radius:8px;padding:8px 10px;font-size:.86rem;font-family:inherit';
     m.innerHTML=`<div style="background:#fff;border-radius:14px;padding:20px 22px;width:520px;max-width:96vw;max-height:92vh;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.3)">
       <div style="font-size:1rem;font-weight:800;color:#101B3D">📎 Anexe a proposta aprovada</div>
-      <div style="font-size:.76rem;color:#64748b;margin:4px 0 12px">${esc(e.nome||'')}<br>O card só vai para <b>ORÇAMENTO APROVADO</b> com a proposta que você aprovou anexada. PDF gerado pelo GCore: é só anexar — os valores são lidos sozinhos. Outro arquivo: preencha os valores.</div>
+      <div style="font-size:.76rem;color:#64748b;margin:4px 0 12px">${esc(e.nome||'')}<br>O card só vai para <b>ORÇAMENTO APROVADO</b> com a proposta que você aprovou anexada. PDF gerado pelo GCore: os valores são lidos sozinhos. Outro arquivo: preencha os valores. Depois, informe o CMV.</div>
       <label style="display:flex;align-items:center;justify-content:center;gap:8px;border:2px dashed #cbd5e1;border-radius:10px;padding:14px;background:#f8fafc;cursor:pointer;font-size:.82rem;font-weight:800;color:#1a2b5e">
         <span id="opa-arq">📄 Escolher a proposta aprovada</span>
         <input type="file" id="opa-file" accept=".pdf,.xlsx,.xls,.csv,.doc,.docx,image/*" style="display:none">
@@ -78425,6 +78646,13 @@ function _orcavPedirPropostaAprovada(e){
           <div><label style="font-size:.72rem;font-weight:700;color:#334155">Desconto (R$)</label><input id="opa-desc" class="no-upper" inputmode="decimal" style="${inp}"></div>
           <div><label style="font-size:.72rem;font-weight:700;color:#334155">Valor Líquido (R$) — calculado</label><div id="opa-liq" style="${inp};background:#ecfdf5;color:#065f46;font-weight:800;border-color:#a7f3d0">0,00</div></div>
         </div>
+        <div id="opa-cmv-box" style="display:none;margin-top:12px;border-top:1px solid #e2e8f0;padding-top:12px">
+          <label for="opa-cmv" style="font-size:.82rem;font-weight:800;color:#101B3D">Qual é o CMV desta proposta? *</label>
+          <div style="display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap">
+            <span style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap"><input id="opa-cmv" class="no-upper" inputmode="decimal" autocomplete="off" placeholder="Ex.: 33" style="${inp};width:96px;font-weight:800"><b style="color:#334155">%</b></span>
+            <span id="opa-cmv-custo" style="font-size:.82rem;color:#334155"></span>
+          </div>
+        </div>
       </div>
       <div id="opa-err" style="font-size:.76rem;color:#dc2626;margin-top:8px;min-height:1em"></div>
       <div style="display:flex;gap:8px;margin-top:8px">
@@ -78434,8 +78662,9 @@ function _orcavPedirPropostaAprovada(e){
     document.body.appendChild(m);
     const $=id=>m.querySelector('#'+id);
     let arq=null,upl=null,confiavel=false,lendo=false;
-    const liq=()=>{const b=moneyToNum($('opa-bruto').value),o=moneyToNum($('opa-op').value),d=moneyToNum($('opa-desc').value);const l=Math.max(0,b-o-d);$('opa-liq').textContent=fmt(l);return{b,o,d,l};};
-    ['opa-bruto','opa-op','opa-desc'].forEach(id=>$(id).addEventListener('input',liq));
+    const liq=()=>{const b=moneyToNum($('opa-bruto').value),o=moneyToNum($('opa-op').value),d=moneyToNum($('opa-desc').value);const l=Math.max(0,b-o-d);$('opa-liq').textContent=fmt(l);
+      const temCmv=l>0.005,cmv=_cmvNum($('opa-cmv').value);$('opa-cmv-box').style.display=temCmv?'':'none';$('opa-cmv-custo').innerHTML=_cmvPrevia(cmv,l);return{b,o,d,l,temCmv,cmv};};
+    ['opa-bruto','opa-op','opa-desc','opa-cmv'].forEach(id=>$(id).addEventListener('input',()=>{$('opa-err').textContent='';liq();}));
     const fim=v=>{m.remove();resolve(v);};
     $('opa-file').addEventListener('change',async ev=>{
       const f=ev.target.files&&ev.target.files[0];ev.target.value='';if(!f||lendo)return;
@@ -78450,7 +78679,7 @@ function _orcavPedirPropostaAprovada(e){
       $('opa-vals').style.display='';liq();
       $('opa-status').innerHTML=confiavel?'<span style="color:#15803d;font-weight:800">✅ Valores lidos automaticamente da proposta.</span>'
         :'<span style="color:#b45309;font-weight:800">✍️ Não é o PDF gerado pelo sistema — preencha os valores da proposta aprovada.</span>';
-      if(!confiavel)setTimeout(()=>{try{$('opa-bruto').focus();}catch(x){}},30);
+      setTimeout(()=>{try{$(confiavel?'opa-cmv':'opa-bruto').focus();}catch(x){}},30);
       lendo=false;bt.disabled=false;bt.textContent='✅ Anexar e aprovar';
     });
     m.addEventListener('click',async ev=>{
@@ -78461,24 +78690,31 @@ function _orcavPedirPropostaAprovada(e){
       const v=liq();
       if(!(v.b>0)){$('opa-err').textContent='Preencha o Valor Bruto da proposta aprovada.';$('opa-bruto').focus();return;}
       if(v.o+v.d>v.b){$('opa-err').textContent='Operacionais + desconto não podem passar do bruto.';return;}
+      if(v.temCmv&&v.cmv==null){$('opa-err').textContent='Informe o CMV da proposta em % (maior que 0 e menor que 100).';$('opa-cmv').focus();return;}
+      // trava os campos: o que está na tela agora é exatamente o que vai ser salvo
+      ['opa-bruto','opa-op','opa-desc','opa-cmv'].forEach(id=>{$(id).disabled=true;});
+      const destrava=()=>['opa-bruto','opa-op','opa-desc','opa-cmv'].forEach(id=>{$(id).disabled=false;});
       b.disabled=true;b.textContent='⏳ Enviando a proposta…';lendo=true;
       const url=await upl;
-      if(!url){lendo=false;b.disabled=false;b.textContent='✅ Anexar e aprovar';$('opa-err').textContent='Não consegui enviar o arquivo — tente de novo. Nada foi salvo e o card não se moveu.';return;}
+      if(!url){destrava();lendo=false;b.disabled=false;b.textContent='✅ Anexar e aprovar';$('opa-err').textContent='Não consegui enviar o arquivo — tente de novo. Nada foi salvo e o card não se moveu.';return;}
       const agora=new Date().toISOString(),por=(usuarioLogado&&usuarioLogado.nomeExibicao)||'—';
       const item={id:'ppz_'+Date.now()+'_'+Math.random().toString(36).slice(2,7),arquivoNome:arq.name,arquivoUrl:url,anexadoEm:agora,anexadoPor:por,
         valorBruto:v.b,valorOperacionais:v.o,valorDesconto:v.d,valorLiquido:v.l,confiavel,motivoAtualizacao:'Aprovado',aprovada:true};
-      const antes={h:(e.propostaHistorico||[]).slice(),b:e.propostaValorBruto,o:e.propostaOperacionais,d:e.propostaDesconto,l:e.propostaValorLiquido,n:e.propostaArquivoNome,u:e.propostaArquivoUrl,a:e.propostaAtualizadoEm,t:(e.timeline||[]).length};
+      const cmvReg=v.temCmv?_cmvRegistro(v.cmv,v.l,por,agora,item.id):null;
+      if(cmvReg){item.cmvPct=cmvReg.pct;item.cmvCusto=cmvReg.custo;}
+      const antes={h:(e.propostaHistorico||[]).slice(),b:e.propostaValorBruto,o:e.propostaOperacionais,d:e.propostaDesconto,l:e.propostaValorLiquido,n:e.propostaArquivoNome,u:e.propostaArquivoUrl,a:e.propostaAtualizadoEm,c:e.cmvAprov||null,t:(e.timeline||[]).length};
+      e.cmvAprov=cmvReg;
       if(!e.propostaHistorico)e.propostaHistorico=[];
       e.propostaHistorico.push(item);
       e.propostaValorBruto=v.b;e.propostaOperacionais=v.o;e.propostaDesconto=v.d;e.propostaValorLiquido=v.l;
       e.propostaArquivoNome=arq.name;e.propostaArquivoUrl=url;e.propostaAtualizadoEm=agora;
       if(!e.timeline)e.timeline=[];
-      e.timeline.push({id:'pcm_'+Date.now()+'_'+Math.random().toString(36).slice(2,7),texto:'✅ Proposta aprovada anexada: '+arq.name+' (Bruto R$ '+fmt(v.b)+(v.o?', Operacionais R$ '+fmt(v.o):'')+(v.d?', Desconto R$ '+fmt(v.d):'')+', Líquido R$ '+fmt(v.l)+(confiavel?' — lidos do PDF':' — preenchidos por '+por)+')',autor:por,em:agora,sistema:true});
+      e.timeline.push({id:'pcm_'+Date.now()+'_'+Math.random().toString(36).slice(2,7),texto:'✅ Proposta aprovada anexada: '+arq.name+' (Bruto R$ '+fmt(v.b)+(v.o?', Operacionais R$ '+fmt(v.o):'')+(v.d?', Desconto R$ '+fmt(v.d):'')+', Líquido R$ '+fmt(v.l)+(confiavel?' — lidos do PDF':' — preenchidos por '+por)+')'+(cmvReg?' · CMV '+_cmvPctTxt(cmvReg.pct)+' (custo R$ '+fmt(cmvReg.custo)+')':''),autor:por,em:agora,sistema:true});
       e.atualizadoEm=agora;
       try{await _crmSalvarEmpresaObj(e);}
       catch(err){console.error('proposta aprovada: salvar',err);
-        e.propostaHistorico=antes.h;e.propostaValorBruto=antes.b;e.propostaOperacionais=antes.o;e.propostaDesconto=antes.d;e.propostaValorLiquido=antes.l;e.propostaArquivoNome=antes.n;e.propostaArquivoUrl=antes.u;e.propostaAtualizadoEm=antes.a;e.timeline=e.timeline.slice(0,antes.t);
-        lendo=false;b.disabled=false;b.textContent='✅ Anexar e aprovar';$('opa-err').textContent='Não consegui salvar no card — tente de novo.';return;}
+        e.propostaHistorico=antes.h;e.propostaValorBruto=antes.b;e.propostaOperacionais=antes.o;e.propostaDesconto=antes.d;e.propostaValorLiquido=antes.l;e.propostaArquivoNome=antes.n;e.propostaArquivoUrl=antes.u;e.propostaAtualizadoEm=antes.a;e.cmvAprov=antes.c;e.timeline=e.timeline.slice(0,antes.t);
+        destrava();lendo=false;b.disabled=false;b.textContent='✅ Anexar e aprovar';$('opa-err').textContent='Não consegui salvar no card — tente de novo.';return;}
       try{if(_crmCardAtualId===e.id)_crmRenderCard(e);}catch(err){}
       fim(true);
     });
@@ -78680,10 +78916,18 @@ function _orcavPainelHtml(orcNome){
       </div>
     </div>
   </div>`;
+  // Valor líquido de produtos dos orçamentos que contam na nota (card avaliado 2x no período: vale a última avaliação)
+  const valAval=x=>_orcValorDoCiclo({e:x.e,fimMs:Date.parse(x.a.fimEm||'')||x.t});
+  const ultAval={};r.contados.forEach(x=>{if(!ultAval[x.e.id]||ultAval[x.e.id].t<x.t)ultAval[x.e.id]=x;});
+  const vA={verde:0,amarelo:0,vermelho:0},tA={p:0,o:0};
+  Object.values(ultAval).forEach(x=>{const v=valAval(x);tA.p+=v.l;tA.o+=v.o;if(vA[x.a.resultado]!=null)vA[x.a.resultado]+=v.l;});
+  const prodAval=r.contados.length?`<div class="dash-card" style="margin-bottom:14px"><div class="dash-sec-title">📦 Valor dos orçamentos avaliados — ${per}</div>
+    ${_orcBlocoProdOp(tA.p,tA.o,'','Base da análise do orçamentista','Mostrados à parte')}
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:10px">${['verde','amarelo','vermelho'].map(k=>mini(ORCAV_RES[k].ic+' Produtos em orçamento '+ORCAV_RES[k].t.toLowerCase(),fmtR(vA[k])+(tA.p>0?` <span style="color:#64748b;font-size:.76rem">· ${Math.round(vA[k]/tA.p*100)}%</span>`:''))).join('')}</div></div>`:'';
   const totErr=Object.values(r.erros).reduce((s,v)=>s+v,0);
   const errHtml=totErr?`<div class="dash-card" style="min-width:0"><div class="dash-sec-title">🔎 Onde mais erra</div>
-    <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">${ORCAV_ERROS.filter(([k])=>r.erros[k]).sort((a,b)=>r.erros[b[0]]-r.erros[a[0]]).map(([k,t])=>{const pc=Math.round(r.erros[k]/totErr*100);
-      return`<div><div style="display:flex;justify-content:space-between;gap:8px;font-size:.76rem"><span style="color:#1e293b">${t}</span><b style="white-space:nowrap">${r.erros[k]} · ${pc}%</b></div><div style="height:8px;background:#f1f5f9;border-radius:999px;margin-top:3px"><div style="height:100%;width:${pc}%;background:#e91e63;border-radius:999px"></div></div></div>`;}).join('')}</div></div>`:'';
+    <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">${[['📦 Produtos',['item','medida','preco']],['🚚 Operacionais',['operacionais']],['Outros',['outro']]].map(([tg,ks])=>{const l=ORCAV_ERROS.filter(([k])=>ks.includes(k)&&r.erros[k]).sort((a,b)=>r.erros[b[0]]-r.erros[a[0]]);return l.length?`<div style="font-size:.7rem;font-weight:800;color:#64748b">${tg}</div>`+l.map(([k,t])=>{const pc=Math.round(r.erros[k]/totErr*100);
+      return`<div><div style="display:flex;justify-content:space-between;gap:8px;font-size:.76rem"><span style="color:#1e293b">${t}</span><b style="white-space:nowrap">${r.erros[k]} · ${pc}%</b></div><div style="height:8px;background:#f1f5f9;border-radius:999px;margin-top:3px"><div style="height:100%;width:${pc}%;background:${k==='operacionais'?'#94a3b8':'#e91e63'};border-radius:999px"></div></div></div>`;}).join(''):'';}).join('')}</div></div>`:'';
   let mesesHtml='';
   if(!m){
     const linhas=[];
@@ -78693,15 +78937,15 @@ function _orcavPainelHtml(orcNome){
     mesesHtml=`<div class="dash-card" style="min-width:0"><div class="dash-sec-title">📅 Mês a mês — ${y}</div><div style="overflow-x:auto;margin-top:8px"><table class="dash-table"><thead><tr><th>Mês</th><th>Contam na nota</th><th>Assertividade</th><th>Situação</th></tr></thead><tbody>${linhas.join('')||'<tr><td colspan="4" style="text-align:center;color:#94a3b8;padding:14px">Nenhuma avaliação neste ano.</td></tr>'}</tbody></table></div></div>`;
   }
   const lista=`<div class="dash-card" style="margin-bottom:14px"><div class="dash-sec-title">🧾 Orçamentos avaliados — ${per}</div><div style="overflow-x:auto;margin-top:8px">
-    <table class="dash-table"><thead><tr><th>Data</th><th>Negócio</th><th>Resultado</th><th>Nota</th><th>Prazo</th><th>Erro</th><th>Comentário</th><th>Avaliado por</th></tr></thead>
+    <table class="dash-table"><thead><tr><th>Data</th><th>Negócio</th>${_ORC_TH_PROD}<th>Resultado</th><th>Nota</th><th>Prazo</th><th>Erro</th><th>Comentário</th><th>Avaliado por</th></tr></thead>
     <tbody>${r.doPer.length?r.doPer.map(x=>{const a=x.a,rr=ORCAV_RES[a.resultado]||ORCAV_RES.nao_conta;
       const errs=(a.erros||[]).map(k=>(ORCAV_ERROS.find(z=>z[0]===k)||[k,k])[1]).join(', ');
       const prazo=a.msUteis==null?'—':((a.atrasado&&a.conta&&a.resultado!=='vermelho')?`<span style="color:#dc2626;font-weight:700;white-space:nowrap">⏰ ${_fmtDuracaoUtil(a.msUteis)}</span>`:`<span style="white-space:nowrap">${_fmtDuracaoUtil(a.msUteis)}</span>`);
-      return`<tr style="cursor:pointer" onclick="crmAbrirCard('${x.e.id}')"><td style="white-space:nowrap">${_fmtDataHora(a.em)}</td><td style="font-weight:600">${_orcavEsc(x.e.nome||'—')}</td><td style="white-space:nowrap;color:${rr.cor};font-weight:700">${rr.ic} ${rr.t}</td><td style="font-weight:800;white-space:nowrap">${a.nota==null?'<span style="color:#94a3b8;font-weight:600">não conta</span>':a.nota+'%'}</td><td>${prazo}</td><td>${_orcavEsc(errs||'—')}</td><td style="max-width:260px">${_orcavEsc(a.comentario||'—')}${_orcavEvidHtml(a.evidencias)}</td><td style="white-space:nowrap">${_orcavEsc(a.por||'—')}</td></tr>`;}).join(''):'<tr><td colspan="8" style="text-align:center;color:#94a3b8;padding:14px">Nenhum orçamento avaliado neste período.</td></tr>'}</tbody></table></div>
+      return`<tr style="cursor:pointer" onclick="crmAbrirCard('${x.e.id}')"><td style="white-space:nowrap">${_fmtDataHora(a.em)}</td><td style="font-weight:600">${_orcavEsc(x.e.nome||'—')}</td>${(v=>v.b>0||v.l>0?`<td data-sort="${v.l}" style="white-space:nowrap;background:#f0fdf4"><b style="color:#15803d">${fmtR(v.l)}</b>${v.o>0?`<div style="font-size:.68rem;color:#64748b">🚚 ${fmtR(v.o)}</div>`:''}</td>`:'<td>—</td>')(valAval(x))}<td style="white-space:nowrap;color:${rr.cor};font-weight:700">${rr.ic} ${rr.t}</td><td style="font-weight:800;white-space:nowrap">${a.nota==null?'<span style="color:#94a3b8;font-weight:600">não conta</span>':a.nota+'%'}</td><td>${prazo}</td><td>${_orcavEsc(errs||'—')}</td><td style="max-width:260px">${_orcavEsc(a.comentario||'—')}${_orcavEvidHtml(a.evidencias)}</td><td style="white-space:nowrap">${_orcavEsc(a.por||'—')}</td></tr>`;}).join(''):'<tr><td colspan="9" style="text-align:center;color:#94a3b8;padding:14px">Nenhum orçamento avaliado neste período.</td></tr>'}</tbody></table></div>
     <div style="font-size:.7rem;color:#94a3b8;margin-top:8px">🟢 vale 100%, 🟡 vale 50% e 🔴 vale 0%. Prazo: ${ORCAV_PRAZO_DU} dias úteis da entrada em ORÇAMENTO até a revisão. ${ORCAV_PRAZO_DU} dias úteis e algumas horas ainda está no prazo; só perde ${ORCAV_PEN_ATRASO} pontos quando completa o ${ORCAV_PRAZO_DU+1}º dia útil. Orçamento que levou 🔴 e volta para revisão certo não conta de novo; se vier fora de novo, conta mais um 0. Assertividade = média das notas do mês; ${ORCAV_META}% ou mais libera a comissão.</div></div>`;
   const meio=(errHtml||mesesHtml)?`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:14px;margin-bottom:14px">${mesesHtml}${errHtml}</div>`:'';
   let gp='';try{gp=_orcGanhoPerdidoHtml(orcNome,y,m,per);}catch(err){console.error('ganhos/perdidos',err);}
-  return topo+gp+meio+lista;
+  return topo+prodAval+gp+meio+lista;
 }
 // ══ ORÇAMENTOS GANHOS × PERDIDOS NO PERÍODO (2026-11-12, pedido do Guilherme) ══════════════════════
 // "Indicador falando dos orçamentos feitos no mês ou período selecionado: quantos foram ganhos e quantos
@@ -78727,10 +78971,10 @@ function _orcGanhoPerdidoHtml(orcNome,y,m,per){
     if(!alvo){aberto++;return;}
     const v=val(c);alvo.n++;alvo.b+=v.b;alvo.o+=v.o;alvo.l+=v.l;});
   const fech=g.n+pd.n,taxa=fech?Math.round(g.n/fech*100):null;
-  const lin=(ic,rot,x,cor)=>`<tr><td style="font-weight:800;color:${cor};white-space:nowrap">${ic} ${rot}</td><td style="font-weight:800;white-space:nowrap">${x.n}</td><td style="white-space:nowrap">${fmtR(x.b)}</td><td style="white-space:nowrap">${fmtR(x.o)}</td><td style="font-weight:800;color:${cor};white-space:nowrap">${fmtR(x.l)}</td></tr>`;
+  const lin=(ic,rot,x,cor)=>`<tr><td style="font-weight:800;color:${cor};white-space:nowrap">${ic} ${rot}</td><td style="font-weight:800;white-space:nowrap">${x.n}</td><td style="font-weight:800;color:${cor};white-space:nowrap;background:#f0fdf4">${fmtR(x.l)}</td>${_orcTdOp(x.o)}<td style="white-space:nowrap;color:#94a3b8">${fmtR(x.b)}</td></tr>`;
   return`<div class="dash-card" style="margin-bottom:14px">
     <div class="dash-sec-title">🏁 Orçamentos ganhos e perdidos — ${per}</div>
-    <div style="overflow-x:auto;margin-top:8px"><table class="dash-table"><thead><tr><th></th><th>Orçamentos</th><th>Bruto</th><th>Operacionais</th><th>Líquido</th></tr></thead>
+    <div style="overflow-x:auto;margin-top:8px"><table class="dash-table"><thead><tr><th></th><th>Orçamentos</th>${_ORC_TH_PROD}${_ORC_TH_OP}<th>Bruto</th></tr></thead>
     <tbody>${lin('✅','Ganhos',g,'#15803d')}${lin('❌','Perdidos',pd,'#dc2626')}</tbody></table></div>
     <div style="font-size:.74rem;color:#334155;margin-top:8px">${taxa==null?'Nenhum orçamento deste período foi fechado ainda.':`Conversão: <b style="color:${taxa>=50?'#15803d':'#dc2626'}">${taxa}%</b> dos fechados foram ganhos.`}${aberto?` · ${aberto} ${_plural(aberto,'orçamento ainda em aberto','orçamentos ainda em aberto')} no CRM.`:''}</div>
     <div style="font-size:.7rem;color:#94a3b8;margin-top:4px">Orçamentos entregues no período (saída de ORÇAMENTO). Ganho ou perdido vem do fechamento do card no CRM; os valores são os da proposta do card.</div>
@@ -92009,7 +92253,7 @@ function E2(s){return _orcxEsc(s);}
 // Mesmo padrão do Orçamentos: tudo que tem ACM pergunta a cor do ACM (lista das matérias-primas), letra
 // frente acrílico pergunta o acrílico, e letra (chapa galvanizada / PVC) pergunta a tinta de fora — por dentro
 // é sempre branco fosco. Cada pergunta tem "OUTRO" com campo pra digitar e a tabela RAL / Pantone C / Pantone U.
-// Gravado em item.mats = {acm:{cor}|{outro}, acril:{cod,nome}|{outro}, tinta:{cod|key,nome}|{outro}}. O "➕ Orçar"
+// Gravado em item.mats = {acm:{tipo,cor}|{tipo,outro}, acril:{cod,nome}|{outro}, tinta:{cod|key,nome}|{outro}}. O "➕ Orçar"
 // do orçamento já abre o produto com a cor/acrílico/tinta escolhidos.
 const CORES_RAL=[["1000","Bege esverdeado","CDBA88"],["1001","Bege","D0B084"],["1002","Amarelo areia","D2AA6D"],["1003","Amarelo sinal","F9A800"],["1004","Amarelo ouro","E49E00"],["1005","Amarelo mel","CB8E00"],["1006","Amarelo milho","E29000"],["1007","Amarelo narciso","E88C00"],["1011","Bege acastanhado","AF804F"],["1012","Amarelo limão","DDAF27"],["1013","Branco pérola","E3D9C6"],["1014","Marfim","DDC49A"],["1015","Marfim claro","E6D2B5"],["1016","Amarelo enxofre","F1DD38"],["1017","Amarelo açafrão","F6A950"],["1018","Amarelo zinco","FACA30"],["1019","Bege acinzentado","A48F7A"],["1020","Amarelo oliva","A08F65"],["1021","Amarelo colza","F6B600"],["1023","Amarelo tráfego","F7B500"],["1024","Amarelo ocre","BA8F4C"],["1026","Amarelo luminoso","FFFF00"],["1027","Amarelo caril","A77F0E"],["1028","Amarelo melão","FF9B00"],["1032","Amarelo giesta","E2A300"],["1033","Amarelo dália","F99A1C"],["1034","Amarelo pastel","EB9C52"],["1035","Bege pérola","908370"],["1036","Ouro pérola","80643F"],["1037","Amarelo sol","F09200"],["2000","Laranja amarelado","DD7907"],["2001","Laranja avermelhado","BE4E20"],["2002","Laranja vermelhão","C63927"],["2003","Laranja pastel","FA842B"],["2004","Laranja puro","E75B12"],["2005","Laranja luminoso","FF2300"],["2007","Laranja claro luminoso","FFA421"],["2008","Laranja avermelhado claro","F3752C"],["2009","Laranja tráfego","E15501"],["2010","Laranja sinal","D4652F"],["2011","Laranja profundo","EC7C25"],["2012","Laranja salmão","DB6A50"],["2013","Laranja pérola","954527"],["2017","Laranja RAL","FA4402"],["3000","Vermelho fogo","AB2524"],["3001","Vermelho sinal","A02128"],["3002","Vermelho carmim","A1232B"],["3003","Vermelho rubi","8D1D2C"],["3004","Vermelho púrpura","701F29"],["3005","Vermelho vinho","5E2028"],["3007","Vermelho negro","402225"],["3009","Vermelho óxido","703731"],["3011","Vermelho acastanhado","7E292C"],["3012","Vermelho bege","CB8D73"],["3013","Vermelho tomate","9C322E"],["3014","Rosa antigo","D47479"],["3015","Rosa claro","E1A6AD"],["3016","Vermelho coral","AC4034"],["3017","Rosa","D3545F"],["3018","Vermelho morango","D14152"],["3020","Vermelho tráfego","C1121C"],["3022","Rosa salmão","D56D56"],["3024","Vermelho luminoso","F70000"],["3026","Vermelho claro luminoso","FF0000"],["3027","Vermelho framboesa","B42041"],["3028","Vermelho puro","E72512"],["3031","Vermelho oriente","AC323B"],["3032","Vermelho rubi pérola","711521"],["3033","Rosa pérola","B24C43"],["4001","Lilás avermelhado","8A5A83"],["4002","Violeta avermelhado","933D50"],["4003","Violeta urze","D15B8F"],["4004","Violeta bordô","691639"],["4005","Lilás azulado","83639D"],["4006","Púrpura tráfego","992572"],["4007","Violeta púrpura","4A203B"],["4008","Violeta sinal","904684"],["4009","Violeta pastel","A38995"],["4010","Telemagenta","C63678"],["4011","Violeta pérola","8773A1"],["4012","Amora pérola","6B6880"],["5000","Azul violeta","384C70"],["5001","Azul esverdeado","1F4764"],["5002","Azul ultramarino","2B2C7C"],["5003","Azul safira","2A3756"],["5004","Azul negro","1D1F2A"],["5005","Azul sinal","154889"],["5007","Azul brilhante","41678D"],["5008","Azul acinzentado","313C48"],["5009","Azul celeste","2E5978"],["5010","Azul genciana","13447C"],["5011","Azul aço","232C3F"],["5012","Azul claro","3481B8"],["5013","Azul cobalto","232D53"],["5014","Azul pombo","6C7C98"],["5015","Azul céu","2874B2"],["5017","Azul tráfego","0E518D"],["5018","Azul turquesa","21888F"],["5019","Azul capri","1A5784"],["5020","Azul oceano","0B4151"],["5021","Azul água","07737A"],["5022","Azul noturno","2F2A5A"],["5023","Azul distante","4D668E"],["5024","Azul pastel","6A93B0"],["5025","Azul genciana pérola","296478"],["5026","Azul noite pérola","102C54"],["6000","Verde pátina","327662"],["6001","Verde esmeralda","28713E"],["6002","Verde folha","276235"],["6003","Verde oliva","4B573E"],["6004","Verde azulado","0E4243"],["6005","Verde musgo","0F4336"],["6006","Oliva acinzentado","40433B"],["6007","Verde garrafa","283424"],["6008","Verde acastanhado","35382E"],["6009","Verde abeto","26392F"],["6010","Verde erva","3E753B"],["6011","Verde reseda","68825B"],["6012","Verde negro","31403D"],["6013","Verde junco","797C5A"],["6014","Oliva amarelado","444337"],["6015","Oliva negro","3D403A"],["6016","Verde turquesa","026A52"],["6017","Verde maio","468641"],["6018","Verde amarelado","48A43F"],["6019","Verde pastel","B7D9B1"],["6020","Verde cromo","354733"],["6021","Verde pálido","86A47C"],["6022","Oliva acastanhado","3E3C32"],["6024","Verde tráfego","008754"],["6025","Verde samambaia","53753C"],["6026","Verde opala","005D52"],["6027","Verde claro","81C0BB"],["6028","Verde pinho","2D5546"],["6029","Verde menta","007243"],["6032","Verde sinal","0F8558"],["6033","Turquesa menta","478A84"],["6034","Turquesa pastel","7FB0B2"],["6035","Verde pérola","1B542C"],["6036","Verde opala pérola","005D4C"],["6037","Verde puro","25E712"],["6038","Verde luminoso","00F700"],["7000","Cinza esquilo","7E8B92"],["7001","Cinza prata","8F999F"],["7002","Cinza oliva","817F68"],["7003","Cinza musgo","7A7B6D"],["7004","Cinza sinal","9EA0A1"],["7005","Cinza rato","6B716F"],["7006","Cinza bege","756F61"],["7008","Cinza cáqui","746643"],["7009","Cinza esverdeado","5B6259"],["7010","Cinza lona","575D57"],["7011","Cinza ferro","555D61"],["7012","Cinza basalto","596163"],["7013","Cinza acastanhado","555548"],["7015","Cinza ardósia","51565C"],["7016","Cinza antracite","373F43"],["7021","Cinza negro","2E3234"],["7022","Cinza sombra","4B4D46"],["7023","Cinza concreto","818479"],["7024","Cinza grafite","474A50"],["7026","Cinza granito","374447"],["7030","Cinza pedra","939388"],["7031","Cinza azulado","5D6970"],["7032","Cinza seixo","B9B9A8"],["7033","Cinza cimento","818979"],["7034","Cinza amarelado","939176"],["7035","Cinza claro","CBD0CC"],["7036","Cinza platina","9A9697"],["7037","Cinza poeira","7C7F7E"],["7038","Cinza ágata","B4B8B0"],["7039","Cinza quartzo","6B695F"],["7040","Cinza janela","9DA3A6"],["7042","Cinza tráfego A","8F9695"],["7043","Cinza tráfego B","4E5451"],["7044","Cinza seda","BDBDB2"],["7045","Telecinza 1","91969A"],["7046","Telecinza 2","82898E"],["7047","Telecinza 4","CFD0CF"],["7048","Cinza rato pérola","888175"],["8000","Marrom esverdeado","887142"],["8001","Marrom ocre","9C6B30"],["8002","Marrom sinal","7B5141"],["8003","Marrom argila","80542F"],["8004","Marrom cobre","8F4E35"],["8007","Marrom corça","6F4A2F"],["8008","Marrom oliva","6F4F28"],["8011","Marrom noz","5A3A29"],["8012","Marrom avermelhado","673831"],["8014","Marrom sépia","49392D"],["8015","Marrom castanha","633A34"],["8016","Marrom mogno","4C2F26"],["8017","Marrom chocolate","44322D"],["8019","Marrom acinzentado","3F3A3A"],["8022","Marrom negro","211F20"],["8023","Marrom alaranjado","A65E2F"],["8024","Marrom bege","79553C"],["8025","Marrom pálido","755C49"],["8028","Marrom terra","4E3B2B"],["8029","Cobre pérola","773C27"],["9001","Branco creme","EFEBDC"],["9002","Branco acinzentado","DDDED4"],["9003","Branco sinal","F4F8F4"],["9004","Preto sinal","2E3032"],["9005","Preto profundo","0A0A0D"],["9006","Alumínio branco","A5A8A6"],["9007","Alumínio cinza","8F8F8C"],["9010","Branco puro","F7F9EF"],["9011","Preto grafite","292C2F"],["9012","Branco sala limpa","FFFDE6"],["9016","Branco tráfego","F7FBF5"],["9017","Preto tráfego","2A2D2F"],["9018","Branco papiro","CFD3CD"],["9022","Cinza claro pérola","9C9C9C"],["9023","Cinza escuro pérola","7E8182"]];
 const CORES_PANTONE_C=[["100","F6EB61"],["101","F7EA48"],["102","FCE300"],["103","C5A900"],["104","AF9800"],["105","897A27"],["7401","F5E1A4"],["7402","ECD898"],["7403","EED484"],["7404","F4DA40"],["7405","F2CD00"],["7406","F1C400"],["7407","CBA052"],["106","F9E547"],["107","FBE122"],["108","FEDB00"],["109","FFD100"],["110","DAAA00"],["111","AA8A00"],["112","9C8412"],["113","FAE053"],["114","FBDD40"],["115","FDDA24"],["116","FFCD00"],["117","C99700"],["118","AC8400"],["119","897322"],["127","F3DD6D"],["128","F3D54E"],["129","F3D03E"],["130","F2A900"],["131","CC8A00"],["132","A07400"],["133","6C571B"],["1205","F8E08E"],["1215","FBD872"],["1225","FFC845"],["1235","FFB81C"],["1245","C69214"],["1255","AD841F"],["1265","886B25"],["120","FBDB65"],["121","FDD757"],["122","FED141"],["123","FFC72C"],["124","EAAA00"],["125","B58500"],["126","9A7611"],["7548","FFC600"],["7549","FFB500"],["7550","D19000"],["7551","B47E00"],["7552","73531D"],["7553","5A4522"],["7554","4B3D2A"],["7555","D29F13"],["7556","B78B20"],["7557","9F7D23"],["7558","967126"],["7559","8F6A2A"],["7560","7D622E"],["7561","6C5D34"],["134","FDD26E"],["135","FFC658"],["136","FFBF3F"],["137","FFA300"],["138","DE7C00"],["139","AF6D04"],["140","74531C"],["1345","FDD086"],["1355","FFC56E"],["1365","FFB549"],["1375","FF9E1B"],["1385","D57800"],["1395","996017"],["1405","6E4C1E"],["141","F2C75C"],["142","F1BE48"],["143","F1B434"],["144","ED8B00"],["145","CF7F00"],["146","A76D11"],["147","715C2A"],["7408","F6BE00"],["7409","F0B323"],["7410","FEAD77"],["7411","E6A65D"],["7412","D38235"],["7413","DC8633"],["7414","C16C18"],["7562","BD9B60"],["7563","D69A2D"],["7564","DB8A06"],["7565","CD7925"],["7566","AD6433"],["7567","89532F"],["7568","775135"],["7569","D78825"],["7570","D3832B"],["7571","C67D30"],["7572","B67233"],["7573","A7662B"],["7574","9E6A38"],["7575","835D32"],["712","FCC89B"],["713","FDBE87"],["714","FDAA63"],["715","F68D2E"],["716","EA7600"],["717","D45D00"],["718","BE4D00"],["148","FECB8B"],["149","FFC27B"],["150","FFB25B"],["151","FF8200"],["152","E57200"],["153","BE6A14"],["154","9B5A1A"],["155","EFD19F"],["156","EFBE7D"],["157","ECA154"],["158","E87722"],["159","CB6015"],["160","A1561C"],["161","603D20"],["1485","FFAE62"],["1495","FF8F1C"],["1505","FF6900"],["1525","B94700"],["1535","94450B"],["1545","653819"],["1555","FFB990"],["1565","FFA06A"],["1575","FF7F32"],["1585","FF6A13"],["1595","D86018"],["1605","A65523"],["1615","8B4720"],["162","FFBE9F"],["163","FF9D6E"],["164","FF7F41"],["165","FF671F"],["166","E35205"],["167","BE531C"],["168","73381D"],["7576","DB864E"],["7577","E07E3C"],["7578","DC6B2F"],["7579","DC582A"],["7580","C05131"],["7581","864A33"],["7582","674736"],["1625","FFA38B"],["1635","FF8D6D"],["1645","FF6A39"],["1655","FC4C02"],["1665","DC4405"],["1675","A9431E"],["1685","833921"],["169","FFB3AB"],["170","FF8674"],["171","FF5C39"],["172","FA4616"],["173","CF4520"],["174","963821"],["175","6B3529"],["7583","C4622D"],["7584","BA5826"],["7585","AF5C37"],["7586","9E5330"],["7587","924C2E"],["7588","7B4D35"],["7589","5C4738"],["7590","D4B59E"],["7591","C07D59"],["7592","B15533"],["7593","9D432C"],["7594","7C3A2D"],["7595","6B3D2E"],["7596","5C3D31"],["7597","D14124"],["7598","BD472A"],["7599","B33D26"],["7600","8D3F2B"],["7601","83412C"],["7602","7B4931"],["7603","674230"],["7604","E4D5D3"],["7605","E1BBB4"],["7606","D6938A"],["7607","C26E60"],["7608","A4493D"],["7609","823B34"],["7610","683431"],["7611","DDBCB0"],["7612","CA9A8E"],["7613","BC8A7E"],["7614","A37F74"],["7615","866761"],["7616","6B4C4C"],["7617","583D3E"],["7520","EABEB0"],["7521","C09C83"],["7522","B46A55"],["7523","AB5C57"],["7524","A45248"],["7525","9A6A4F"],["7526","8A391B"],["489","ECC3B2"],["488","ECBAA8"],["487","EAA794"],["486","E8927C"],["485","DA291C"],["484","9A3324"],["483","653024"],["176","FFB1BB"],["177","FF808B"],["178","FF585D"],["179","E03C31"],["180","BE3A34"],["181","81312F"],["1765","FFA3B5"],["1775","FF8DA1"],["1785","F8485E"],["1788","EE2737"],["1795","D22630"],["1805","AF272F"],["1815","7C2529"],["1767","FCAFC0"],["1777","FB637E"],["1787","F4364C"],["1797","CB333B"],["1807","A4343A"],["1817","643335"],["7618","C66E4E"],["7619","C04C36"],["7620","B7312C"],["7621","AB2328"],["7622","93272C"],["7623","8A2A2B"],["7624","802F2D"],["7625","E1523D"],["7626","C63527"],["7627","A72B2A"],["7628","9E2A2B"],["7629","6D3332"],["7630","633231"],["7631","572D2D"],["7415","E6BAA8"],["7416","E56A54"],["7417","E04E39"],["7418","CD545B"],["7419","B04A5A"],["7420","9B2242"],["7421","651D32"],["182","FABBCB"],["183","FC9BB3"],["184","F65275"],["185","E4002B"],["186","C8102E"],["187","A6192E"],["188","76232F"],["196","ECC7CD"],["197","E89CAE"],["198","DF4661"],["199","D50032"],["200","BA0C2F"],["201","9D2235"],["202","862633"],["189","F8A3BC"],["190","F67599"],["191","EF426F"],["192","E40046"],["193","BF0D3E"],["194","9B2743"],["195","782F40"],["1895","F5B6CD"],["1905","F59BBB"],["1915","EF4A81"],["1925","E0004D"],["1935","C5003E"],["1945","A6093D"],["1955","8A1538"],["705","F5DADF"],["706","F7CED7"],["707","F9B5C4"],["708","F890A5"],["709","EF6079"],["710","E03E52"],["711","CB2C30"],["698","F2D4D7"],["699","F4C3CC"],["700","F2ACB9"],["701","E68699"],["702","D25B73"],["703","B83A4B"],["704","9E2A2F"],["203","ECB3CB"],["204","E782A9"],["205","E0457B"],["206","CE0037"],["207","A50034"],["208","861F41"],["209","6F263D"],["210","F99FC9"],["211","F57EB6"],["212","F04E98"],["213","E31C79"],["214","CE0F69"],["215","AC145A"],["216","7D2248"],["7422","F4CDD4"],["7423","E06287"],["7424","E24585"],["7425","B52555"],["7426","A4123F"],["7427","971B2F"],["7428","6A2C3E"],["7632","D6C9CA"],["7633","C4A4A7"],["7634","C16784"],["7635","C63663"],["7636","BC204B"],["7637","912F46"],["7638","7E2D40"],["217","EABEDB"],["218","E56DB1"],["219","DA1884"],["220","A50050"],["221","910048"],["222","6C1D45"],["7639","936D73"],["7640","934054"],["7641","8E2C48"],["7642","732E4A"],["7643","672E45"],["7644","582D40"],["7645","502B3A"],["223","EF95CF"],["224","EB6FBD"],["225","DF1995"],["226","D0006F"],["227","AA0061"],["228","890C58"],["229","672146"],["230","F4A6D7"],["231","F277C6"],["232","E93CAC"],["233","C6007E"],["234","A20067"],["235","840B55"],["670","EAD3E2"],["671","E6BCD8"],["672","DFA0C9"],["673","D986BA"],["674","C6579A"],["675","AE2573"],["676","960051"],["677","E5CEDB"],["678","E3C8D8"],["679","DEBED2"],["680","C996B6"],["681","B06C96"],["682","994878"],["683","7C2855"],["684","E4C6D4"],["685","DCB6C9"],["686","D0A1BA"],["687","BE84A3"],["688","A76389"],["689","893B67"],["690","612141"],["510","EBBECB"],["509","E8B3C3"],["508","E4A9BB"],["507","D592AA"],["506","84344E"],["505","6F2C3F"],["504","572932"],["7429","E2BCCB"],["7430","DCA9BF"],["7431","C9809E"],["7432","B55C80"],["7433","A73A64"],["7434","9B3259"],["7435","872651"],["691","E9CDD0"],["692","E4BEC3"],["693","D7A3AB"],["694","C48490"],["695","B46B7A"],["696","984856"],["697","893C47"],["496","F2C6CF"],["495","F1BDC8"],["494","E9A2B2"],["493","DC8699"],["492","8F3237"],["491","7F3035"],["490","5D2A2C"],["503","E9C4C7"],["502","E5BAC1"],["501","DAA5AD"],["500","C6858F"],["499","7A3E3A"],["498","6A3735"],["497","512F2E"],["5035","DFC2C3"],["5025","DBB7BB"],["5015","CCA1A6"],["5005","B07C83"],["4995","9C6169"],["4985","874B52"],["4975","3F2021"],["236","F1A7DC"],["237","EC86D0"],["238","E45DBF"],["239","DB3EB1"],["240","C5299B"],["241","AF1685"],["242","80225F"],["2365","EFBAE1"],["2375","E277CD"],["2385","D539B5"],["2395","C800A1"],["2405","B0008E"],["2415","9E007E"],["2425","830065"],["243","EAB8E4"],["244","E59BDC"],["245","DD7FD3"],["246","C724B1"],["247","BB16A3"],["248","A51890"],["249","80276C"],["7646","A56E87"],["7647","A83D72"],["7648","991E66"],["7649","8A1B61"],["7650","722257"],["7651","6A2A5B"],["7652","5E2751"],["250","E7BAE4"],["251","DD9CDF"],["252","C964CF"],["253","AD1AAC"],["254","981D97"],["255","72246C"],["517","EBC6DF"],["516","E6BEDD"],["515","E2ACD7"],["514","D48BC8"],["513","93328E"],["512","833177"],["511","612C51"],["7436","EEDAEA"],["7437","CCAED0"],["7438","D59ED7"],["7439","B288B9"],["7440","A277A6"],["7441","9F5CC0"],["7442","963CBD"],["2562","D7A9E3"],["2572","C98BDB"],["2582","AC4FC6"],["2592","9B26B6"],["2602","87189D"],["2612","772583"],["2622","653165"],["7653","948794"],["7654","A2789C"],["7655","A15A95"],["7656","8E3A80"],["7657","6E2B62"],["7658","6A3460"],["7659","5D3754"],["524","D5C2D8"],["523","C9B1D0"],["522","BA9CC5"],["521","A57FB2"],["520","642F6C"],["519","59315F"],["518","4B3048"],["5245","DBCDD3"],["5235","D0BEC7"],["5225","C6B0BC"],["5215","AF95A6"],["5205","86647A"],["5195","66435A"],["5185","4A3041"],["5175","D8C8D1"],["5165","D3C0CD"],["5155","BFA5B8"],["5145","9B7793"],["5135","7E5475"],["5125","693C5E"],["5115","512A44"],["531","DFC8E7"],["530","D7B9E4"],["529","CAA2DD"],["528","B580D1"],["527","8031A7"],["526","702F8A"],["525","572C5F"],["256","D6BFDD"],["257","C6A1CF"],["258","8C4799"],["259","6D2077"],["260","642667"],["261","5D285F"],["262","51284F"],["2563","CBA3D8"],["2573","B884CB"],["2583","A05EB5"],["2593","84329B"],["2603","702082"],["2613","671E75"],["2623","5F2167"],["7660","9991A4"],["7661","8D6E97"],["7662","7A4183"],["7663","6B3077"],["7664","653279"],["7665","5E366E"],["7666","5C4E63"],["2567","C1A0DA"],["2577","A77BCA"],["2587","8246AF"],["2597","5C068C"],["2607","500778"],["2617","470A68"],["2627","3C1053"],["263","D7C6E6"],["264","C1A7E2"],["265","9063CD"],["266","753BBD"],["267","5F259F"],["268","582C83"],["269","512D6D"],["2635","C5B4E3"],["2645","AD96DC"],["2655","9678D3"],["2665","7D55C7"],["2685","330072"],["2695","2E1A47"],["270","B4B5DF"],["271","9595D2"],["272","7474C1"],["273","24135F"],["274","211551"],["275","201747"],["276","221C35"],["2705","A7A4E0"],["2715","8B84D7"],["2725","685BC7"],["2735","2E008B"],["2745","280071"],["2755","250E62"],["2765","201547"],["7667","6E7CA0"],["7668","686E9F"],["7669","615E9B"],["7670","565294"],["7671","514689"],["7672","4C4184"],["7673","535486"],["7443","DDDAE8"],["7444","B6B8DC"],["7445","A7A2C3"],["7446","8986CA"],["7447","5D4777"],["7448","4B384C"],["7449","41273B"],["7674","878CB4"],["7675","7C7FAB"],["7676","7566A0"],["7677","6F5091"],["7678","68478D"],["7679","563D82"],["7680","523178"],["663","E5E1E6"],["664","E0DBE3"],["665","C6BCD0"],["666","A192B2"],["667","7C6992"],["668","614B79"],["669","3F2A56"],["5315","D8D7DF"],["5305","C6C4D2"],["5295","B3B0C4"],["5285","8D89A5"],["5275","595478"],["5265","403A60"],["5255","1E1A34"],["538","C5CFDA"],["537","BBC7D6"],["536","A2B2C8"],["535","8E9FBC"],["534","1B365D"],["533","1F2A44"],["532","1C1F2A"],["7541","D9E1E2"],["7542","A4BCC2"],["7543","98A4AE"],["7544","768692"],["7545","425563"],["7546","253746"],["7547","131E29"],["552","B9D3DC"],["551","A3C7D2"],["550","8DB9CA"],["549","6BA4B8"],["548","003D4C"],["547","00313C"],["546","072B31"],["5455","BFCED6"],["5445","B7C9D3"],["5435","A6BBC8"],["5425","7A99AC"],["5415","5B7F95"],["5405","4F758B"],["5395","081F2C"],["642","D1DDE6"],["643","C6D6E3"],["644","9BB8D3"],["645","7DA1C4"],["646","5E8AB4"],["647","236192"],["648","002E5D"],["649","DBE2E9"],["650","CED9E5"],["651","A7BCD6"],["652","7D9BC1"],["653","326295"],["654","003A70"],["655","002554"],["656","DDE5ED"],["657","C8D8EB"],["658","B1C9E8"],["659","7BA4DB"],["660","407EC9"],["661","003594"],["662","001A70"],["7450","BDC5DB"],["7451","89ABE3"],["7452","8094DD"],["7453","7BA6DE"],["7454","5F8FB4"],["7455","3A5DAE"],["7456","606EB2"],["2706","CBD3EB"],["2716","9FAEE5"],["2726","485CC7"],["2736","1E22AA"],["2746","171C8F"],["2756","151F6D"],["2766","141B4D"],["2708","B8CCEA"],["2718","5C88DA"],["2728","0047BB"],["2738","06038D"],["2748","001871"],["2758","001E62"],["2768","071D49"],["2707","C3D7EE"],["2717","A7C6ED"],["2727","307FE2"],["2747","001A72"],["2757","001E60"],["2767","13294B"],["277","ABCAE9"],["278","8BB8E8"],["279","418FDE"],["280","012169"],["281","00205B"],["282","041E42"],["283","92C1E9"],["284","6CACE4"],["285","0072CE"],["286","0033A0"],["287","003087"],["288","002D72"],["289","0C2340"],["7681","94A9CB"],["7682","6787B7"],["7683","426DA9"],["7684","385E9D"],["7685","2C5697"],["7686","1D4F91"],["7687","1D428A"],["545","C6DAE7"],["544","BDD6E6"],["543","A4C8E1"],["542","7BAFD4"],["541","003C71"],["540","003057"],["539","00263A"],["290","B9D9EB"],["291","9BCBEB"],["292","69B3E7"],["293","003DA5"],["294","002F6C"],["295","002855"],["296","041C2C"],["2905","8DC8E8"],["2915","62B5E5"],["2925","009CDE"],["2935","0057B8"],["2945","004C97"],["2955","003865"],["2965","00263E"],["297","71C5E8"],["298","41B6E6"],["299","00A3E0"],["300","005EB8"],["301","004B87"],["302","003B5C"],["303","002A3A"],["7688","4698CB"],["7689","298FC2"],["7690","0076A8"],["7691","006298"],["7692","005587"],["7693","004976"],["7694","01426A"],["2975","99D6EA"],["2985","5BC2E7"],["2995","00A9E0"],["3005","0077C8"],["3015","00629B"],["3025","004F71"],["3035","003E51"],["7695","7BA7BC"],["7696","6399AE"],["7697","4E87A0"],["7698","41748D"],["7699","34657F"],["7700","165C7D"],["7701","005776"],["7457","BBDDE6"],["7458","71B2C9"],["7459","4298B5"],["7460","0086BF"],["7461","007DBA"],["7462","00558C"],["7463","002B49"],["304","9ADBE8"],["305","59CBE8"],["306","00B5E2"],["307","006BA6"],["308","00587C"],["309","003B49"],["635","A4DBE8"],["636","8BD3E6"],["637","4EC3E0"],["638","00AFD7"],["639","0095C8"],["640","0082BA"],["641","0067A0"],["7702","48A9C5"],["7703","009CBD"],["7704","0085AD"],["7705","007096"],["7706","006A8E"],["7707","00617F"],["7708","005670"],["628","B8DDE1"],["629","9BD3DD"],["630","77C5D5"],["631","3EB1C8"],["632","0093B2"],["633","007396"],["634","005F83"],["310","6AD1E3"],["311","05C3DE"],["312","00A9CE"],["313","0092BC"],["314","007FA3"],["315","00677F"],["316","004851"],["3105","68D2DF"],["3115","00C1D5"],["3125","00AEC7"],["3135","008EAA"],["3145","00778B"],["3155","006272"],["3165","004F59"],["7709","63B1BC"],["7710","00A7B5"],["7711","0097A9"],["7712","00859B"],["7713","007D8A"],["7714","007680"],["7715","006269"],["317","B1E4E3"],["318","88DBDF"],["319","2DCCD3"],["320","009CA6"],["321","008C95"],["322","007377"],["323","005F61"],["7464","A0D1CA"],["7465","40C1AC"],["7466","00B0B9"],["7467","00A3AD"],["7468","007398"],["7469","005F86"],["7470","005A70"],["7471","7EDDD3"],["7472","5CB8B2"],["7473","279989"],["7474","007681"],["7475","487A7B"],["7476","0D5257"],["7477","244C5A"],["5523","B6CFD0"],["5513","ABC7CA"],["5503","94B7BB"],["5493","7FA9AE"],["5483","4F868E"],["5473","115E67"],["5463","07272D"],["7716","00968F"],["7717","00857D"],["7718","007672"],["7719","006D68"],["7720","00635B"],["7721","005E5D"],["7722","005151"],["324","9CDBD9"],["325","64CCC9"],["326","00B2A9"],["327","008675"],["328","007367"],["329","00685E"],["330","00534C"],["3242","71DBD4"],["3252","2AD2C9"],["3262","00BFB3"],["3272","00A499"],["3282","008578"],["3292","00594F"],["3302","004C45"],["3245","7CE0D3"],["3255","2CD5C4"],["3265","00C7B1"],["3275","00B398"],["3285","009681"],["3295","007864"],["3305","004E42"],["3248","6DCDB8"],["3258","49C5B1"],["3268","00AB8E"],["3278","009B77"],["3288","008264"],["3298","006A52"],["3308","034638"],["566","B9DCD2"],["565","A1D6CA"],["564","86C8BC"],["563","6BBBAE"],["562","006F62"],["561","00594C"],["560","1D3C34"],["573","B5E3D8"],["572","A5DFD3"],["571","98DBCE"],["570","6BCABA"],["569","00816D"],["568","006C5B"],["567","173F35"],["559","ADCAB8"],["558","9ABEAA"],["557","85B09A"],["556","6FA287"],["555","28724F"],["554","205C40"],["553","284734"],["5595","BFCEC2"],["5585","A7BDB1"],["5575","92ACA0"],["5565","7F9C90"],["5555","5C7F71"],["5545","43695B"],["5535","183028"],["5665","BAC5B9"],["5655","B0BDB0"],["5645","A3B2A4"],["5635","94A596"],["5625","708573"],["5615","5E7461"],["5605","22372B"],["5527","BCC9C5"],["5517","B1C0BC"],["5507","9DB0AC"],["5497","829995"],["5487","5D7975"],["5477","3E5D58"],["5467","18332F"],["621","D1E0D7"],["622","B7CDC2"],["623","9AB9AD"],["624","789F90"],["625","507F70"],["626","285C4D"],["627","13322B"],["331","A7E6D7"],["332","8CE2D0"],["333","3CDBC0"],["334","009775"],["335","007B5F"],["336","00664F"],["337","8FD6BD"],["338","6ECEB2"],["339","00B388"],["340","00965E"],["341","007A53"],["342","006747"],["343","115740"],["7723","50A684"],["7724","00966C"],["7725","008755"],["7726","007B4B"],["7727","006F44"],["7728","006845"],["7729","005844"],["3375","7AE1BF"],["3385","47D7AC"],["3395","00C389"],["3405","00AF66"],["3415","007749"],["3425","006341"],["3435","154734"],["344","A0DAB3"],["345","91D6AC"],["346","71CC98"],["347","009A44"],["348","00843D"],["349","046A38"],["350","2C5234"],["351","A2E4B8"],["352","8FE2B0"],["353","80E0A7"],["354","00B140"],["355","009639"],["356","007A33"],["357","215732"],["7478","9BE3BF"],["7479","26D07C"],["7480","00BF6F"],["7481","00B74F"],["7482","009F4D"],["7483","275D38"],["7484","00573F"],["7730","4B9560"],["7731","228848"],["7732","007A3E"],["7733","007041"],["7734","286140"],["7735","36573B"],["7736","395542"],["7737","6BA539"],["7738","48A23F"],["7739","319B42"],["7740","3A913F"],["7741","44883E"],["7742","4A773C"],["7743","44693D"],["358","ADDC91"],["359","A1D884"],["360","6CC24A"],["361","43B02A"],["362","509E2F"],["363","4C8C2B"],["364","4A7729"],["7485","D0DEBB"],["7486","BCE194"],["7487","8EDD65"],["7488","78D64B"],["7489","74AA50"],["7490","719949"],["7491","79863C"],["365","C2E189"],["366","B7DD79"],["367","A4D65E"],["368","78BE20"],["369","64A70B"],["370","658D1B"],["371","546223"],["372","D4EB8E"],["373","CDEA80"],["374","C5E86C"],["375","97D700"],["376","84BD00"],["377","7A9A01"],["378","59621D"],["580","C4D6A4"],["579","BCD19B"],["578","B7CE95"],["577","A9C47F"],["576","789D4A"],["575","67823A"],["574","4E5B31"],["5807","D0D1AB"],["5797","C6C89B"],["5787","BABD8B"],["5777","A2A569"],["5767","8A8D4A"],["5757","6D712E"],["5747","3D441E"],["5875","D2CE9E"],["5865","CBC793"],["5855","C0BB87"],["5845","AFA96E"],["5835","A09958"],["5825","89813D"],["5815","555025"],["5803","C3C6A8"],["5793","B3B995"],["5783","A3AA83"],["5773","899064"],["5763","737B4C"],["5753","5E6738"],["5743","3E4827"],["7492","BFCC80"],["7493","BBC592"],["7494","9CAF88"],["7495","8F993E"],["7496","76881D"],["7497","7A7256"],["7498","5B6236"],["7744","BABC16"],["7745","ABAD23"],["7746","999B30"],["7747","888D30"],["7748","7C8034"],["7749","727337"],["7750","656635"],["379","E2E868"],["380","DBE442"],["381","CEDC00"],["382","C4D600"],["383","A8AD00"],["384","949300"],["385","787121"],["386","E9EC6B"],["387","E3E935"],["388","E0E721"],["389","D0DF00"],["390","B5BD00"],["391","9A9500"],["392","827A04"],["587","E3E48D"],["586","E0E27C"],["585","DBDE70"],["584","D2D755"],["583","B7BF10"],["582","8E8C13"],["581","625D20"],["393","F0EC74"],["394","EDE939"],["395","ECE81A"],["396","E1E000"],["397","BFB800"],["398","ADA400"],["399","A09200"],["3935","F3EA5D"],["3945","F3E500"],["3955","EFDF00"],["3965","EEDC00"],["3975","BBA600"],["3985","9A8700"],["3995","685C20"],["600","F1EB9C"],["601","F0E991"],["602","F0E87B"],["603","EDE04B"],["604","EADA24"],["605","E1CD00"],["606","CFB500"],["607","EBE49A"],["608","E9E186"],["609","E6DE77"],["610","E1D555"],["611","D7C826"],["612","C4B000"],["613","B39B00"],["461","E9DF97"],["460","E4D77E"],["459","DECD63"],["458","D9C756"],["457","B89D18"],["456","A28E2A"],["455","695B24"],["614","DCD59A"],["615","D6CF8D"],["616","D0C883"],["617","C0B561"],["618","AC9F3C"],["619","9F912A"],["620","8A7B19"],["7751","CAB64B"],["7752","CFB023"],["7753","C1A01E"],["7754","A08629"],["7755","897630"],["7756","736635"],["7757","675E33"],["7758","D4C304"],["7759","C4B200"],["7760","91852C"],["7761","747136"],["7762","5D6439"],["7763","585C3B"],["7764","535435"],["7765","BBB323"],["7766","B4A91F"],["7767","AA9D2E"],["7768","8F7E35"],["7769","716135"],["7770","635939"],["7771","4E4934"],["4545","D5CB9F"],["4535","CFC493"],["4525","C5B783"],["4515","B3A369"],["4505","998542"],["4495","8C7732"],["4485","614F25"],["454","CAC7A7"],["453","BFBB98"],["452","B0AA7E"],["451","9B945F"],["450","594A25"],["449","524727"],["448","4A412A"],["7499","F1E6B2"],["7500","DFD1A7"],["7501","D9C89E"],["7502","CEB888"],["7503","A89968"],["7504","94795D"],["7505","816040"],["468","DDCBA4"],["467","D3BC8D"],["466","C6AA76"],["465","B9975B"],["464","8B5B29"],["463","744F28"],["462","5C462B"],["7506","EFDBB2"],["7507","FCD299"],["7508","E1B87F"],["7509","D6A461"],["7510","C6893F"],["7511","B77729"],["7512","A6631B"],["719","EDC8A3"],["720","E7B78A"],["721","DDA46F"],["722","C88242"],["723","B36924"],["724","934D11"],["725","7D3F16"],["475","F3CFB3"],["474","F1C6A7"],["473","F0BF9B"],["472","E59E6D"],["471","B86125"],["470","A45A2A"],["469","693F23"],["726","E0C09F"],["727","D9B48F"],["728","CDA077"],["729","B58150"],["730","9E652E"],["731","774212"],["732","623412"],["4685","E0C6AD"],["4675","DCBFA6"],["4665","CDA788"],["4655","BF9474"],["4645","AD7C59"],["4635","946037"],["4625","4F2C1D"],["7513","E1B7A7"],["7514","D5A286"],["7515","C58B68"],["7516","99552B"],["7517","85431E"],["7518","6D4F47"],["7519","5E4B3C"],["4755","D7C4B7"],["4745","CDB5A7"],["4735","C0A392"],["4725","AE8A79"],["4715","956C58"],["4705","7C4D3A"],["4695","5B3427"],["482","DBC8B6"],["481","D3BBA8"],["480","C6A992"],["479","AA8066"],["478","703F2A"],["477","623B2A"],["476","4E3629"],["7527","D6D2C4"],["7528","C5B9AC"],["7529","B7A99A"],["7530","A39382"],["7531","7A6855"],["7532","63513D"],["7533","473729"],["7534","D1CCBD"],["7535","B7B09C"],["7536","A69F88"],["7537","A7ACA2"],["7538","949A90"],["7539","8E9089"],["7540","4B4F54"],["427","D0D3D4"],["428","C1C6C8"],["429","A2AAAD"],["430","7C878E"],["431","5B6770"],["432","333F48"],["433","1D252D"],["420","C7C9C7"],["421","B2B4B2"],["422","9EA2A2"],["423","898D8D"],["424","707372"],["425","54585A"],["426","25282A"],["441","BEC6C4"],["442","A2ACAB"],["443","919D9D"],["444","717C7D"],["445","505759"],["446","3F4444"],["447","373A36"],["413","BABBB1"],["414","A8A99E"],["415","919388"],["416","7E7F74"],["417","65665C"],["418","51534A"],["419","212322"],["400","C4BFB6"],["401","AFA9A0"],["402","9D968D"],["403","8C857B"],["404","776E64"],["405","696158"],["406","C4BCB7"],["407","B2A8A2"],["408","978C87"],["409","857874"],["410","746661"],["411","5E514D"],["412","382F2D"],["434","D0C4C5"],["435","C1B2B6"],["436","AB989D"],["437","7B6469"],["438","584446"],["439","453536"],["440","382E2C"],["WARM GRAY 1","D7D2CB"],["WARM GRAY 2","CBC4BC"],["WARM GRAY 3","BFB8AF"],["WARM GRAY 4","B6ADA5"],["WARM GRAY 5","ACA39A"],["WARM GRAY 6","A59C94"],["WARM GRAY 7","968C83"],["WARM GRAY 8","8C8279"],["WARM GRAY 9","83786F"],["WARM GRAY 10","796E65"],["WARM GRAY 11","6E6259"],["COOL GRAY 1","D9D9D6"],["COOL GRAY 2","D0D0CE"],["COOL GRAY 3","C8C9C7"],["COOL GRAY 4","BBBCBC"],["COOL GRAY 5","B1B3B3"],["COOL GRAY 6","A7A8AA"],["COOL GRAY 7","97999B"],["COOL GRAY 8","888B8D"],["COOL GRAY 9","75787B"],["COOL GRAY 10","63666A"],["COOL GRAY 11","53565A"],["BLACK 2","332F21"],["BLACK 3","212721"],["BLACK 4","31261D"],["BLACK 5","3E2B2E"],["BLACK 6","101820"],["BLACK 7","3D3935"],["YELLOW","FEDD00"],["YELLOW 012","FFD700"],["ORANGE 021","FE5000"],["WARM RED","F9423A"],["RED 032","EF3340"],["RUBINE RED","CE0058"],["RHODAMINE RED","E10098"],["PURPLE","BB29BB"],["VIOLET","440099"],["BLUE 072","10069F"],["REFLEX BLUE","001489"],["PROCESS BLUE","0085CA"],["GREEN","00AB84"],["BLACK","2D2926"],["YELLOW 0131","F2F0A1"],["RED 0331","FCAEBB"],["MAGENTA 0521","F1B2DC"],["VIOLET 0631","BF9BDE"],["BLUE 0821","74D1EA"],["GREEN 0921","9DE7D7"],["BLACK 0961","9E978E"],["801","009ACE"],["802","44D62C"],["803","FFE900"],["804","FFAA4D"],["805","FF7276"],["806","FF3EB5"],["807","EA27C2"],["871","84754E"],["872","85714D"],["873","866D4B"],["874","8B6F4E"],["875","87674F"],["876","8B634B"],["877","8A8D8F"],["MEDIUM YELLOW","FFD900"],["BRIGHT ORANGE","FF5E00"],["BRIGHT RED","F93822"],["STRONG RED","CE0056"],["PINK","D62598"],["MEDIUM PURPLE","4E008E"],["DARK BLUE","00239C"],["MEDIUM BLUE","0084CA"],["BRIGHT GREEN","00B08B"],["NEUTRAL BLACK","222223"],["8001","8D8C8A"],["8002","8D867D"],["8003","8A7E70"],["8004","897966"],["8005","8A745A"],["8006","897054"],["8020","978176"],["8021","9A7A6A"],["8022","A0715B"],["8023","A1664C"],["8024","A75B38"],["8025","AA552A"],["8040","918887"],["8041","99817C"],["8042","9C7971"],["8043","A37063"],["8044","9F634F"],["8045","A35D44"],["8060","98828C"],["8061","9D7B88"],["8062","A2717F"],["8063","A76675"],["8064","A3646A"],["8065","A05D5D"],["8080","928294"],["8081","996A90"],["8082","9A5D8B"],["8083","9C4E85"],["8084","A24178"],["8085","A13769"],["8100","907695"],["8101","8F6992"],["8102","8F5A8F"],["8103","8F4C8C"],["8104","8E3B79"],["8105","8E336D"],["8120","8D8298"],["8121","8A7595"],["8122","886994"],["8123","885B94"],["8124","894E85"],["8125","87467A"],["8140","837698"],["8141","7E6A98"],["8142","795E99"],["8143","715096"],["8144","724F83"],["8145","704A79"],["8160","838495"],["8161","797997"],["8162","666197"],["8163","5B5498"],["8164","584990"],["8165","523E81"],["8180","7C8897"],["8181","5E789C"],["8182","4E6E9F"],["8183","3B62A1"],["8184","315995"],["8185","2B528C"],["8200","6D889A"],["8201","5F839C"],["8202","4C7E9F"],["8203","3177A3"],["8204","3F7590"],["8205","3D6F85"],["8220","6F8C9A"],["8221","5E8A9E"],["8222","4986A1"],["8223","2B80A1"],["8224","117993"],["8225","007287"],["8240","819098"],["8241","628E9C"],["8242","4C8B9B"],["8243","2A8A9F"],["8244","427F86"],["8245","3F7879"],["8260","728F98"],["8261","628B95"],["8262","4D8893"],["8263","338490"],["8264","21797C"],["8265","1C6D6A"],["8280","7C9797"],["8281","709795"],["8282","609A94"],["8283","499C93"],["8284","589382"],["8285","558E77"],["8300","80968E"],["8301","78998B"],["8302","6A9A82"],["8303","549372"],["8304","618C68"],["8305","5F865D"],["8320","8A928C"],["8321","80967A"],["8322","78986E"],["8323","69935E"],["8324","75925B"],["8325","728C4F"],["8340","8D957D"],["8341","8B9570"],["8342","899762"],["8343","859952"],["8344","83913E"],["8345","828D2E"],["8360","939478"],["8361","92926B"],["8362","98955C"],["8363","A19B4B"],["8364","9F9146"],["8365","A28F3D"],["8380","919085"],["8381","969077"],["8382","9B8E68"],["8383","9D8958"],["8384","A48244"],["8385","A47C39"],["8400","818182"],["8401","767575"],["8402","696866"],["8403","5C5B59"],["8404","56504A"],["8405","524942"],["8420","918B8D"],["8421","7D797A"],["8422","746D6E"],["8423","696060"],["8424","625550"],["8425","5F4F49"],["8440","9A8387"],["8441","9E7B7D"],["8442","A27172"],["8443","AA6767"],["8444","AC5B53"],["8445","AD5345"],["8460","89838D"],["8461","857784"],["8462","7F6A7A"],["8463","775E6E"],["8464","74535F"],["8465","714C56"],["8480","456580"],["8481","4C607E"],["8482","355772"],["8483","1F486B"],["8484","255682"],["8485","2C5D8A"],["8500","707F7C"],["8501","5E7D75"],["8502","4B646B"],["8503","33414C"],["8504","374E5F"],["8505","3C566B"],["8520","78765D"],["8521","555849"],["8522","464F45"],["8523","35413A"],["8524","3C4C4A"],["8525","435555"],["8540","834C4D"],["8541","6D4547"],["8542","633238"],["8543","603447"],["8544","643E54"],["8545","604355"],["8560","7F5649"],["8561","794A4A"],["8562","713F44"],["8563","70433C"],["8564","784F4E"],["8565","785556"],["8580","936D41"],["8581","845E3B"],["8582","7E5633"],["8583","6E4627"],["8584","6B4930"],["8585","76553D"],["8600","5D5A59"],["8601","504847"],["8602","423F44"],["8603","34343E"],["8604","393F4E"],["8605","3F485A"],["8620","78634D"],["8621","695644"],["8622","594839"],["8623","4E443C"],["8624","443D36"],["8625","47423D"],["8640","9A7C38"],["8641","A3842C"],["8642","AC8B1A"],["8643","AC8700"],["8644","A68C24"],["8645","A08E35"],["8660","8D7535"],["8661","89791D"],["8662","857D1E"],["8663","7E810D"],["8664","838E2C"],["8665","83913B"],["8680","7D7847"],["8681","787A38"],["8682","6E7F30"],["8683","658F31"],["8684","618A3B"],["8685","648D49"],["8700","72754D"],["8701","6A7B46"],["8702","5A7F44"],["8703","438240"],["8704","498853"],["8705","4E8A5E"],["8720","56735A"],["8721","5D7A5B"],["8722","46785A"],["8723","2E8661"],["8724","379277"],["8725","3D937E"],["8740","4D6C63"],["8741","346E61"],["8742","356F65"],["8743","007171"],["8744","007A82"],["8745","167F8B"],["8760","2E6D70"],["8761","006673"],["8762","355E68"],["8763","06576F"],["8764","1A6280"],["8765","26698A"],["8780","463F5F"],["8781","3C4363"],["8782","3A3C7B"],["8783","2A3A6E"],["8784","2F457C"],["8785","334E8A"],["8800","5B395F"],["8801","553B5F"],["8802","472D60"],["8803","4E2B60"],["8804","543873"],["8805","58417D"],["8820","86415C"],["8821","85335F"],["8822","6A375C"],["8823","622A65"],["8824","663775"],["8825","6A4182"],["8840","8B4153"],["8841","8B3354"],["8842","8D225B"],["8843","842263"],["8844","843072"],["8845","843D7D"],["8860","9A5051"],["8861","93434E"],["8862","95374B"],["8863","962742"],["8864","933554"],["8865","904061"],["8880","985459"],["8881","9D475B"],["8882","A33B5F"],["8883","AA3E50"],["8884","A7495E"],["8885","A24F65"],["8900","A45B43"],["8901","B65B49"],["8902","B85C5C"],["8903","BB4F51"],["8904","B75860"],["8905","B35F6B"],["8920","A0664E"],["8921","B35933"],["8922","B65317"],["8923","B74E23"],["8924","B25637"],["8925","AC5B43"],["8940","A16837"],["8941","AC662D"],["8942","AE5C1C"],["8943","C16014"],["8944","BB6428"],["8945","B76835"],["8960","966E32"],["8961","A26827"],["8962","B37300"],["8963","BF6D10"],["8964","AA6526"],["8965","A36934"],["9140","F2EECA"],["9284","FAC9D1"],["9324","F3C9E4"],["9344","D1B6E4"],["9464","9FDDED"],["9524","AFEADC"],["9084","ADA79E"],["9060","F1F0D8"],["9280","F5E2E2"],["9320","F2DEE9"],["9340","E7DCEA"],["9460","D5EBEE"],["9520","D7EFE7"],["9083","CCC8BF"],["9064","F1F1DE"],["9285","F2EBE7"],["9061","F2E9EA"],["9345","EEE9EA"],["9062","E6EEEC"],["9063","E7EFE7"],["9081","DFDCD4"],["9043","E8E6DF"],["9080","E4E2DB"],["9100","E7E7E0"],["9101","E3E3DD"],["9102","D9DBD5"],["9103","D5D8D2"],["9082","D2CDC3"],["9121","F1F0B0"],["9120","F1EFB7"],["9141","F2EDC0"],["9142","E9E4C5"],["9161","E7DBB9"],["9143","E3DFC3"],["9162","E2D9C2"],["9160","F4E5C0"],["9180","F3E4CD"],["9181","F4E3C9"],["9200","F5E1CC"],["9201","F5E3CC"],["9220","F5E0CF"],["9221","EDD6C4"],["9184","EFE4CE"],["9185","EDE1CF"],["9202","EDDECD"],["9182","ECDCC8"],["9183","E5D7C5"],["9203","E4D5C4"],["9186","E1D3C4"],["9224","F2E9DB"],["9225","F0E6D8"],["9226","EBE3D7"],["9222","E6D5C8"],["9223","E1D3C7"],["9242","E9D5CD"],["9243","E1CEC6"],["9244","F3E9E2"],["9240","F4E5DE"],["9260","F5DEDA"],["9241","F0DDD7"],["9261","EFD7D4"],["9262","EAD5D2"],["9263","E4D1CD"],["9286","F6DFE0"],["9281","F2DDDE"],["9300","F4DDE2"],["9282","EFDADB"],["9301","F0DBE1"],["9321","EDD5E2"],["9302","E9CED5"],["9021","F1E7E4"],["9022","F0E7E9"],["9023","EAE3EA"],["9283","E9D8D7"],["9303","E7D2D6"],["9322","E9D0DC"],["9323","E2CCD6"],["9360","DED8EB"],["9341","E3D7E6"],["9342","E0D4E2"],["9343","DED1E1"],["9361","DCD3E7"],["9362","DCD4E5"],["9363","D1C7D9"],["9380","DEE1EC"],["9384","DADFEC"],["9381","D2D9E8"],["9382","CDD2E6"],["9383","D1D5E3"],["9385","CED5DF"],["9403","CED9E4"],["9400","D6E1EC"],["9401","D5E1ED"],["9402","D5E0EA"],["9420","D1E2EC"],["9421","CEDFE9"],["9422","CAD9E3"],["9423","C0D1DA"],["9424","C3E3E7"],["9440","C1E0EA"],["9441","C0E0EC"],["9442","BEDDE7"],["9461","BEE2E7"],["9462","B9DBE0"],["9443","B9D5DE"],["9480","C8E9E9"],["9481","C5E9EA"],["9500","BEE9E7"],["9482","C1E3E4"],["9501","B9E0DD"],["9483","C6DCDA"],["9463","BDDADD"],["9042","E3E8E3"],["9041","DFECE4"],["9040","DCEBEC"],["9044","C9E2E0"],["9045","C8DEDA"],["9503","CBDEDA"],["9504","C6DAD7"],["9525","E5EFE2"],["9540","E1F0E5"],["9541","DFECE2"],["9521","D5E9E1"],["9522","D6E6DF"],["9523","D6E3DC"],["9502","CDE3E0"],["9544","E5EFDA"],["9560","DFEFDB"],["9561","D7E8D2"],["9562","D6E2CF"],["9563","D5DDCE"],["9542","CDDACD"],["9543","C7D7C9"],["9020","EEEEC8"],["9600","E7EDC8"],["9601","E5E8CD"],["9122","E4E2B7"],["9602","D9DBBD"],["9603","D9D9C3"],["9123","DCD9B9"],["9580","E1EFCE"],["9581","DEE7CD"],["9584","DCE1CB"],["9582","D7DBC8"],["9583","CDD2BA"],["9585","D7DBC6"],["9163","D8CFB9"],["901","00AADA"],["902","8DE971"],["903","FFF36D"],["904","FFCD8A"],["905","FF9DA7"],["906","FF7CD6"],["907","F469DB"],["908","00AFDB"],["909","A9EE8A"],["910","FDF38A"],["911","FFD9A4"],["912","FFACB6"],["913","FF92DA"],["914","F57FE0"],["915","00BCE3"],["916","B9EFA3"],["917","F7F4A2"],["918","FFDFB4"],["919","FFC0C8"],["920","FFADE3"],["921","F8A3E6"],["808","00B796"],["809","E3E829"],["810","FFD635"],["811","FF8F6C"],["812","FF5FA2"],["813","FB48C4"],["814","8A69D4"],["922","00C0A3"],["923","ECF166"],["924","FFE671"],["925","FFAD93"],["926","FF85BD"],["927","FC76D9"],["928","997ADB"],["929","2BC9AF"],["930","EEF386"],["931","FFE983"],["932","FFBBA4"],["933","FF9BCB"],["934","FC8DE0"],["935","AB92E1"],["936","6DD5C3"],["937","EFF4A4"],["938","FCEEA8"],["939","FFCFBE"],["940","FFB6D9"],["941","FCA9E6"],["942","C0AEE7"]];
@@ -92051,7 +92295,7 @@ const CORES_PANTONE_U=[["100","FEF380"],["101","FFF166"],["102","FFEC2D"],["103"
     let rot='';if(mv.startsWith('r:'))rot=rcNome(mv.slice(2));if(mv.startsWith('m:')){try{const m=ORC2_MODELOS.find(x=>x.k===mv.slice(2));rot=m?m.l+' '+m.sub:'';}catch(e){}}
     const R=rot.toUpperCase();const mod=mv.startsWith('m:')?mv.slice(2):'';
     const out={};
-    if(key==='fachada'||mv==='e:fachada'||/\bACM\b/.test(R))out.acm=true;
+    if((key==='fachada'&&!/\bLONA\b/.test(R))||mv==='e:fachada'||/\bACM\b/.test(R))out.acm=true; // (2026-12-07) testeira em lona não leva ACM
     if(key==='revestimento'&&out.acm)out.acm='4'; // (2026-11-30) revestimento: cores dos ACM de 4 mm
     if(mod==='acril'||/ACR[IÍ]LIC|POLICARBONATO/.test(R))out.acril=true;
     if(key==='letra'||/PINT|GALVANIZ/.test(R))out.tinta=mod==='acril'?'acril':(mod==='pvc10'||mod==='pvc20')?'pvc':'letra';
@@ -92072,6 +92316,86 @@ const CORES_PANTONE_U=[["100","FEF380"],["101","FFF166"],["102","FFEC2D"],["103"
     return out;
   }
   window._ckPrecisa=_ckPrecisa;
+  // ── ACM: cor de catálogo × ACM pintado (2026-12-07, Clabonde) ──
+  // Catálogo = cor da lista de ACM ou uma cor de catálogo nova (nunca RAL/Pantone: isso é pintura).
+  // Pintado = RAL/Pantone, e SÓ em testeira menor que 10 m² (largura × altura de cada peça). Revestimento pintado a Granda não faz.
+  // Gravado em mats.acm = {tipo:'catalogo',cor} | {tipo:'catalogo',outro} | {tipo:'pintado',outro}. Pedido antigo não tem tipo.
+  const ACM_PINT_MAX=10;
+  const ehCorPintura=t=>/\bRAL\b|\bRAL\s*\d|PANTONE|\bPMS\b/i.test(String(t||''));
+  window._ckEhCorPintura=ehCorPintura;
+  const acmTipo=a=>!a?'':a.tipo||(a.outro?(ehCorPintura(a.outro)||/PINTAD|PINTURA/i.test(a.outro)?'pintado':'catalogo'):a.cor?'catalogo':'');
+  // '' = pode ser pintado; texto = por que não pode
+  function acmNaoPinta(key,mv,area){
+    const nome=String(mv||'').startsWith('r:')?rcNome(mv.slice(2)):'';
+    if(key==='revestimento'||/REVEST/i.test(nome))return'Não fazemos revestimento em ACM pintado. Escolha uma cor de catálogo.';
+    if(key!=='fachada')return'ACM pintado só é feito em testeira menor que '+ACM_PINT_MAX+' m². Neste produto, escolha uma cor de catálogo.';
+    if(area>0&&Math.round(area*1000)/1000>=ACM_PINT_MAX)return'Esta testeira tem '+area.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})+' m². ACM pintado só é feito em testeira menor que '+ACM_PINT_MAX+' m². Escolha uma cor de catálogo.';
+    return'';
+  }
+  function acmCtx(row){
+    const n=c=>_crmCkNum(row?.querySelector(c)?.value)||0;
+    return{key:row?.querySelector('.crm-ck-prod')?.value||'',mv:row?.querySelector('.crm-ck-modelo')?.value||'',area:n('.crm-ck-larg')*n('.crm-ck-alt')};
+  }
+  const acmDica=(tipo,area)=>tipo==='pintado'?(area>0?'':'ACM pintado só é feito em testeira menor que '+ACM_PINT_MAX+' m². Preencha a largura e a altura.'):tipo==='catalogo'?'':'Cor de catálogo: a chapa já vem na cor. RAL e Pantone são só para pintura.';
+  function acmHtml(key,mv,a,ops,area){
+    a=a||{};const tipo=acmTipo(a),nao=tipo==='pintado'?acmNaoPinta(key,mv,area):'';
+    // lista de matérias-primas ainda carregando: segura a cor já escolhida
+    if(a.cor&&!ops.some(o=>o.v===a.cor)&&!(typeof _orc3Tem==='function'&&_orc3Tem()))ops=ops.concat([{v:a.cor,l:'ACM '+_tit(a.cor)}]);
+    const nova=tipo==='catalogo'&&a.outro!=null&&!a.cor,pin=tipo==='pintado'?String(a.outro||''):'';
+    const vp=/PANTONE/i.test(pin)?'__pc':/\bRAL/i.test(pin)?'__ral':'',sw=_ckSwatch(pin),dica=acmDica(tipo,area);
+    return`<div class="crm-ck-mat" data-tipo="acm" style="margin-top:8px">
+      <label style="${lbl}">O ACM é cor de catálogo ou pintado? *</label>
+      <select class="crm-ck-acm-tipo" onchange="this.style.borderColor='#e5e7eb';_ckAcmRever(this)" style="${inp}"><option value="">Escolha…</option><option value="catalogo" ${tipo==='catalogo'?'selected':''}>Cor de catálogo</option><option value="pintado" ${tipo==='pintado'?'selected':''}>ACM pintado</option></select>
+      <div class="crm-ck-acm-dica" style="font-size:.68rem;color:#64748b;margin-top:4px;${dica?'':'display:none'}">${dica}</div>
+      <div class="crm-ck-acm-cat" style="margin-top:8px;${tipo==='catalogo'?'':'display:none'}">
+        <label style="${lbl}">Cor de catálogo do ACM *</label>
+        <select class="crm-ck-mat-sel" onchange="_ckAcmCor(this)" style="${inp}"><option value="">Escolha…</option>${ops.map(o=>`<option value="${esc(o.v)}" ${a.cor===o.v?'selected':''}>${esc(o.l)}</option>`).join('')}<option value="__nova" ${nova?'selected':''}>➕ Cor de catálogo nova (digitar)</option></select>
+        <div class="crm-ck-acm-nova-box" style="margin-top:6px;${nova?'':'display:none'}"><input type="text" class="crm-ck-acm-nova no-upper" value="${nova?esc(a.outro):''}" oninput="_ckAcmNova(this)" placeholder="Nome da cor, marca e referência do catálogo" style="${inp}">
+          <div class="crm-ck-acm-nova-er" style="font-size:.72rem;font-weight:700;color:#b91c1c;margin-top:4px;${nova&&ehCorPintura(a.outro)?'':'display:none'}">RAL e Pantone são cores de pintura. Digite o nome da cor no catálogo do fabricante do ACM.</div></div>
+      </div>
+      <div class="crm-ck-acm-nao" style="margin-top:8px;background:#fef2f2;border:1.5px solid #fca5a5;color:#991b1b;border-radius:8px;padding:8px 11px;font-size:.78rem;font-weight:700;${nao?'':'display:none'}">${nao?'⛔ '+esc(nao):''}</div>
+      <div class="crm-ck-acm-pin" style="margin-top:8px;${tipo==='pintado'&&!nao?'':'display:none'}">
+        <label style="${lbl}">Cor da pintura do ACM *</label>
+        <select class="crm-ck-acm-pin-sel" onchange="_ckMatSel(this)" style="${inp}"><option value="">Escolha…</option><option value="__ral" ${vp==='__ral'?'selected':''}>🎨 Cor RAL — escolher na tabela</option><option value="__pc" ${vp==='__pc'?'selected':''}>🎨 Pantone C — escolher na tabela</option></select>
+        <div class="crm-ck-mat-outro" style="display:${vp?'flex':'none'};gap:6px;align-items:center;margin-top:6px">
+          <span class="crm-ck-mat-sw" style="width:26px;height:26px;border-radius:6px;flex-shrink:0;border:1px solid #cbd5e1;${sw?'background:#'+sw:'background:repeating-linear-gradient(45deg,#f1f5f9,#f1f5f9 4px,#fff 4px,#fff 8px)'}"></span>
+          <input type="text" class="crm-ck-mat-txt no-upper" value="${esc(pin)}" oninput="_ckMatTxt(this)" placeholder="Código RAL ou Pantone" style="${inp};flex:1">
+          <button type="button" onclick="_ckCoresAbrir(this)" title="Escolher na tabela RAL / Pantone" style="flex-shrink:0;background:#fff;border:1.5px solid #c7d2fe;color:#4338ca;border-radius:8px;padding:7px 10px;font-size:.74rem;font-weight:800;cursor:pointer;white-space:nowrap;font-family:inherit">🎨 RAL / Pantone</button>
+        </div>
+      </div>
+    </div>`;
+  }
+  // mostra/esconde conforme a escolha, o produto e as medidas da linha
+  window._ckAcmRever=function(el){
+    const row=el&&el.closest('.crm-ck-row'),w=row&&row.querySelector('.crm-ck-mat[data-tipo="acm"]');if(!w)return;
+    const q=c=>w.querySelector(c),c=acmCtx(row),tipo=q('.crm-ck-acm-tipo').value,nao=tipo==='pintado'?acmNaoPinta(c.key,c.mv,c.area):'',dica=nao?'':acmDica(tipo,c.area);
+    const ver=(x,on)=>{q(x).style.display=on?'':'none';};
+    q('.crm-ck-acm-dica').textContent=dica;ver('.crm-ck-acm-dica',dica);
+    ver('.crm-ck-acm-cat',tipo==='catalogo');ver('.crm-ck-acm-pin',tipo==='pintado'&&!nao);
+    q('.crm-ck-acm-nao').textContent=nao?'⛔ '+nao:'';ver('.crm-ck-acm-nao',nao);
+  };
+  window._ckAcmCor=function(sel){const b=sel.closest('.crm-ck-mat').querySelector('.crm-ck-acm-nova-box'),on=sel.value==='__nova';sel.style.borderColor='#e5e7eb';b.style.display=on?'':'none';if(on)setTimeout(()=>b.querySelector('input').focus(),20);};
+  window._ckAcmNova=function(i){const ruim=ehCorPintura(i.value);i.style.borderColor=ruim?'#dc2626':'#e5e7eb';i.parentElement.querySelector('.crm-ck-acm-nova-er').style.display=ruim?'':'none';};
+  // lê a resposta do ACM: {v: pronto pra gravar | null, parc: o que já foi preenchido, erro}
+  function acmLer(w,row){
+    const q=c=>w.querySelector(c),tipo=q('.crm-ck-acm-tipo').value,mk=(c,erro,parc)=>{const x=q(c);if(x)x.style.borderColor='#dc2626';return{v:null,parc,erro};};
+    if(!tipo)return mk('.crm-ck-acm-tipo','responda se o ACM é cor de catálogo ou pintado.',null);
+    if(tipo==='catalogo'){
+      const s=q('.crm-ck-mat-sel').value,t=q('.crm-ck-acm-nova').value.trim();
+      if(!s)return mk('.crm-ck-mat-sel','escolha a cor de catálogo do ACM.',{tipo});
+      if(s!=='__nova')return{v:{tipo,cor:s}};
+      const parc={tipo,outro:t};
+      if(ehCorPintura(t))return mk('.crm-ck-acm-nova','RAL e Pantone são cores de pintura. Na cor de catálogo, digite o nome da cor do fabricante do ACM.',parc);
+      if(/PINTAD|PINTURA/i.test(t))return mk('.crm-ck-acm-nova','cor de catálogo não é pintada. Digite o nome da cor do fabricante do ACM.',parc);
+      if(!/[a-zà-ú]{3}/i.test(t))return mk('.crm-ck-acm-nova','digite o nome da cor de catálogo do ACM.',parc);
+      return{v:parc};
+    }
+    const c=acmCtx(row),t=q('.crm-ck-mat-txt').value.trim(),parc={tipo,outro:t},nao=acmNaoPinta(c.key,c.mv,c.area);
+    if(nao)return mk('.crm-ck-acm-tipo',nao.replace(/^(N|E)(?=ão|sta)/,x=>x.toLowerCase()),parc);
+    if(!(c.area>0))return{v:null,parc,erro:'preencha a largura e a altura. ACM pintado só é feito em testeira menor que '+ACM_PINT_MAX+' m².'};
+    if(!/\bRAL\s*\d{4}\b|PANTONE\s+\S/i.test(t))return mk(q('.crm-ck-acm-pin-sel').value?'.crm-ck-mat-txt':'.crm-ck-acm-pin-sel','escolha a cor da pintura do ACM na tabela RAL ou Pantone.',parc);
+    return{v:parc};
+  }
   // ── um campo (select da lista + OUTRO) ──
   function campo(tipo,titulo,dica,ops,atual){
     atual=atual||{};const ehOutro=!!atual.outro;
@@ -92090,11 +92414,11 @@ const CORES_PANTONE_U=[["100","FEF380"],["101","FFF166"],["102","FFEC2D"],["103"
       ${dica?`<div style="font-size:.68rem;color:#64748b;margin-top:4px">${dica}</div>`:''}
     </div>`;
   }
-  function matsHtml(key,mv,mats){
+  function matsHtml(key,mv,mats,area){
     const p=_ckPrecisa(key,mv);mats=mats||{};let h='';
     if(p.acm){const a=mats.acm||{};
       const ops=p.acm==='4'?[...new Set((typeof _orcAcm4Lista==='function'?_orcAcm4Lista():[]).map(x=>x.cor))].map(c=>({v:c,l:'ACM '+_tit(c)+' · 4 mm'})):acmCores().map(c=>({v:c,l:'ACM '+_tit(c)+' · 3 mm'}));
-      h+=campo('acm','Cor do ACM','',ops,a.outro?{outro:a.outro}:{v:a.cor||''});}
+      h+=acmHtml(key,mv,a,ops,area||0);}
     if(p.acril){const a=mats.acril||{};const ga=a.key?acrilDoValor(a.key):a.cod?acrilDoValor(a.cod):null;
       h+=campo('acril','Acrílico da frente','',acrilGrupos().map(x=>({v:x.key,l:x.nome})),a.outro?{outro:a.outro}:{v:ga?ga.key:''});}
     if(p.neon){const a=mats.neon||{};
@@ -92156,8 +92480,9 @@ const CORES_PANTONE_U=[["100","FEF380"],["101","FFF166"],["102","FFEC2D"],["103"
   window._ckMatTxt=function(i){i.style.borderColor='#e5e7eb';const w=i.closest('.crm-ck-mat');const s=w&&w.querySelector('.crm-ck-mat-sw');const hx=_ckSwatch(i.value);if(s)s.style.background=hx?'#'+hx:'repeating-linear-gradient(45deg,#f1f5f9,#f1f5f9 4px,#fff 4px,#fff 8px)';};
   // lê os materiais de uma linha (null = falta escolher)
   function lerMats(row){
-    const out={},faltas=[];
+    const out={},faltas=[],erros=[],parc={};
     row.querySelectorAll('.crm-ck-mat').forEach(w=>{
+      if(w.dataset.tipo==='acm'){const a=acmLer(w,row);if(a.v)out.acm=a.v;else{erros.push(a.erro);if(a.parc)parc.acm=a.parc;}return;}
       const tipo=w.dataset.tipo,sel=w.querySelector('.crm-ck-mat-sel'),v=sel?sel.value:'',txt=(w.querySelector('.crm-ck-mat-txt')?.value||'').trim();
       if(tipo==='totem'){const g=c=>w.querySelector(c);const val=c=>String(g(c)?.value||'').trim();const t={mat:val('.crm-ck-tt-mat'),vazado:val('.crm-ck-tt-vaz'),adesivado:val('.crm-ck-tt-ades'),letraCaixa:val('.crm-ck-tt-lc')};
         const vd=val('.crm-ck-tt-vazdet');if(vd)t.vazadoDet=vd;const ld=val('.crm-ck-tt-lcdet');if(t.letraCaixa==='Sim'&&ld)t.letraCaixaDet=ld;
@@ -92165,34 +92490,33 @@ const CORES_PANTONE_U=[["100","FEF380"],["101","FFF166"],["102","FFEC2D"],["103"
         if(!t.mat)mk('.crm-ck-tt-mat','do que o totem será feito');if(!t.vazado)mk('.crm-ck-tt-vaz','se é vazado');if(!t.adesivado)mk('.crm-ck-tt-ades','se é adesivado');
         if(!t.letraCaixa)mk('.crm-ck-tt-lc','se tem letra caixa');else if(t.letraCaixa==='Sim'&&!t.letraCaixaDet)mk('.crm-ck-tt-lcdet','como é a letra caixa');
         out.totem=t;return;}
-      const nomes={acm:'a cor do ACM',acril:'o acrílico da frente',tinta:'a cor da pintura',led:'o LED',neon:'a cor do neon',impr:'o acabamento da impressão',mat:'o material, a cor e o acabamento',chapeu:'como é feito o chapéu',tubo:'as especificações do tubo metálico'};
+      const nomes={acril:'o acrílico da frente',tinta:'a cor da pintura',led:'o LED',neon:'a cor do neon',impr:'o acabamento da impressão',mat:'o material, a cor e o acabamento',chapeu:'como é feito o chapéu',tubo:'as especificações do tubo metálico'};
       if(tipo==='mat'||tipo==='chapeu'||tipo==='tubo'){const i=w.querySelector('.crm-ck-mat-txt');if(!txt){faltas.push(nomes[tipo]);if(i)i.style.borderColor='#dc2626';return;}out[tipo]={outro:txt};return;}
       const livre=v==='__outro'||v==='__ral'||v==='__pc';
       if(!v||(livre&&!txt)){faltas.push(nomes[tipo]);w.querySelector(livre?'.crm-ck-mat-txt':'.crm-ck-mat-sel').style.borderColor='#dc2626';return;}
       w.querySelectorAll('select,input').forEach(x=>x.style.borderColor='#e5e7eb');
       if(livre){out[tipo]={outro:txt};return;}
-      if(tipo==='acm')out.acm={cor:v};
-      else if(tipo==='neon')out.neon={cor:v};
+      if(tipo==='neon')out.neon={cor:v};
       else if(tipo==='impr')out.impr={v};
       else if(tipo==='led'){let n='';try{const x=ORC_LED_HALO.find(y=>y[0]===v);n=x?'LED '+String(x[1]).split(' — ')[0]:'';}catch(e){}out.led={cod:v,nome:n};}
       else if(tipo==='acril'){const a=acrilDoValor(v);out.acril=a?{key:a.key,cod:a.cod,nome:a.nome,cor:a.cor,esp:a.esp}:{key:v,nome:v};}
       else{const t=tintas().find(x=>x.key===v);out.tinta=t?{key:t.key,cod:t.cod||'',nome:t.nome}:{key:v,nome:v.replace(/^(cod|nova):/,'')};}
     });
-    return{mats:out,faltas};
+    return{mats:out,faltas,erros,parc};
   }
   // ── linha: área dos materiais antes do campo Detalhe ──
   const _lin=_crmCkLinhaHtml;
   _crmCkLinhaHtml=function(it){
     let h=_lin.apply(this,arguments);it=it||{};
     const mv=it.rcId?'r:'+it.rcId:it.eng?'e:'+it.eng:it.modelo?'m:'+it.modelo:'';
-    const area=`<div class="crm-ck-mats">${matsHtml(it.key,mv,it.mats)}</div>`;
+    const area=`<div class="crm-ck-mats">${matsHtml(it.key,mv,it.mats,(Number(it.larg)||0)*(Number(it.alt)||0)/10000)}</div>`;
     const i=h.lastIndexOf('<input type="text" class="crm-ck-obs');
     return i>0?h.slice(0,i)+area+h.slice(i):h;
   };
   function atualizarRow(row){
     if(!row)return;const area=row.querySelector('.crm-ck-mats');if(!area)return;
     const key=row.querySelector('.crm-ck-prod')?.value||'',mv=row.querySelector('.crm-ck-modelo')?.value||'';
-    const ant=lerMats(row).mats;area.innerHTML=matsHtml(key,mv,ant);
+    const l=lerMats(row);area.innerHTML=matsHtml(key,mv,Object.assign({},l.mats,l.parc),acmCtx(row).area);
   }
   window._ckMatsAtualizarRow=atualizarRow;
   // abre a janela: liga as listas do orçamento e reage à troca de produto/modelo
@@ -92201,7 +92525,8 @@ const CORES_PANTONE_U=[["100","FEF380"],["101","FFF166"],["102","FFEC2D"],["103"
     try{if(typeof _orc3Watch==='function')_orc3Watch();if(typeof _orc8Watch==='function')_orc8Watch();}catch(e){}
     const r=_ab.apply(this,arguments);
     const lista=document.getElementById('crm-ck-lista');
-    if(lista&&!lista._ckMats){lista._ckMats=true;lista.addEventListener('change',ev=>{const t=ev.target;if(t&&t.matches&&t.matches('.crm-ck-prod,.crm-ck-modelo'))setTimeout(()=>atualizarRow(t.closest('.crm-ck-row')),0);});}
+    if(lista&&!lista._ckMats){lista._ckMats=true;lista.addEventListener('change',ev=>{const t=ev.target;if(t&&t.matches&&t.matches('.crm-ck-prod,.crm-ck-modelo'))setTimeout(()=>atualizarRow(t.closest('.crm-ck-row')),0);});
+      lista.addEventListener('input',ev=>{const t=ev.target;if(t&&t.matches&&t.matches('.crm-ck-larg,.crm-ck-alt'))_ckAcmRever(t);});}
     // listas ainda carregando (vendedor que não abriu o Orçamentos): redesenha quando chegarem
     if(!(typeof _orc3Tem==='function'&&_orc3Tem())){let n=0;const iv=setInterval(()=>{n++;const ok=typeof _orc3Tem==='function'&&_orc3Tem();if(ok||n>40||!document.getElementById('crm-ck-modal')){clearInterval(iv);if(ok)document.querySelectorAll('#crm-ck-lista .crm-ck-row').forEach(atualizarRow);}},500);}
     return r;
@@ -92213,7 +92538,7 @@ const CORES_PANTONE_U=[["100","FEF380"],["101","FFF166"],["102","FFEC2D"],["103"
     window._ckMatsPend=null;
     if(!caderno){
       const rows=[...document.querySelectorAll('#crm-ck-lista .crm-ck-row')];const L=[];let falta='';
-      rows.forEach((row,i)=>{const x=lerMats(row);if(x.faltas.length&&!falta){falta=`Produto ${i+1}: escolha ${x.faltas.join(', ')} (ou OUTRO e digite).`;row.style.borderColor='#dc2626';}L.push(x.mats);});
+      rows.forEach((row,i)=>{const x=lerMats(row);if(x.erros.length&&!falta){falta=`Produto ${i+1}: ${x.erros[0]}`;row.style.borderColor='#dc2626';}if(x.faltas.length&&!falta){falta=`Produto ${i+1}: escolha ${x.faltas.join(', ')} (ou OUTRO e digite).`;row.style.borderColor='#dc2626';}L.push(x.mats);});
       if(falta){const er=document.getElementById('crm-ck-erro');if(er)er.textContent=falta;return;}
       window._ckMatsPend={t:Date.now(),L};
     }
@@ -92230,7 +92555,7 @@ const CORES_PANTONE_U=[["100","FEF380"],["101","FFF166"],["102","FFEC2D"],["103"
   };
   // texto do item (card, fila, orçamento) com os materiais
   const matsTxt=m=>{if(!m)return'';const p=[];
-    if(m.acm)p.push('ACM '+(m.acm.outro?m.acm.outro:m.acm.cor));
+    if(m.acm)p.push(m.acm.tipo==='pintado'?'ACM pintado '+m.acm.outro:'ACM '+(m.acm.outro?m.acm.outro+(m.acm.tipo==='catalogo'?' (cor de catálogo nova)':''):m.acm.cor));
     if(m.acril)p.push('Acrílico: '+(m.acril.outro||m.acril.nome||m.acril.cod));
     if(m.led)p.push('LED: '+(m.led.outro||m.led.nome||m.led.cod));
     if(m.neon)p.push('Neon: '+(m.neon.outro||m.neon.cor));
@@ -92269,7 +92594,7 @@ const CORES_PANTONE_U=[["100","FEF380"],["101","FFF166"],["102","FFEC2D"],["103"
       // (2026-11-30) revestimento ACM 4 mm: a cor pedida vira o ACM 4 mm da lista (chapa 1,50 m quando tiver)
       if(it.key==='revestimento'&&m.acm&&orc8.form){const l=(typeof _orcAcm4Lista==='function'?_orcAcm4Lista():[]).filter(x=>m.acm.cor&&x.cor===m.acm.cor).sort((a,b)=>b.w-a.w);
         if(l.length){orc8.form.vars=orc8.form.vars||{};orc8.form.vars.acm=l[0].cod;}else if(m.acm.outro||m.acm.cor)avisos.push('ACM pedido: '+(m.acm.outro||m.acm.cor));}
-      if(orc2.prodTipo==='fachada'&&orc2.fach&&m.acm){if(m.acm.cor&&acmCores().includes(m.acm.cor))orc2.fach.cor=m.acm.cor;else if(m.acm.outro)avisos.push('ACM pedido: '+m.acm.outro);}
+      if(orc2.prodTipo==='fachada'&&orc2.fach&&m.acm){if(m.acm.cor&&acmCores().includes(m.acm.cor))orc2.fach.cor=m.acm.cor;else if(m.acm.outro)avisos.push(m.acm.tipo==='pintado'?'ACM pintado: '+m.acm.outro+' (inclua a tinta no item)':'ACM pedido: '+m.acm.outro);}
       if(orc2.prodTipo!=='letra'&&orc2.prodTipo!=='fachada'&&it.key!=='revestimento'){const t=matsTxt(m);if(t)avisos.push(t);}
       _orc2ReRenderProdutos();
       if(avisos.length)toast('O vendedor pediu '+avisos.join(' · ')+' — escolha a matéria-prima equivalente','tinf');
@@ -94001,8 +94326,9 @@ function _pdzProdutosCard(e){
 // ── ORÇADO × PERDIDO (KPIs Comerciais e topo de cada vendedor, 2026-12-04) ───────────────
 // Tudo em valor LÍQUIDO (propostaValorLiquido = valor atual da proposta, já com revisões).
 // Orçado no período = oportunidades que receberam a 1ª proposta/orçamento no período.
-// Em aberto no início = já tinham proposta antes do 1º dia e ainda não tinham saído do funil
-// (perdido = data da perda; ganho = data da emissão do pedido, igual _crmGanhoInfo).
+// (2026-12-07, Clabonde: "tem que puxar só em aberto") Em aberto e Orçado contam SÓ oportunidade que está em
+// aberto HOJE: card com fechamento (perdido ou ganho, emitido ou não) fica fora dos dois e do total.
+// Em aberto de antes = 1ª proposta antes do 1º dia do período.
 // Perdido no período = fechamento perdido com data dentro do período (mesma regra da lista de perdas).
 function _kepEntrada(e){
   if(!((Number(e&&e.propostaValorLiquido)||0)>0))return'';
@@ -94010,11 +94336,6 @@ function _kepEntrada(e){
   let t=ds.length?Math.min(...ds):Date.parse(e.propostaAtualizadoEm||'');
   if(isNaN(t))t=Date.parse(e.criadoEm||'');
   return isNaN(t)?'':_isoLocal(new Date(t));
-}
-function _kepSaida(e){
-  const f=e&&e.fechamento;if(!f)return'';
-  if(f.status==='ganho'){const g=_crmGanhoInfo(e);return g.emitido&&g.em?_isoLocal(new Date(g.em)):'';}
-  return f.em?_isoLocal(new Date(f.em)):'';
 }
 function _kepPeriodo(y,m){
   if(m){const ult=new Date(y,m,0).getDate(),mm=String(m).padStart(2,'0');return{ini:`${y}-${mm}-01`,fim:`${y}-${mm}-${String(ult).padStart(2,'0')}`,rot:`${MESES_PT[m].charAt(0)+MESES_PT[m].slice(1).toLowerCase()} de ${y}`};}
@@ -94025,8 +94346,8 @@ function _kepDados(vend,y,m){
   const r={P,aberto:[],orcado:[],perdido:[]};
   _orc5Crm().forEach(e=>{
     if(vend&&!vendedorMatch(e.responsavel,vend))return;
-    const ent=_kepEntrada(e),sai=_kepSaida(e);
-    if(ent&&ent<P.ini&&(!sai||sai>=P.ini))r.aberto.push({e,d:ent});
+    const ent=e.fechamento?'':_kepEntrada(e);
+    if(ent&&ent<P.ini)r.aberto.push({e,d:ent});
     if(ent&&ent>=P.ini&&ent<=P.fim)r.orcado.push({e,d:ent});
     const f=e.fechamento;
     if(f&&f.status==='perdido'&&f.em){const d=_isoLocal(new Date(f.em));if(d>=P.ini&&d<=P.fim)r.perdido.push({e,d});}
@@ -94046,22 +94367,22 @@ function _kepHtml(vend,y,m){
   return`<div class="dash-card kep" style="margin-bottom:14px">
     <div class="dash-sec-title">📥 Orçado × perdido — valor líquido · ${r.P.rot}</div>
     <div class="kep-linha">
-      ${box('kep-ab','aberto',`Em aberto em ${fmtD(r.P.ini)}`,r.vAberto,n(r.aberto.length,'oportunidade','oportunidades'),'Já tinham proposta antes do período e ainda estavam no funil')}
+      ${box('kep-ab','aberto',`Em aberto de antes de ${fmtD(r.P.ini)}`,r.vAberto,n(r.aberto.length,'oportunidade','oportunidades'),'Receberam a 1ª proposta antes do período e continuam em aberto')}
       <div class="kep-op">+</div>
-      ${box('kep-or','orcado','Orçado no período',r.vOrcado,n(r.orcado.length,'orçamento novo','orçamentos novos'),'Oportunidades que receberam a 1ª proposta no período')}
+      ${box('kep-or','orcado','Orçado no período',r.vOrcado,n(r.orcado.length,'orçamento novo em aberto','orçamentos novos em aberto'),'Receberam a 1ª proposta no período e continuam em aberto')}
       <div class="kep-op">=</div>
-      ${box('kep-to','','Total trabalhado',r.vBase,'em aberto + orçado')}
+      ${box('kep-to','','Total em aberto',r.vBase,n(r.aberto.length+r.orcado.length,'oportunidade','oportunidades'))}
     </div>
     <div class="kep-linha2">
       ${box('kep-pe','perdido','Perdido no período',r.vPerdido,n(r.perdido.length,'oportunidade','oportunidades'))}
-      <div class="kep-pct"><b>${_kepPct(r.pctOrcado)}</b><span>do que foi orçado no período</span></div>
-      <div class="kep-pct"><b>${_kepPct(r.pctBase)}</b><span>do total trabalhado</span></div>
+      <div class="kep-pct"><b>${_kepPct(r.pctOrcado)}</b><span>em relação ao orçado no período</span></div>
+      <div class="kep-pct"><b>${_kepPct(r.pctBase)}</b><span>em relação ao total em aberto</span></div>
     </div></div>`;
 }
 function kepAbrir(tipo,vend,y,m){
   const r=_kepDados(vend||null,y,m);
-  const cfgT={aberto:['📂 Em aberto em '+fmtD(r.P.ini),'Já tinham proposta antes do período e ainda estavam no funil','Proposta desde'],
-    orcado:['📐 Orçado no período — '+r.P.rot,'Receberam a 1ª proposta no período','Orçado em'],
+  const cfgT={aberto:['📂 Em aberto de antes de '+fmtD(r.P.ini),'Receberam a 1ª proposta antes do período e continuam em aberto','Proposta desde'],
+    orcado:['📐 Orçado no período — '+r.P.rot,'Receberam a 1ª proposta no período e continuam em aberto','Orçado em'],
     perdido:['❌ Perdido no período — '+r.P.rot,'Dadas como perdidas no período','Perdeu em']}[tipo];
   if(!cfgT)return;
   const itens=(r[tipo]||[]).slice().sort((x,z)=>(Number(z.e.propostaValorLiquido)||0)-(Number(x.e.propostaValorLiquido)||0));
@@ -104325,12 +104646,15 @@ ${modelos()||'(nenhum)'}`;
     if(A!=null)it.alt=A;else falta.push('a altura');
     if(P!=null)it.prof=P;else falta.push('a profundidade');
     const mats={};
-    const ac=acmCor(raw.cor_acm);if(ac)mats.acm={cor:ac};
+    // (2026-12-07) RAL/Pantone no projeto não vira cor de catálogo sozinho: vai pro Detalhe e o vendedor responde catálogo ou pintado
+    const acPint=window._ckEhCorPintura(raw.cor_acm);
+    const ac=acPint?'':acmCor(raw.cor_acm);if(ac)mats.acm={cor:ac};
     const ld=ledCod(raw.led_k);if(ld){let n='';try{const x=ORC_LED_HALO.find(y=>y[0]===ld);n='LED '+String(x[1]).split(' — ')[0];}catch(e){}mats.led={cod:ld,nome:n};}
     const pt=String(raw.cor_pintura||'').trim();if(pt)mats.tinta={outro:pt};
     const mt=String(raw.material||'').trim();if(mt)mats.mat={outro:mt};
     // material que a linha não pergunta (ex.: placa que pede só ACM) vai pro Detalhe, pra não se perder
     try{const mv=it.rcId?'r:'+it.rcId:it.eng?'e:'+it.eng:it.modelo?'m:'+it.modelo:'';const pr=_ckPrecisa(it.key,mv);const sob=[];
+      if(acPint)sob.push('cor do ACM no projeto: '+String(raw.cor_acm).trim());
       if(mats.acm&&!pr.acm){sob.push('ACM '+String(raw.cor_acm).trim());delete mats.acm;}
       if(mats.led&&!pr.led){sob.push(mats.led.nome);delete mats.led;}
       if(mats.tinta&&!pr.tinta){sob.push('pintura '+mats.tinta.outro);delete mats.tinta;}
