@@ -34,7 +34,7 @@
      arquivo de propósito — ver _checarNovaVersaoSistema() mais abaixo, que lê só os
      primeiros KB do HTML publicado (sem baixar o arquivo de 2MB+ inteiro) pra comparar com
      este valor e avisar quem estiver com o navegador aberto que tem versão nova. -->
-<script>const APP_BUILD_VERSION='2026-12-07.8';</script>
+<script>const APP_BUILD_VERSION='2026-12-07.9';</script>
 <script>
 // ── Arquivos no Cloudinary com o NOME ORIGINAL (2026-10-27, a pedido do usuário: "ao baixar não
 // distorcer nem mudar o nome do arquivo") ──
@@ -3341,7 +3341,7 @@ select.fc{cursor:pointer}
       <div id="rh-sec-recrutamento" style="display:none"></div>
       <div id="rh-sec-pontualidade">
         <div style="font-size:.78rem;color:var(--ink4);margin-bottom:16px;padding:12px 16px;background:#fff;border-radius:10px;border:1px solid var(--border-lt);border-left:3px solid #101B3D;line-height:1.5">
-          Escolha o Cartão Ponto exportado pelo Hponto (.xls) — a planilha única com todos os colaboradores ou arquivos de um colaborador cada (pode escolher vários). A leitura começa sozinha assim que o arquivo é escolhido. O sistema lê nome, função e departamento automaticamente: cadastra o colaborador se for a 1ª vez, ou atualiza as horas por dia se ele já existir (sem duplicar — se já tinha um dia lançado, só atualiza as horas desse dia). Dias de hoje/futuro no arquivo são ignorados, ainda não aconteceram.
+          Escolha o Cartão Ponto exportado pelo Secullum (.xlsx) — a planilha única com todos os colaboradores ou arquivos de um colaborador cada (pode escolher vários). O formato antigo do Hponto (.xls) continua sendo lido. A leitura começa sozinha assim que o arquivo é escolhido. O sistema lê nome, função e departamento automaticamente: cadastra o colaborador se for a 1ª vez, ou atualiza as horas por dia se ele já existir (sem duplicar — se já tinha um dia lançado, só atualiza as horas desse dia). Dias de hoje/futuro no arquivo são ignorados, ainda não aconteceram.
         </div>
         <div style="background:#fff;border:1px solid var(--border-lt);border-radius:14px;padding:18px;margin-bottom:16px">
           <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
@@ -48468,10 +48468,17 @@ function _rhParseDiasTable(root,horario,hojeIso){
     // não acusar ausência de quem só ainda não bateu a saída no momento em que o Hponto gerou
     // o arquivo.
     const incompleto=previstoDiaMin>0&&trabalhadoMin===0&&entradaRealMin!=null;
+    // (2026-12-07) Dia com 3º turno (ex.: 13:01–15:00, 15:15–19:10 — pausa antes da hora extra): a saída do dia é a
+    // ÚLTIMA batida (19:10). Antes ficava a do 2º turno (15:00) e o dia virava "saída antecipada" por engano.
+    let saidaFinalDia=logical[5]||'',pausaObs='';
+    if(_rhParseHoraHHMM(saidaFinalDia)!=null)[[6,7],[8,9]].forEach(([a,b])=>{
+      const ta=_rhParseHoraHHMM(logical[a]),tb=_rhParseHoraHHMM(logical[b]);
+      if(ta!=null&&tb!=null&&tb>ta&&ta>=_rhParseHoraHHMM(saidaFinalDia)){pausaObs+=(pausaObs?' · ':'')+'Pausa '+saidaFinalDia+'–'+logical[a];saidaFinalDia=logical[b];}
+    });
     dias.push({
       data:iso,diaSemana,status,previstoMin:previstoDiaMin,trabalhadoMin,atrasoMin,atrasoEntradaMin,atrasoAlmocoMin,incompleto,
-      entrada:logical[2]||'',saidaAlmoco:logical[3]||'',voltaAlmoco:logical[4]||'',saidaFinal:logical[5]||'',
-      obs:obsExtra||'',atestado:ehAtestado,dispensaJustificada:ehDispensaJustificada,
+      entrada:logical[2]||'',saidaAlmoco:logical[3]||'',voltaAlmoco:logical[4]||'',saidaFinal:saidaFinalDia,
+      obs:[obsExtra,pausaObs].filter(Boolean).join(' · '),atestado:ehAtestado,dispensaJustificada:ehDispensaJustificada,
       previstoOriginalMin:(ehAtestado||ehDispensaJustificada)?previstoOriginalDiaMin:0
     });
   });
@@ -48521,7 +48528,112 @@ function _rhSepararCartoes(texto){
   if(inicios.length<=1)return[texto];
   return inicios.map((ini,i)=>texto.slice(ini,i+1<inicios.length?inicios[i+1]:texto.length));
 }
+// ── CARTÃO PONTO DO SECULLUM (2026-12-07, Clabonde: "novo formato de cartão ponto… manter as mesmas regras") ──
+// Planilha Excel de verdade (.xlsx), um cartão embaixo do outro, cada um começando em "EMPRESA:". As colunas são
+// achadas pelo cabeçalho (DATA / ENTRADA 1 / SAÍDA 1…), não por posição fixa. Cada cartão é convertido para o mesmo
+// desenho do cartão do Hponto e passa pelo MESMO leitor (_rhParseArquivo) — nenhuma regra é duplicada aqui.
+// Marcas depois da hora (* manual, £ offline, ! solicitação…) são ignoradas. Justificativa vale para o dia, como no Hponto:
+//   Atestad → Atestado · Declar./Dec.CCT → Declaração · Patern./licenças/INSS → Licença (fora da base) · Férias · Feriado · FOLGA
+//   Abono e qualquer texto desconhecido → dispensa justificada (nunca vira falta; o desconhecido sai em "Confira").
+// Dia em branco = sem registro (antes da admissão). Dia igual ou posterior à data de emissão do cartão não é lido.
+const _RH_SEC_HORA=/^(\d{2}:\d{2})\D{0,2}$/;
+function _rhSecJustificativa(txt){
+  const n=_rhStripAcentos(txt).toLowerCase();
+  if(/^atest/.test(n))return{status:'Atestado',rotulo:'Atestado'};
+  if(/^dec/.test(n))return{status:/cct/.test(n)?'Declaração CCT':'Declaração',rotulo:'Declaração'};
+  if(/^feria(s|$)/.test(n))return{status:'Férias',rotulo:'Férias'};
+  if(/patern/.test(n))return{status:'Licença-paternidade',rotulo:'Licença-paternidade'};
+  if(/matern/.test(n))return{status:'Licença-maternidade',rotulo:'Licença-maternidade'};
+  if(/^lic|inss|^afast/.test(n))return{status:'Licença ('+txt+')',rotulo:'Licença'};
+  if(/^abono/.test(n))return{status:'Atestado',obs:'Abono',mostrar:'Abono',rotulo:'Abono'};
+  return{status:'Atestado',obs:'Justificativa: '+txt.replace(/atestad|declara/gi,''),mostrar:txt,rotulo:txt,desconhecida:true};
+}
+// Acha o colaborador do cartão: nome igual (sem acento) → CPF → uma letra de diferença fora do 1º nome (SOUSA × SOUZA).
+// CPF diferente no cadastro impede o casamento por nome parecido.
+function _rhSecAcharColaborador(nome,cpf){
+  const ex=_rhFuncionarioPorNome(nome);if(ex)return{f:ex};
+  const L=cfg.rhFuncionarios||[],dig=v=>String(v||'').replace(/\D/g,'');let cad={};try{cad=_rhCadDados()||{};}catch(e){}
+  const c=dig(cpf),cpfDe=f=>{const d=dig((cad[f.id]||{}).cpf);return d.length===11?d:'';};
+  if(c.length===11){const p=L.filter(f=>cpfDe(f)===c);if(p.length===1)return{f:p[0],por:'CPF'};}
+  const N=v=>_rhNormNome(v),a=N(nome);if(a.split(' ').length<3)return{};
+  const umaLetra=(x,y)=>{if(Math.abs(x.length-y.length)>1)return false;let i=0;while(i<x.length&&x[i]===y[i])i++;let j=0;while(j<x.length-i&&j<y.length-i&&x[x.length-1-j]===y[y.length-1-j])j++;return Math.max(x.length,y.length)-i-j<=1;};
+  const p=L.filter(f=>{const b=N(f.nome);return b.split(' ')[0]===a.split(' ')[0]&&umaLetra(a,b)&&!(c.length===11&&cpfDe(f)&&cpfDe(f)!==c);});
+  return p.length===1?{f:p[0],por:'nome parecido'}:{};
+}
+function _rhSecCartoes(buf){
+  if(typeof XLSX==='undefined')throw new Error('o leitor de Excel ainda não carregou — recarregue a página e tente de novo');
+  const wb=XLSX.read(new Uint8Array(buf),{type:'array'});
+  const linhas=[];wb.SheetNames.forEach(n=>XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:false,defval:''}).forEach(l=>linhas.push(l.map(_rhNorm))));
+  const DIAS=['SEG','TER','QUA','QUI','SEX','SAB','DOM'],sem=t=>_rhStripAcentos(t).toUpperCase(),cartoes=[];let c=null;
+  const abaixo=(i,col)=>{for(let k=i+1;k<linhas.length&&k<=i+6;k++){const l=linhas[k];if(l.slice(0,28).some(t=>/:$/.test(t)))return'';if(l[col])return l[col];}return'';};
+  linhas.forEach((l,i)=>{
+    const p=sem(l[0]||'');
+    if(p==='EMPRESA:'){c={escala:{},dias:[],colDia:-1,cols:null};cartoes.push(c);}
+    if(!c)return;
+    l.forEach((t,j)=>{if(!t)return;const u=sem(t);
+      if(u==='NOME:')c.nome=abaixo(i,j).toUpperCase();else if(u==='DEPARTAMENTO:')c.depto=abaixo(i,j);else if(u==='FUNCAO:')c.funcao=abaixo(i,j);
+      else if(u==='ADMISSAO:')c.admissao=abaixo(i,j);else if(u==='CPF:')c.cpf=abaixo(i,j);
+      else if(u==='DIA'&&!c.cols)c.colDia=j;
+      else if(u==='EMITIDO EM')c.emitido=l.slice(j+1).find(x=>/^\d{2}\/\d{2}\/\d{4}/.test(x))||'';});
+    if(!c.cols&&c.colDia>=0&&DIAS.includes(sem(l[c.colDia]||'')))c.escala[sem(l[c.colDia])]=l.slice(c.colDia+1).filter(t=>/^\d{2}:\d{2}$/.test(t));
+    if(p==='DATA'){const k={};l.forEach((t,j)=>{const m=/^(ENTRADA|SAIDA) (\d)$/.exec(sem(t));if(m)k[(m[1]==='ENTRADA'?'E':'S')+m[2]]=j;});c.cols=k;}
+    const d=/^(\d{2}\/\d{2}\/\d{4})\s*-\s*(\S+)/.exec(l[0]||'');
+    if(d&&c.cols)c.dias.push({data:d[1],fer:/^fer/i.test(d[2]),b:['E1','S1','E2','S2','E3','S3','E4','S4'].map(k=>c.cols[k]!=null?(l[c.cols[k]]||''):'')});
+  });
+  return cartoes;
+}
+async function _rhSecLerCartao(c,arquivo){
+  const iso=t=>{const m=/^(\d{2})\/(\d{2})\/(\d{4})/.exec(t||'');return m?m[3]+'-'+m[2]+'-'+m[1]:'';};
+  if(!c.nome)throw new Error('não encontrei o nome do colaborador neste cartão');
+  if(!c.cols||['E1','S1','E2','S2'].some(k=>c.cols[k]==null))throw new Error(c.nome+': não encontrei as colunas de Entrada e Saída');
+  const emit=iso(c.emitido),adm=iso(c.admissao),avisos=[],porData={},linhas=[];
+  const ach=_rhSecAcharColaborador(c.nome,c.cpf),nome=ach.f?ach.f.nome:c.nome;
+  if(ach.por)avisos.push(`${c.nome} foi lançado no cadastro de ${nome} (${ach.por})`);
+  // "Logística" no Secullum é o "Planejamento Logístico" que o RH já usa: não abre um setor repetido
+  let depto=(c.depto||'').toUpperCase();
+  const temDepto=d=>(cfg.rhFuncionarios||[]).some(f=>f.status!=='demitido'&&(f.departamento||'').toUpperCase()===d);
+  if(depto==='LOGÍSTICA'&&!temDepto('LOGÍSTICA')&&temDepto('PLANEJAMENTO LOGÍSTICO'))depto='PLANEJAMENTO LOGÍSTICO';
+  c.dias.forEach(d=>{
+    const di=iso(d.data),dm=d.data.slice(0,5);if(emit&&di>=emit)return;
+    if(d.b.every(t=>!t)){if(d.fer||(adm&&di<adm)||[0,6].includes(new Date(di+'T00:00:00').getDay()))return;avisos.push(`${nome} · ${dm}: dia em branco no cartão — não foi lançado`);return;}
+    const hs=d.b.map(t=>{const m=_RH_SEC_HORA.exec(t);return m?m[1]:'';}),tem=hs.some(Boolean);
+    const txt=d.b.filter((t,i)=>t&&!hs[i]),just=txt.find(t=>!/^(folga|falta|feriado)$/i.test(t));
+    let status,obs='';
+    if(just){const j=_rhSecJustificativa(just);status=j.status;obs=j.obs||'';if(j.mostrar)porData[di]=j.mostrar;
+      if(j.desconhecida)avisos.push(`${nome} · ${dm}: justificativa "${just}" não é conhecida — o dia não contou como falta`);
+      else if(!tem&&!d.fer&&txt.length<4&&new Date(di+'T00:00:00').getDay()%6)avisos.push(`${nome} · ${dm}: ${j.rotulo} só em meio período e sem batida no outro — o dia todo ficou justificado`);
+    }else if(d.fer||txt.some(t=>/^feriado$/i.test(t)))status='Feriado';
+    else if(tem)status='Dia Normal';
+    else status=txt.some(t=>/^falta$/i.test(t))?'Falta':'Folga';
+    if(!just)for(let i=0;i<hs.length;i+=2){const x=hs[i],y=hs[i+1];
+      if(x&&y&&y<=x)avisos.push(`${nome} · ${dm}: entrada ${x} e saída ${y} — batida errada no cartão, corrija no Secullum e envie de novo`);
+      else if(!!x!==!!y)avisos.push(`${nome} · ${dm}: falta a batida de ${x?'saída (entrada '+x:'entrada (saída '+y})`);}
+    // com justificativa escrita, o motivo vai na coluna livre (mesma posição do comentário do Hponto)
+    if(obs){hs[6]=obs;hs[7]='';}
+    linhas.push([d.data,status,...hs]);
+  });
+  const E=t=>String(t||'').replace(/&/g,'&amp;').replace(/</g,'&lt;'),tr=a=>'<tr>'+a.map(t=>'<td>'+E(t)+'</td>').join('')+'</tr>';
+  const esc=Object.entries(c.escala);
+  const html='<table>'+tr(['Nome',nome])+tr(['Função',c.funcao])+tr(['Depart.',depto])+'</table>'
+    +(esc.length?'<table>'+tr(['Horario de Trabalho'])+esc.map(([k,v])=>tr([k.toLowerCase(),...v])).join('')+'</table>':'')
+    +'<table>'+tr(['Dia'])+linhas.map(tr).join('')+'</table>';
+  const r=await _rhParseArquivo({name:arquivo,text:async()=>html});
+  r.dias.forEach(d=>{if(porData[d.data])d.status=porData[d.data];});
+  r.diagnostico[0]='Cartão Ponto do Secullum'+(c.emitido?', emitido em '+c.emitido:'')+'.';
+  r.diagnostico.push(...avisos.map(a=>'⚠️ '+a));
+  if(!r.dias.length&&adm&&c.dias.length&&c.dias.every(d=>iso(d.data)<adm))r.semPeriodo=`${nome}: admissão em ${c.admissao}, depois do período deste cartão — nada a lançar`;
+  return Object.assign(r,{avisos,admissao:adm,secullum:true});
+}
 async function _rhParseArquivoTodos(file){
+  // Excel de verdade (.xlsx começa com "PK"; .xls binário com D0 CF) → Secullum. O .xls do Hponto é HTML e segue abaixo.
+  let buf=null;try{buf=await file.arrayBuffer();}catch(e){}
+  const b=buf?new Uint8Array(buf,0,Math.min(2,buf.byteLength)):[];
+  if((b[0]===0x50&&b[1]===0x4B)||(b[0]===0xD0&&b[1]===0xCF)){
+    const cs=_rhSecCartoes(buf);
+    if(!cs.length)return[{erro:new Error('esta planilha não é um Cartão Ponto do Secullum')}];
+    const out=[];for(let i=0;i<cs.length;i++){try{out.push(await _rhSecLerCartao(cs[i],file.name));}catch(e){out.push({erro:e,indice:i+1,nome:cs[i].nome});}}
+    out.total=cs.length;return out;
+  }
   let texto;try{texto=await file.text();}catch(e){return[{erro:new Error('não consegui ler o conteúdo do arquivo ('+(e.message||e)+')')}];}
   const partes=_rhSepararCartoes(texto);
   const out=[];
@@ -48711,7 +48823,7 @@ async function processarArquivosRhPonto(fileList){
   let cfgMudou=false;
   // (2026-10-30) um arquivo pode trazer vários cartões (planilha única do Hponto) — cada colaborador é
   // processado e contado separado; "ok"/"erros" passam a contar cartões (= colaboradores).
-  let totalCartoes=0;const nomesLidos=new Set();const novosNomes=[];const _tocados=new Map();
+  let totalCartoes=0;const confira=[];const nomesLidos=new Set();const novosNomes=[];const _tocados=new Map();
   for(const file of arquivos){
     let lista;
     try{lista=await _rhParseArquivoTodos(file);}catch(e){lista=[{erro:e}];}
@@ -48722,6 +48834,9 @@ async function processarArquivosRhPonto(fileList){
       try{
         if(dados.erro)throw dados.erro;
         nomesLidos.add(dados.nome);
+        {const _fL=_rhFuncionarioPorNome(dados.nome);if(_fL)nomesLidos.add(_fL.nome);}
+        if(dados.avisos)confira.push(...dados.avisos);
+        if(dados.semPeriodo){totalCartoes--;confira.push(dados.semPeriodo);continue;}
         if(!dados.dias.length){
           erros.push(rot+': nenhum dia concluído encontrado (só tinha hoje/dias futuros?).');
           detalhes.push({arquivo:rot,sucesso:false,linhas:dados.diagnostico});
@@ -48731,7 +48846,7 @@ async function processarArquivosRhPonto(fileList){
         const f=_rhGarantirFuncionario(dados.nome,dados.funcao,dados.departamento);
         _tocados.set(f.id,f);
         cfgMudou=true;
-        if(existiaAntes)atualizados++;else{novos++;novosNomes.push(dados.nome);}
+        if(existiaAntes)atualizados++;else{novos++;novosNomes.push(dados.nome);if(dados.admissao&&!f.dataAdmissao)f.dataAdmissao=dados.admissao;}
         await _rhSalvarRegistrosFuncionario(f.id,dados.dias,file.name);
         ok++;
         detalhes.push({arquivo:rot,sucesso:true,linhas:dados.diagnostico,nome:dados.nome,nDias:dados.dias.length});
@@ -48767,7 +48882,8 @@ async function processarArquivosRhPonto(fileList){
   // diagnóstico completo de cada um continua no quadro abaixo do botão de upload.
   const _resumoCurto=totalCartoes>3;
   const _extras=(novosNomes.length?`\n\n🆕 ${novosNomes.length} ${_plural(novosNomes.length,'colaborador novo cadastrado','colaboradores novos cadastrados')}: ${novosNomes.join(', ')}`:'')
-    +(ausentes.length?`\n\nℹ️ ${ausentes.length} ${_plural(ausentes.length,'colaborador do RH não veio','colaboradores do RH não vieram')} nesta planilha (nada foi apagado): ${ausentes.join(', ')}`:'');
+    +(ausentes.length?`\n\nℹ️ ${ausentes.length} ${_plural(ausentes.length,'colaborador do RH não veio','colaboradores do RH não vieram')} nesta planilha (nada foi apagado): ${ausentes.join(', ')}`:'')
+    +(confira.length?`\n\n⚠️ Confira:\n${confira.map(t=>'• '+t).join('\n')}`:'');
   if(erros.length){
     alert('❌ RH — problema ao processar:\n\n'+erros.join('\n\n')+(ok>0?`\n\n✅ ${ok} ${_plural(ok,'colaborador processado','colaboradores processados')} normalmente.`:'')+_extras);
   }else if(ok>0){
@@ -48793,6 +48909,7 @@ async function processarArquivosRhPonto(fileList){
     resumoEl.innerHTML=`<div style="padding:16px;border-radius:10px;border:2px solid ${erros.length?(ok>0?'#f59e0b':'#dc2626'):'#16a34a'};background:${erros.length?(ok>0?'#fffbeb':'#fef2f2'):'#f0fdf4'}">
       <div style="font-size:1rem;font-weight:800;color:${erros.length?(ok>0?'#92400e':'#991b1b'):'#166534'}">${tudoOk?'✅':(ok>0?'⚠️':'❌')} ${ok} de ${_N} ${_plural(_N,..._U)} ${_plural(_N,'processado','processados')} com sucesso</div>
       <div style="font-size:.85rem;margin-top:4px;color:var(--ink2)"><b>${novos}</b> ${_plural(novos,'colaborador','colaboradores')} ${_plural(novos,'novo','novos')} ${_plural(novos,'cadastrado','cadastrados')} · <b>${atualizados}</b> ${_plural(atualizados,'atualizado','atualizados')}${erros.length?` · <b style="color:#dc2626">${erros.length}</b> ${_plural(erros.length,..._U)} com problema (veja abaixo)`:''}</div>
+      ${confira.length?`<div style="margin-top:10px;font-size:.8rem;color:#92400e;line-height:1.55"><b>⚠️ Confira</b><br>${confira.map(t=>'• '+_rhEsc(t)).join('<br>')}</div>`:''}
       ${detalhesHtml}
     </div>`;
   }
@@ -79280,7 +79397,7 @@ function _rhEscalaDoCartao(root){
 }
 {const _ph=_rhParseHorarioSemanal;_rhParseHorarioSemanal=function(root){const r=_ph.apply(this,arguments);try{_rhUltimaEscalaArquivo=_rhEscalaDoCartao(root);}catch(e){}return r;};}
 {const _pa=_rhParseArquivo;_rhParseArquivo=async function(){_rhUltimaEscalaArquivo=null;const r=await _pa.apply(this,arguments);try{if(r&&r.nome&&_rhUltimaEscalaArquivo)_rhEscalaPorNome[r.nome]=_rhUltimaEscalaArquivo;}catch(e){}return r;};}
-{const _gf=_rhGarantirFuncionario;_rhGarantirFuncionario=function(nome){const f=_gf.apply(this,arguments);try{const e=_rhEscalaPorNome[nome];if(f&&e)f.escalaHponto=e;}catch(e){}return f;};}
+{const _gf=_rhGarantirFuncionario;_rhGarantirFuncionario=function(nome){const f=_gf.apply(this,arguments);try{const e=_rhEscalaPorNome[nome];if(f&&e&&!(f.escalaHponto&&_rhEscalaForaDoPadrao(f.escalaHponto)&&!_rhEscalaForaDoPadrao(e)))f.escalaHponto=e;}catch(e){}return f;};}
 function _rhEscalaTexto(e){const d=e&&(e.seg||e.ter||e.qua||e.qui||e.sex);if(!d)return'';return`Seg a Sex ${d.entrada}–${d.saidaAlmoco}${d.voltaAlmoco?' e '+d.voltaAlmoco+'–'+d.saida:''}${e.sab?` · Sáb ${e.sab.entrada}–${e.sab.voltaAlmoco?e.sab.saida:e.sab.saidaAlmoco}`:''}`;}
 function _rhEscalaForaDoPadrao(e){
   try{const h=_rhHorarioDeEscala(e),ent=_rhParseHoraHHMM(RH_HORARIO_PADRAO_EMPRESA.seg.entrada);
