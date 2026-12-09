@@ -34,7 +34,7 @@
      arquivo de propósito — ver _checarNovaVersaoSistema() mais abaixo, que lê só os
      primeiros KB do HTML publicado (sem baixar o arquivo de 2MB+ inteiro) pra comparar com
      este valor e avisar quem estiver com o navegador aberto que tem versão nova. -->
-<script>const APP_BUILD_VERSION='2026-12-08.32';</script>
+<script>const APP_BUILD_VERSION='2026-12-08.33';</script>
 <script>
 // ── Arquivos no Cloudinary com o NOME ORIGINAL (2026-10-27, a pedido do usuário: "ao baixar não
 // distorcer nem mudar o nome do arquivo") ──
@@ -74448,6 +74448,19 @@ async function _orc2IaPaginas(buf,lim){
   const pdf=await comPrazo(pdfjsLib.getDocument({data:buf}).promise,60000,'o PDF demorou demais pra abrir — confira a internet e tente de novo');
   const nPag=Math.max(0,Math.min(pdf.numPages,maxPag));const paginas=[];let nImg=0;const t0=Date.now();
   const msImg=lim&&lim.msPorImagem||45000;
+  // (2026-12-08) lim.todas: TODA página vai com a imagem inteira; o que sobra do limite vira partes ampliadas, começando pelas páginas
+  // de fachada, elevação e detalhe. Antes as primeiras pranchas gastavam o limite e as últimas iam só com o texto.
+  let quota=null;const relev=new Map();
+  if(lim&&lim.todas){
+    const inf=[];
+    for(let n=1;n<=nPag;n++){let t='',W=0,H=0;try{const pg=await pdf.getPage(n),v=pg.getViewport({scale:1});W=v.width;H=v.height;t=(await pg.getTextContent()).items.map(i=>i.str).join(' ');}catch(e){}
+      const u=t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase(),q=(x,m)=>Math.min(m,(u.match(x)||[]).length);
+      const rel=u.trim().length<40?3:q(/FACHADA|ELEVACAO/g,3)+q(/LETREIRO|LETRA CAIXA|LOGO|TOTEM|TESTEIRA/g,3)+q(/COMUNICACAO VISUAL|SINALIZACAO/g,2)+q(/DETALHE|VISTA/g,1)+(q(/\b\d{1,2}[.,]\d{2}\b/g,8)>=8?2:0);
+      relev.set(n,rel);inf.push({n,rel,tl:Math.max(W,H)>1300?Math.ceil(W/((lim&&lim.tile)||1100))*Math.ceil(H/((lim&&lim.tile)||1100)):0});}
+    quota=new Map();let sobra=maxImg;inf.sort((a,b)=>b.rel-a.rel||a.n-b.n);
+    inf.forEach(p=>{quota.set(p.n,sobra>0?1:0);if(sobra>0)sobra--;});
+    inf.forEach(p=>{if(p.tl&&quota.get(p.n)&&sobra>=p.tl){quota.set(p.n,2);sobra-=p.tl;}});
+  }
   for(let n=1;n<=nPag;n++){
     if(lim&&lim.cancelado&&lim.cancelado())throw new Error('leitura cancelada');
     prog(rotArq+'Preparando página '+n+' de '+nPag+(pdf.numPages>nPag?' (o PDF tem '+pdf.numPages+'; leio as '+nPag+' primeiras)':'')+'… '+Math.round((Date.now()-t0)/1000)+'s');
@@ -74458,8 +74471,8 @@ async function _orc2IaPaginas(buf,lim){
     const imgs=[];
     // pedaços a mandar, na mesma ordem e com o mesmo limite de imagens de antes
     const pedacos=[];
-    if(nImg<maxImg){pedacos.push({x0:0,y0:0,w:W,h:H,rot:grande?'página inteira':''});nImg++;}
-    if(grande){const ox=W*0.06,oy=H*0.06,cw=W/cols,ch=H/lins;
+    if(quota?quota.get(n)>0:nImg<maxImg){pedacos.push({x0:0,y0:0,w:W,h:H,rot:grande?'página inteira':''});nImg++;}
+    if(grande&&(!quota||quota.get(n)>1)){const ox=W*0.06,oy=H*0.06,cw=W/cols,ch=H/lins;
       for(let r=0;r<lins;r++)for(let c=0;c<cols;c++){if(nImg>=maxImg)break;
         const x0=Math.max(0,c*cw-ox),y0=Math.max(0,r*ch-oy),x1=Math.min(W,(c+1)*cw+ox),y1=Math.min(H,(r+1)*ch+oy);
         pedacos.push({x0,y0,w:x1-x0,h:y1-y0,rot:'parte '+(r*cols+c+1)+' de '+(cols*lins)+' (linha '+(r+1)+', coluna '+(c+1)+')'});nImg++;}}
@@ -74506,7 +74519,7 @@ async function _orc2IaPaginas(buf,lim){
         else await desenhar(p);
       }
     }else if(pedacos.length)await desenhar(pedacos[0]);
-    paginas.push({n,texto,imgs});
+    paginas.push({n,texto,imgs,rel:relev.get(n)||0});
   }
   return{paginas,total:pdf.numPages,lidas:nPag,nImg};
 }
@@ -93451,7 +93464,8 @@ SEM PLANILHA DO CLIENTE nesta leitura: linha_planilha, medida_planilha e pedir_c
 // ── leitura (substitui a de 2026-10-08, mesmo comportamento quando não há planilha nem prancha a economizar) ──
 // a IA não apontou a imagem: usa a da página citada em "onde" (ex.: "pág. 17, Elevação Frontal")
 function _iaxImgPelaPagina(onde,imgs,varios){
-  const t=String(onde||''),p=+((t.match(/p[áa]g(?:ina)?s?\.?\s*(\d+)/i)||[])[1]||0),a=+((t.match(/arquivo\s*(\d+)/i)||[])[1]||0);
+  const t=String(onde||''),p=+((t.match(/p[áa]g(?:ina)?s?\.?\s*(\d+)/i)||[])[1]||0);let a=+((t.match(/arquivo\s*(\d+)/i)||[])[1]||0);
+  if(p&&varios&&!a){const q=[...new Set(imgs.filter(x=>x.pag===p).map(x=>x.arq))];if(q.length===1)a=q[0];}
   if(!p||(varios&&!a))return 0;
   return imgs.findIndex(x=>x.pag===p&&(!varios||x.arq===a))+1;
 }
@@ -93491,21 +93505,25 @@ VÁRIOS ARQUIVOS
       +(economizar?`
 - As pranchas que não são de comunicação visual (demolição, civil, layout, forro, cortes etc.) foram enviadas só com o TEXTO extraído, sem imagem; as de comunicação visual (fachada, CV, detalhes) vêm com imagem.`:'')
       +(planilhas.length?_orc13PromptPlanilha(planilhas.map(p=>p.name),plTexto,plImgs.length):_ORC13_SEM_PLANILHA)
-      +'\n\nLER OS DESENHOS, NÃO SÓ A LEGENDA\n- A medida de cada item sai das COTAS do DESENHO dele (elevação, vista, detalhe). Siga a chamada (número no círculo) da legenda até a peça no desenho e leia as cotas ao redor. A legenda só completa o que o desenho não cota.\n- PROIBIDO usar a medida da variação do CATÁLOGO como se fosse a do projeto. Sem cota nem medida escrita para um lado, ponha 0 nesse lado, origem_medida "nao_encontrada" e confianca "baixa".\n- Produto do catálogo com "PREÇO POR LETRA" no nome: quantidade = número de letras do nome escrito no projeto (ex.: CARBEL = 6), e diga isso na observacao.\n\nIMAGEM DO ITEM\n- imagem = o número N da imagem [IMG N] em que o item aparece MELHOR (de preferência a elevação, a vista ou o detalhe dele, na parte da prancha onde ele está; senão o quadro de itens); 0 se não aparecer em nenhuma imagem.'}];
+      +'\n\nLER OS DESENHOS, NÃO SÓ A LEGENDA\n- A medida de cada item sai das COTAS do DESENHO dele (elevação, vista, detalhe). Siga a chamada (número no círculo) da legenda até a peça no desenho e leia as cotas ao redor. A legenda só completa o que o desenho não cota.\n- PROIBIDO usar a medida da variação do CATÁLOGO como se fosse a do projeto. Há uma cota que parece ser da peça, mas sem certeza: USE essa cota, com origem_medida "estimada" e confianca "media", e diga a dúvida na observacao. Só ponha 0 num lado quando não houver nenhuma cota nem medida escrita para ele (origem_medida "nao_encontrada" e confianca "baixa").\n- Produto do catálogo com "PREÇO POR LETRA" no nome: quantidade = número de letras do nome escrito no projeto (ex.: CARBEL = 6), e diga isso na observacao.\n\nIMAGEM DO ITEM\n- imagem = o número N da imagem [IMG N] em que o item aparece MELHOR (de preferência a elevação, a vista ou o detalhe dele, na parte da prancha onde ele está; senão o quadro de itens); 0 se não aparecer em nenhuma imagem.'}];
+    // quantas páginas tem cada PDF: o limite de imagens é dividido pelas páginas, não pelos arquivos
+    const nPags=[];for(const f of files){let n=1;if(files.length>1&&_orc2IaEhPdf(f)&&!soTexto(f)&&window.pdfjsLib){try{if(!pdfjsLib.GlobalWorkerOptions.workerSrc)pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';const d=await Promise.race([pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise,new Promise((_,x)=>setTimeout(()=>x(new Error('tempo')),15000))]);n=d.numPages||1;d.destroy();}catch(e){}}nPags.push(Math.min(n,ORC2_IA_MAX_PAG));}
+    const pgsIa=[]; // páginas lidas, pra 2ª leitura com zoom achar o desenho mesmo quando a imagem não foi
     const imgsIa=[]; // (2026-12-08) imagens do projeto, pra mostrar ao lado do item do caderno na conferência
     let restImg=ORC2_IA_MAX_IMG,restPag=ORC2_IA_MAX_PAG,totPag=0,totImg=0,cortados=[];orc2._iaCapa=null;
     for(let k=0;k<files.length;k++){
       const f=files[k];const rot=varios?'Arquivo '+(k+1)+' de '+files.length+' ('+f.name+')':'';
       if(restPag<=0||(restImg<=0&&!soTexto(f))){cortados.push(f.name);continue;}
       // reserva 1 imagem pra cada próximo arquivo que vai com imagem
-      const reservar=files.slice(k+1).filter(x=>!soTexto(x)).length;
-      const lim={img:soTexto(f)?0:Math.max(1,restImg-reservar),pag:restPag,rot};
+      const reservar=files.slice(k+1).reduce((t,x,j)=>t+(soTexto(x)?0:nPags[k+1+j]),0),cabe=restImg-reservar;
+      const lim={img:soTexto(f)?0:Math.max(1,cabe>=nPags[k]?cabe:Math.floor(restImg*nPags[k]/(nPags[k]+reservar))),pag:restPag,rot,todas:!soTexto(f)};
       let pg;
       if(_orc2IaEhImagem(f)){_orc2IaProgresso((rot?rot+' — ':'')+'Preparando imagem…');pg=await _orc2IaImagemArq(f,lim.img);}
       else pg=await _orc2IaPaginas(await f.arrayBuffer(),lim);
       if(!orc2._iaCapa&&plImgs.indexOf(f)<0){try{orc2._iaCapa=(pg.paginas[0]&&pg.paginas[0].imgs[0]&&pg.paginas[0].imgs[0].data)||null;}catch(e){}}
       if(varios)content.push({type:'text',text:`##### ARQUIVO ${k+1} de ${files.length}: ${f.name}${_orc2IaEhImagem(f)?' (imagem)':' ('+pg.total+(pg.total===1?' página':' páginas')+(soTexto(f)?', só o texto':'')+')'}`});
       pg.paginas.forEach(p=>{
+        if(plImgs.indexOf(f)<0)pgsIa.push({arq:k+1,pag:_orc2IaEhImagem(f)?0:p.n,rel:_orc2IaEhImagem(f)?3:p.rel||0});
         const pre=varios?'Arquivo '+(k+1)+', ':'';
         if(!_orc2IaEhImagem(f))content.push({type:'text',text:`=== ${pre}PÁGINA ${p.n} de ${pg.total} — texto extraído: ${p.texto||'(sem texto)'}`});
         p.imgs.forEach(im=>{const ehI=_orc2IaEhImagem(f);imgsIa.push({data:im.data,arq:k+1,pag:ehI?0:p.n,rot:(varios?f.name+' · ':'')+(ehI?'Imagem':'Página '+p.n)+(im.rot?' — '+im.rot:'')});content.push({type:'text',text:`[IMG ${imgsIa.length}] ${pre}${_orc2IaEhImagem(f)?'Imagem':'Página '+p.n}${im.rot?' — '+im.rot:''}:`});content.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:im.data}});});
@@ -93527,7 +93545,7 @@ VÁRIOS ARQUIVOS
     const itens=(out.itens||[]).map(it=>_orc2IaNormItem(it));
     itens.forEach(it=>{if(it.tipo==='manual'&&!it.preco){const sg=_orc2SugestaoAvulso(it.descricao);if(sg){it.preco=String(sg.preco);it.obs=(it.obs?it.obs+' · ':'')+'preço do último orçamento ("'+sg.nome+'")';}}});
     itens.forEach(it=>{if(!imgsIa[it.img-1])it.img=_iaxImgPelaPagina(it.onde,imgsIa,varios);});
-    orc2.ia={status:'ok',imgs:imgsIa,arquivo:rotulo,modelo,cliente:out.cliente||'',cidade:out.cidade||'',uf:String(out.uf||'').toUpperCase().slice(0,2),resumo:out.resumo||'',itens,bruto:out,uso:js.usage||null,paginas:totPag,imagens:totImg,seg:Math.round((Date.now()-orc2.ia.inicio)/1000),
+    orc2.ia={status:'ok',imgs:imgsIa,pgs:pgsIa,arquivo:rotulo,modelo,cliente:out.cliente||'',cidade:out.cidade||'',uf:String(out.uf||'').toUpperCase().slice(0,2),resumo:out.resumo||'',itens,bruto:out,uso:js.usage||null,paginas:totPag,imagens:totImg,seg:Math.round((Date.now()-orc2.ia.inicio)/1000),
       temPlanilha:planilhas.length>0,planilha:planilhas.map(p=>p.name).join(', ')};
     try{if(window._pslSoDoCliente)window._pslSoDoCliente();}catch(e){}
     _orc2IaPreencherProjeto();
@@ -101168,8 +101186,9 @@ const GRANDA_SLOGAN_IMG="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBD
     return'ok';}
   function aviso(it){
     const c=_orc2IaCalc(it);if(semProd(it))return'Escolha o produto relacionado';if(!c.ok)return _orcDescCap?String(c.msg||'').replace(/^./,x=>x.toUpperCase()):c.msg;
-    const un=unid(it);if(un)return un;if(it.cot&&it.cot.sug)return'A cota do desenho diz '+medL(it.cot)+' — confira';if(it.cot&&it.cot.aplicada)return'Medida da cota do desenho (antes: '+it.cot.de+') — confira';if(it.pedir)return it.pedir;const k=typeof _orc13Chave==='function'?_orc13Chave(it):'';
+    const un=unid(it);if(un)return un;if(it.cot&&it.cot.sug)return'A cota do desenho diz '+medL(it.cot)+' — confira';if(it.cot&&it.cot.aplicada)return it.cot.av||'Medida da cota do desenho (antes: '+it.cot.de+') — confira';if(it.pedir)return it.pedir;const k=typeof _orc13Chave==='function'?_orc13Chave(it):'';
     if(k==='divergente')return'Planilha e projeto com medidas diferentes — escolha uma';if(k==='nao_encontrada')return'Sem medida no projeto — pedir ao cliente';
+    if(it.conf!=='alta'&&(N(it.largura)>0)!==(N(it.altura)>0))return N(it.largura)>0?'Falta a altura':'Falta a largura';
     if(k==='estimada'||it.conf==='media')return'Medida deduzida — confira';if(it.conf==='baixa')return'Medida não achada no projeto';
     if(it.porMemoria&&!it._escolhidoManual)return'Produto ligado pelo histórico — confira';return'';}
   function chip(it){
@@ -101177,7 +101196,7 @@ const GRANDA_SLOGAN_IMG="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBD
     if(semProd(it))return`<span class="iax-pd iax-pd-x">Escolher produto</span>`;
     const cls=o.tipo==='catalogo'?'iax-pd-c':o.tipo==='manual'?'iax-pd-m':'iax-pd-k';
     return`<span class="iax-pd ${cls}" title="${E((o.cod?o.cod+' · ':'')+o.nome)}">${o.ic} ${E(o.cod?o.cod+' · '+o.nome:o.nome)}</span>`;}
-  function med(it){const q=Math.max(1,parseInt(it.qtd)||1),L=N(it.largura),A=N(it.altura);return q+'× · '+(L>0&&A>0?fm(L)+' × '+fm(A)+' m':L>0?fm(L)+' m':'sem medida');}
+  function med(it){const q=Math.max(1,parseInt(it.qtd)||1),L=N(it.largura),A=N(it.altura);return q+'× · '+(L>0&&A>0?fm(L)+' × '+fm(A)+' m':L>0?fm(L)+'\u00a0m':A>0?'altura '+fm(A)+'\u00a0m':'sem medida');}
   function preco(it){const c=_orc2IaCalc(it);return c.ok?`<b>${_orcxBRL(c.unit*Math.max(1,parseInt(it.qtd)||1))}</b>`:`<span class="iax-sp">${E(c.msg)}</span>`;}
   function detHtml(it,i){
     const inp=(k,ph,t)=>`<input class="fc no-upper" ${t==='n'?'type="number" min="0" step="0.01"':''} placeholder="${ph||''}" value="${E(it[k])}" oninput="orc2IaCampo(${i},'${k}',this.value)">`;
@@ -101191,7 +101210,7 @@ const GRANDA_SLOGAN_IMG="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBD
       <div class="iax-g"><div class="iax-nm"><label>Nome do item</label>${inp('descricao')}</div><div><label>Qtd</label><input class="fc no-upper" type="number" min="1" step="1" value="${E(it.qtd)}" oninput="orc2IaCampo(${i},'qtd',this.value)"></div><div><label>Largura m</label>${inp('largura','0,00','n')}</div><div><label>Altura m</label>${inp('altura','0,00','n')}</div>${ex}</div>
       <div class="iax-sec"><label>Produto relacionado</label>${_orc11ProdBotao(it,i)}</div>
       ${faixa?`<div class="iax-sec">${faixa}</div>`:''}
-      ${it.cot?`<div class="iax-de">📐 <b>Cota lida no desenho:</b> ${E(it.cot.txt||medL(it.cot))}${it.cot.sug?` <button type="button" class="orcx-link" style="white-space:nowrap" onclick="iaxUsarCota(${i})">usar ${medL(it.cot)}</button>`:''}</div>`:''}
+      ${it.cot?`<div class="iax-de">📐 <b>Medida:</b> ${E(it.cot.txt||medL(it.cot))}${it.cot.sug?` <button type="button" class="orcx-link" style="white-space:nowrap" onclick="iaxUsarCota(${i})">usar ${medL(it.cot)}</button>`:''}</div>`:''}
       ${de?`<div class="iax-de">📄 <b>De onde veio:</b> ${E(de)}</div>`:''}</div>`;}
   // linha (o id orc2-ia-l-i é o mesmo de antes: quem redesenha a linha continua funcionando)
   _orc2IaHtmlLinha=function(it,i){
@@ -101262,7 +101281,8 @@ const GRANDA_SLOGAN_IMG="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBD
   function linhaLeve(i){const it=orc2.ia&&orc2.ia.itens[i],el=document.getElementById('orc2-ia-l-'+i);if(!it||!el)return;const s=situ(it),av=aviso(it);
     el.dataset.st=s;el.classList.toggle('off',!it.sel);const d=el.querySelector('.iax-dot');if(d)d.style.background=ST[s][0];
     const a=el.querySelector('.iax-av');if(a){a.className='iax-av'+(av?' w':'');a.textContent=av?'⚠️ '+av:(it.onde||'');}
-    const n=el.querySelector('.iax-n');if(n)n.textContent=it.descricao||'Item sem nome';const m=el.querySelector('.iax-md');if(m)m.textContent=med(it);const cm=el.querySelector('.iax-cmp');if(cm)cm.innerHTML=cmp(it);}
+    const n=el.querySelector('.iax-n');if(n)n.textContent=it.descricao||'Item sem nome';const m=el.querySelector('.iax-md');if(m)m.textContent=med(it);const cm=el.querySelector('.iax-cmp');if(cm)cm.innerHTML=cmp(it);
+    ['largura','altura'].forEach(k=>{const x=el.querySelector(`.iax-det input[oninput*="'${k}'"]`);if(x&&x!==document.activeElement&&x.value!==String(it[k]||''))x.value=it[k]||'';});}
   {const _c=orc2IaCampo;orc2IaCampo=function(i,k){try{const it=orc2.ia&&orc2.ia.itens[i];if(it&&(k==='largura'||k==='altura')){it._medMao=true;if(it.cot){it.cot.ok=true;it.cot.sug=it.cot.aplicada=false;}}}catch(e){}const r=_c.apply(this,arguments);try{linhaLeve(i);atualizar();}catch(e){}return r;};}
   if(typeof orc11Escolher==='function'){const _e=orc11Escolher;orc11Escolher=function(){const r=_e.apply(this,arguments);try{atualizar();}catch(e){}return r;};}
   if(typeof orc13UsarMedida==='function'){const _u=orc13UsarMedida;orc13UsarMedida=function(){const r=_u.apply(this,arguments);try{atualizar();}catch(e){}return r;};}
@@ -109002,105 +109022,179 @@ function _ppSemAc(s){return String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,''
 })();
 </script>
 <script>
-// ══ LEITURA DO PROJETO: 2ª LEITURA COM ZOOM, SÓ PARA AS COTAS DOS DESENHOS (2026-12-08, Clabonde: "não quero que ele leia somente a
-// legenda, tem que ler os desenhos também, claramente nesse desenho fala ali a medida") ══
-// A página inteira vai pra IA com 1568 px: numa A3 a cota fica com uns 5 px e não dá pra ler. Depois da leitura normal, as páginas onde
-// os itens estão desenhados (primeiro as dos itens com medida em dúvida) são mandadas em partes ampliadas, com os números que o PDF tem
-// em texto e a posição deles. Roda em segundo plano: a conferência já fica liberada.
-// • Medida que estava em dúvida: passa a ser a da cota (mostra a de antes). • Medida que já era certa e a cota diz outra: só avisa.
-// • Medida digitada por alguém nunca é trocada. • A imagem do item passa a ser a parte ampliada.
+// ══ LEITURA DO PROJETO: 2ª LEITURA COM ZOOM, SÓ PARA AS MEDIDAS (v2, 2026-12-08, Clabonde: "leu o projeto Omoda mas não coloca as
+// dimensões pra mim") ══
+// O que falhava na v1: só ampliava página que já tinha ido com imagem na 1ª leitura. Em PDF de prancha grande as imagens acabavam nas
+// primeiras páginas e a página do item (ex.: 17) ia só com o texto: o desenho nunca era visto, e o item ficava sem medida.
+// • A página a ampliar sai da imagem do item E da página citada em "onde". Uma chamada por página (inteira + partes ampliadas).
+// • Item ainda sem medida depois disso: olha mais páginas de fachada/elevação/detalhe do projeto.
+// • Ordem: cota do desenho → medida escrita na legenda → proporção do desenho → (só letreiro de nome fixo, com a mesma altura de letra)
+//   largura do caderno. As duas últimas só preenchem lado vazio e ficam em "Pra conferir", dizendo de onde veio.
+// • Medida que já era certa e a cota diz outra: só avisa. Medida digitada por alguém nunca é trocada.
 (function(){
   'use strict';
-  const MAX_IMG=36,MAX_PAG=5,fm=n=>(Math.round(n*100)/100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}),N=v=>_orc2Num(v);
+  const MAX_PAG=8,MAX_EXTRA=3,fm=n=>(Math.round(n*100)/100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}),N=v=>_orc2Num(v);
   const med=(l,a)=>l>0&&a>0?fm(l)+' × '+fm(a)+' m':l>0?fm(l)+' m de largura':a>0?fm(a)+' m de altura':'sem medida';
-  const prazo=(p,ms)=>Promise.race([p,new Promise((_,r)=>setTimeout(()=>r(new Error('demorou demais')),ms))]);
-  const duvida=it=>it.conf!=='alta'||!(N(it.largura)>0&&N(it.altura)>0)||['estimada','nao_encontrada'].includes(it.origem);
-  const grade=(W,H,t)=>{const c=Math.min(4,Math.max(1,Math.ceil(W/t))),l=Math.min(3,Math.max(1,Math.ceil(H/t))),o=[];
-    for(let r=0;r<l;r++)for(let k=0;k<c;k++){const cw=W/c,ch=H/l,x0=Math.max(0,k*cw-cw*.08),y0=Math.max(0,r*ch-ch*.08);o.push({x0,y0,w:Math.min(W,(k+1)*cw+cw*.08)-x0,h:Math.min(H,(r+1)*ch+ch*.08)-y0,rot:'ampliada, linha '+(r+1)+' coluna '+(k+1)});}return o;};
-  async function partes(f,pag){
-    const out=[];
+  const espera=ms=>new Promise(r=>setTimeout(r,ms));
+  const prazo=(p,ms)=>{let t;return Promise.race([p,new Promise((_,r)=>{t=setTimeout(()=>r(new Error('demorou demais')),ms);})]).finally(()=>clearTimeout(t));};
+  const falta=it=>!(N(it.largura)>0&&N(it.altura)>0);
+  const duvida=it=>it.conf!=='alta'||falta(it)||['estimada','nao_encontrada'].includes(it.origem);
+  const PX=/iPhone|iPad|Android/i.test(navigator.userAgent)?14e6:40e6; // memória do desenho ampliado
+  // páginas citadas em "onde": "pág. 17, Elevação", "págs. 16 e 17", "arquivo 2 (X.pdf), pág. 1"
+  window._iaxPaginasDoTexto=function(onde){const out=[];let arq=0;
+    String(onde||'').replace(/arquivo\s*(\d+)|p[áa]g(?:ina)?s?\.?\s*(\d+)((?:\s*(?:\/|e|,\s*p[áa]g\.?)\s*\d+(?!\s*[,.]\d))*)/gi,(m,a,p,r)=>{if(a){arq=+a;return m;}out.push({arq,pag:+p});(String(r||'').match(/\d+/g)||[]).forEach(x=>out.push({arq,pag:+x}));return m;});return out;};
+  function paginasDoItem(ia,it){
+    const r=[],add=(a,p)=>{if(ia.pgs.some(x=>x.arq===a&&x.pag===p)&&!r.some(x=>x.arq===a&&x.pag===p))r.push({arq:a,pag:p});};
+    const g=ia.imgs[it.img-1];if(g)add(g.arq,g.pag);
+    window._iaxPaginasDoTexto(it.onde).forEach(x=>{if(x.arq){add(x.arq,x.pag);return;}const c=ia.pgs.filter(y=>y.pag===x.pag);if(c.length===1)add(c[0].arq,x.pag);});
+    return r.slice(0,3);
+  }
+  const grade=(W,H,t,mc,ml)=>{const c=Math.min(mc,Math.max(1,Math.ceil(W/t))),l=Math.min(ml,Math.max(1,Math.ceil(H/t))),o=[];
+    for(let r=0;r<l;r++)for(let k=0;k<c;k++){const cw=W/c,ch=H/l,x0=Math.max(0,k*cw-cw*.1),y0=Math.max(0,r*ch-ch*.1);o.push({x0,y0,w:Math.min(W,(k+1)*cw+cw*.1)-x0,h:Math.min(H,(r+1)*ch+ch*.1)-y0,rot:'ampliada, linha '+(r+1)+' coluna '+(k+1)});}return o;};
+  function recortar(src,W,H,e,g,tx){ // src = página já desenhada na escala e
+    const jpg=p=>{const f=Math.min(1568/Math.max(p.w*e,p.h*e),1),cv=document.createElement('canvas');cv.width=Math.max(1,Math.round(p.w*e*f));cv.height=Math.max(1,Math.round(p.h*e*f));
+      const x=cv.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,cv.width,cv.height);x.imageSmoothingQuality='high';x.drawImage(src,p.x0*e,p.y0*e,p.w*e,p.h*e,0,0,cv.width,cv.height);const d=cv.toDataURL('image/jpeg',.85).split(',')[1];cv.width=cv.height=0;return d;};
+    return[{x0:0,y0:0,w:W,h:H,rot:'inteira',ni:1},...(g.length>1?g:[])].map(p=>({data:jpg(p),rot:p.rot,num:p.ni&&g.length>1?'':tx.filter(t=>t.x>=p.x0&&t.x<=p.x0+p.w&&t.y>=p.y0&&t.y<=p.y0+p.h).slice(0,200).map(t=>t.s+' ('+Math.round((t.x-p.x0)/p.w*100)+'%,'+Math.round((t.y-p.y0)/p.h*100)+'%'+(t.v?',em pé':'')+')').join('; ')}));
+  }
+  async function partes(f,pag,abertos){
     if(_orc2IaEhImagem(f)){
       const u=URL.createObjectURL(f);
       try{const im=await new Promise((s,r)=>{const i=new Image();i.onload=()=>s(i);i.onerror=()=>r(new Error('imagem'));i.src=u;});
-        const W=im.naturalWidth,H=im.naturalHeight;if(Math.max(W,H)<=1600)return[]; // já foi inteira na nitidez máxima
-        for(const p of grade(W,H,Math.max(W,H)/3)){const e=Math.min(1568/Math.max(p.w,p.h),2),cv=document.createElement('canvas');cv.width=Math.round(p.w*e);cv.height=Math.round(p.h*e);const x=cv.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,cv.width,cv.height);x.drawImage(im,p.x0,p.y0,p.w,p.h,0,0,cv.width,cv.height);out.push({data:cv.toDataURL('image/jpeg',.85).split(',')[1],rot:p.rot,num:''});}
+        const W=im.naturalWidth,H=im.naturalHeight,m=Math.max(W,H);return recortar(im,W,H,1,m>1600?grade(W,H,Math.max(m/4,900),4,3):[],[]);
       }finally{URL.revokeObjectURL(u);}
-      return out;
     }
-    const pdf=await prazo(pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise,60000);
-    try{
-      const pg=await pdf.getPage(pag),v1=pg.getViewport({scale:1}),W=v1.width,H=v1.height;
-      let tx=[];try{tx=(await pg.getTextContent()).items.map(t=>{const[x,y]=v1.convertToViewportPoint(t.transform[4],t.transform[5]);return{s:String(t.str||'').trim(),x,y};}).filter(t=>/\d/.test(t.s)&&t.s.length<=14);}catch(e){}
-      for(const p of grade(W,H,430)){
-        const e=Math.min(1568/Math.max(p.w,p.h),6),cv=document.createElement('canvas');cv.width=Math.round(p.w*e);cv.height=Math.round(p.h*e);
-        const x=cv.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,cv.width,cv.height);x.translate(-p.x0*e,-p.y0*e);
-        const tr=pg.render({canvasContext:x,viewport:pg.getViewport({scale:e})});
-        try{await prazo(tr.promise,45000);}catch(er){try{tr.cancel();}catch(y){}continue;}
-        out.push({data:cv.toDataURL('image/jpeg',.85).split(',')[1],rot:p.rot,num:tx.filter(t=>t.x>=p.x0&&t.x<=p.x0+p.w&&t.y>=p.y0&&t.y<=p.y0+p.h).slice(0,150).map(t=>t.s+' ('+Math.round((t.x-p.x0)/p.w*100)+'%,'+Math.round((t.y-p.y0)/p.h*100)+'%)').join('; ')});
-        cv.width=cv.height=0;
-      }
-    }finally{try{pdf.destroy();}catch(e){}}
-    return out;
+    if(!abertos.has(f))abertos.set(f,await prazo(pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise,60000));
+    const pg=await abertos.get(f).getPage(pag),v1=pg.getViewport({scale:1}),W=v1.width,H=v1.height;
+    let tx=[];try{tx=(await pg.getTextContent()).items.map(t=>{const m=pdfjsLib.Util.transform(v1.transform,t.transform);return{s:String(t.str||'').trim(),x:m[4],y:m[5],v:Math.abs(m[1])>Math.abs(m[0])};}).filter(t=>/\d/.test(t.s)&&t.s.length<=14);}catch(e){}
+    const g=Math.max(W,H)>1300?grade(W,H,600,5,4):grade(W,H,430,4,3);
+    const e=Math.min(1568/Math.max(...g.map(p=>Math.max(p.w,p.h))),6,Math.sqrt(PX/(W*H)),15000/Math.max(W,H));
+    const cv=document.createElement('canvas');cv.width=Math.round(W*e);cv.height=Math.round(H*e);const x=cv.getContext('2d');
+    try{x.fillStyle='#fff';x.fillRect(0,0,cv.width,cv.height);
+      const tr=pg.render({canvasContext:x,viewport:pg.getViewport({scale:e})});
+      try{await prazo(tr.promise,150000);}catch(er){try{tr.cancel();}catch(y){}throw er;}
+      return recortar(cv,W,H,e,g,tx);
+    }finally{cv.width=cv.height=0;try{pg.cleanup();}catch(y){}}
   }
-  const SCHEMA={type:'object',additionalProperties:false,required:['itens'],properties:{itens:{type:'array',items:{type:'object',additionalProperties:false,required:['n','achou','largura_m','altura_m','cota','imagem','confianca'],properties:{
-    n:{type:'integer'},achou:{type:'boolean'},largura_m:{type:'number'},altura_m:{type:'number'},cota:{type:'string'},imagem:{type:'integer'},confianca:{type:'string',enum:['alta','media','baixa']}}}}}};
-  const PROMPT=l=>`Você confere medidas de projetos de comunicação visual. Um primeiro leitor listou os itens abaixo olhando as páginas inteiras, em tamanho pequeno, e pode ter se guiado só pela legenda. Agora você recebe as MESMAS páginas em partes AMPLIADAS. Para cada item, ache o DESENHO dele e leia as COTAS (linhas com setas ou traços nas pontas e o número no meio ou ao lado).
+  const DE=['cota','legenda','escala','nenhuma'];
+  const SCHEMA={type:'object',additionalProperties:false,required:['itens'],properties:{itens:{type:'array',items:{type:'object',additionalProperties:false,required:['n','leitura','achou','largura_m','largura_de','altura_m','altura_de','imagem','confianca','resumo'],properties:{
+    n:{type:'integer'},leitura:{type:'string',description:'onde está o desenho da peça e quais cotas existem ao redor dela, com o que cada uma mede'},achou:{type:'boolean',description:'o desenho deste item está nesta página'},
+    largura_m:{type:'number'},largura_de:{type:'string',enum:DE},altura_m:{type:'number'},altura_de:{type:'string',enum:DE},imagem:{type:'integer'},confianca:{type:'string',enum:['alta','media','baixa']},resumo:{type:'string',description:'uma frase curta para o orçamentista: a medida e de onde saiu'}}}}}};
+  const PROMPT=l=>`Você é orçamentista de comunicação visual e está levantando as MEDIDAS das peças numa página de projeto. Recebe a página inteira e depois a mesma página em partes AMPLIADAS. Para cada item da lista, ache o DESENHO dele e diga a largura e a altura.
+
+COMO MEDIR (nesta ordem, para cada lado)
+1) "cota": linha de cota do desenho (setas ou traços nas pontas, número no meio ou ao lado). Veja onde a linha começa e termina para saber o que ela mede. Cota horizontal é largura; cota vertical é altura. Cotas parciais da mesma peça: some.
+2) "legenda": medida do item escrita na legenda, no quadro ou na nota (ex.: "H=20cm" é a altura da letra).
+3) "escala": não há cota nem texto para esse lado, mas a peça está desenhada. Meça pela PROPORÇÃO: compare o comprimento da peça com uma medida conhecida no MESMO desenho (a altura da própria letra, a cota de uma peça ao lado, a cota total da fachada). Explique a conta em "leitura". confianca "media" ou "baixa".
+4) "nenhuma" e 0: a peça não está desenhada nesta página ou não há nenhuma referência de tamanho.
+O orçamentista precisa da medida: se a peça está desenhada, não deixe um lado em 0 quando dá para usar 1, 2 ou 3. Cota que parece ser da peça mas sem certeza: use, com confianca "baixa", e diga a dúvida em "resumo".
 
 REGRAS
-- O desenho vale mais que a legenda. O número dentro de um círculo (chamada) liga o desenho ao item da legenda: siga a linha da chamada até a peça.
-- Vertical ou horizontal: cota horizontal é largura, cota vertical é altura. Veja em que ponto a linha da cota começa e termina para saber o que ela mede.
-- Letreiro com base, trilho ou estrutura própria desenhada junto: largura_m = a cota que mede o conjunto. altura_m = a altura das LETRAS quando a legenda ou uma cota informa; a altura do conjunto só se não houver a das letras. Escreva as duas em "cota".
-- Números em metros com vírgula (2,71) ou em centímetros/milímetros (271, 2710): confira pela escala do desenho e responda em METROS.
-- A lista "números" de cada parte vem do próprio PDF, com a posição (% da esquerda, % do topo): use para confirmar o número que você vê na imagem.
-- Cotas parciais da mesma peça: some. Não use cota de parede, porta, piso ou terreno como se fosse do item.
-- NUNCA deduza pela escala, pela legenda do produto ou por tamanho padrão de catálogo. Sem cota do item no desenho: achou=false e zeros. Cota só de um dos lados: preencha esse lado e deixe 0 no outro.
-- cota: texto curto com o que leu e onde (ex.: "2,71 de largura na base do letreiro; 0,55 da base até a viga; letra 0,28 pela legenda").
-- imagem: número N da [IMG N] onde o item aparece melhor, com a cota; 0 se não aparece.
-- Responda um objeto para cada item da lista, com o mesmo n.
+- O número dentro de um círculo (chamada) liga o desenho ao item da legenda: siga a linha até a peça.
+- Letreiro com base, trilho ou estrutura própria: largura = a do conjunto; altura = a das LETRAS quando informada; senão a do conjunto. Cite as duas em "resumo".
+- Números em metros com vírgula (2,71), centímetros (271) ou milímetros (2710): confira pelo tamanho do desenho e responda em METROS.
+- "números" de cada parte vem do próprio PDF, com a posição (% da esquerda, % do topo); "em pé" = texto girado, normalmente cota vertical. Use para confirmar o que vê.
+- Não use cota de parede, porta, piso, vidro ou terreno como se fosse da peça.
+- NUNCA use tamanho padrão de catálogo nem de memória: só o que está nesta página.
+- achou=true só se o desenho DESTE item está nesta página. Peça parecida de outra fachada ou com outro texto não vale.
+- imagem: número N da [IMG N] ampliada em que a peça e a medida aparecem melhor; 0 se não aparece.
+- Responda um objeto para cada item, com o mesmo n da lista.
 
 ITENS
 ${l}`;
   const ban=(ia,t,c)=>{ia.cotMsg=t;ia.cotCor=c||'#1d4ed8';const e=document.getElementById('iax-cot');if(e&&orc2.ia===ia)e.innerHTML=window._iaxCotHtml();};
   window._iaxCotHtml=()=>{const ia=orc2.ia;return ia&&ia.cotMsg?`<div style="border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;padding:7px 12px;margin:10px 0 0;font-size:.76rem;font-weight:700;color:${ia.cotCor}">${_orcxEsc(ia.cotMsg)}</div>`:'';};
-  function aplicar(ia,res,imgs){
-    let troc=0,av=0,conf=0;
-    (res||[]).forEach(r=>{const it=ia.itens[(parseInt(r.n)||0)-1];if(!it)return;const g=imgs[(parseInt(r.imagem)||0)-1];
-      if(r.achou&&g){ia.imgs.push(g);it.img=ia.imgs.length;}
-      const l=Number(r.largura_m)||0,a=Number(r.altura_m)||0;if(!r.achou||r.confianca==='baixa'||!(l>0||a>0))return;
-      const L0=N(it.largura),A0=N(it.altura),L=l||L0,A=a||A0,dif=Math.abs(L-L0)>0.031||Math.abs(A-A0)>0.031,c={txt:String(r.cota||'').trim(),L,A,de:med(L0,A0)};
-      if(!dif){c.ok=true;conf++;if(l>0&&a>0&&r.confianca==='alta'&&it.conf==='media'){it.conf='alta';if(it.origem==='estimada')it.origem='projeto';}}
-      else if(!it._medMao&&duvida(it)){c.aplicada=true;troc++;it.largura=String(_orcxArred(L,3));it.altura=A>0?String(_orcxArred(A,3)):'';it.prL=it.largura;it.prA=it.altura;it.prMed=med(L,A);if(['estimada','nao_encontrada'].includes(it.origem))it.origem='projeto';if(it.conf==='baixa')it.conf='media';}
-      else{c.sug=true;av++;}
-      it.cot=c;});
-    return{troc,av,conf};
+  async function perguntar(ia,modelo,p,imgs,its){
+    const nome=x=>{const o=_orc11Opcao(_orc11RefDoItem(x));return o?String(o.nome).replace(/\s*[—-]?\s*\d+,\d+\s*×.*$/,''):'';}; // sem a medida do caderno, pra não induzir
+    const lista=its.map(i=>{const x=ia.itens[i];return(i+1)+') '+x.descricao+' | produto: '+(nome(x)||'-')+' | medida do 1º leitor: '+med(N(x.largura),N(x.altura))+(falta(x)?' (FALTA MEDIDA)':duvida(x)?' (EM DÚVIDA)':'')+' | onde: '+(x.onde||'-')+(x.obs?' | obs.: '+x.obs.slice(0,220):'');}).join('\n');
+    const content=[{type:'text',text:PROMPT(lista)}];
+    imgs.forEach((x,k)=>content.push({type:'text',text:'[IMG '+(k+1)+'] '+x.rot+(x.num?'\nnúmeros: '+x.num:'')},{type:'image',source:{type:'base64',media_type:'image/jpeg',data:x.data}}));
+    content.push({type:'text',text:'Responda agora com as medidas dos itens.'});
+    const corpo=JSON.stringify({model:modelo,max_tokens:16000,messages:[{role:'user',content}],output_config:{format:{type:'json_schema',schema:SCHEMA}}});
+    for(let t=0;;t++){
+      const ctrl=new AbortController(),tm=setTimeout(()=>ctrl.abort(),300000);let r,js;
+      try{r=await fetch('https://api.anthropic.com/v1/messages',{signal:ctrl.signal,method:'POST',headers:{'content-type':'application/json','x-api-key':orc2.iaCfg.chave,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:corpo});js=await r.json().catch(()=>null);}
+      finally{clearTimeout(tm);}
+      if((r.status===429||r.status===529)&&t<2&&orc2.ia===ia){await espera(window._iaxEspera||25000);continue;}
+      if(!r.ok)throw new Error((js&&js.error&&js.error.message)||'HTTP '+r.status);
+      const u=js&&js.usage;if(u&&ia.uso)['input_tokens','output_tokens'].forEach(k=>{ia.uso[k]=(ia.uso[k]||0)+(u[k]||0);});
+      return JSON.parse(((js&&js.content)||[]).filter(b=>b.type==='text').map(b=>b.text).join('')).itens||[];
+    }
+  }
+  // junta as respostas das páginas: a melhor vale; lado que faltar vem da seguinte
+  const PS={cota:3,legenda:2,escala:1,nenhuma:0},PC={alta:2,media:1,baixa:0};
+  function juntar(l){
+    const c=l.filter(r=>r.achou).map(r=>{const L=Number(r.largura_m)||0,A=Number(r.altura_m)||0;return{L:L>0&&r.largura_de!=='nenhuma'?{v:L,de:r.largura_de,cf:r.confianca}:null,A:A>0&&r.altura_de!=='nenhuma'?{v:A,de:r.altura_de,cf:r.confianca}:null,txt:String(r.resumo||r.leitura||'').trim(),img:r._img,pt:(L>0?PS[r.largura_de]:0)+(A>0?PS[r.altura_de]:0)+(PC[r.confianca]||0)+(r._dele?2:0)};}).sort((a,b)=>b.pt-a.pt);
+    if(!c.length)return null;const m=Object.assign({},c[0]);c.slice(1).forEach(x=>['L','A'].forEach(k=>{if(!m[k]&&x[k]){m[k]=x[k];if(x.txt)m.txt+=(m.txt?' · ':'')+x.txt;}}));return m;
+  }
+  // altura escrita no nome do item (H=20 cm): é a da letra e não é trocada pela altura do conjunto
+  const alturaNoNome=(it,a)=>{const m=/\bH\s*[=:]?\s*(\d+(?:[.,]\d+)?)\s*(CM|MM|M)?\b/i.exec(it.descricao||'');if(!m)return false;let v=parseFloat(m[1].replace(',','.'));const u=(m[2]||'').toUpperCase();v=u==='MM'?v/1000:u==='CM'||(!u&&v>=5)?v/100:v;return Math.abs(v-a)<0.011;};
+  const cam={L:'largura',A:'altura'},Nm={L:'Largura',A:'Altura'};
+  function aplicar(ia,it,m){ // → 'conf' | 'troc' | 'pre' | 'av' | ''
+    if(m.img){ia.imgs.push(m.img);it.img=ia.imgs.length;}
+    if(!m.L&&!m.A)return'';
+    const v0={L:N(it.largura),A:N(it.altura)},c={txt:m.txt,L:m.L?m.L.v:v0.L,A:m.A?m.A.v:v0.A,de:med(v0.L,v0.A)},firme=x=>x&&x.de!=='escala'&&x.cf!=='baixa',novo=[],dif=[];
+    ['L','A'].forEach(k=>{const x=m[k];if(!x)return;if(!(v0[k]>0)){novo.push(k);return;}
+      if(Math.abs(x.v-v0[k])<=0.031){c[k]=v0[k];return;}
+      if(!firme(x)||(k==='A'&&alturaNoNome(it,v0.A))){c[k]=v0[k];return;}
+      dif.push(k);});
+    const muda=novo.concat(dif);
+    if(!muda.length){const bate=['L','A'].some(k=>firme(m[k])&&Math.abs(m[k].v-v0[k])<=0.031);if(!bate)return'';c.ok=true;it.cot=c;
+      if(!falta(it)&&['L','A'].every(k=>firme(m[k])&&m[k].cf==='alta'&&Math.abs(m[k].v-v0[k])<=0.031)&&it.conf==='media'){it.conf='alta';if(it.origem==='estimada')it.origem='projeto';}return'conf';}
+    it.cot=c;
+    if(it._medMao||(dif.length&&!duvida(it))){c.sug=true;return'av';}
+    muda.forEach(k=>{it[cam[k]]=String(_orcxArred(c[k],3));});it.prL=it.largura;it.prA=it.altura;it.prMed=med(c.L,c.A);
+    const frac=muda.filter(k=>!firme(m[k]));
+    it.origem=frac.length?'estimada':'projeto';
+    if(!dif.length&&!frac.length&&!falta(it)&&muda.every(k=>m[k].cf==='alta')&&(it.conf==='alta'||!it.pedir)){c.ok=true;it.conf='alta';}
+    else{c.aplicada=true;if(it.conf!=='media')it.conf='media';
+      const lado=frac.length===2?'Medida':frac.length?Nm[frac[0]]:'';
+      c.av=frac.length?(frac.some(k=>m[k].de==='escala')?lado+' tirada da proporção do desenho — confira':lado+' de cota provável do desenho — confira'):dif.length?'Medida da cota do desenho (antes: '+c.de+') — confira':'Medida lida no desenho — confira';}
+    return dif.length?'troc':'pre';
+  }
+  // letreiro de nome fixo (SERVIÇO, marca): mesma altura de letra do produto do caderno = mesma largura
+  function peloCaderno(it){
+    if(it._medMao||it.tipo!=='catalogo'||N(it.largura)>0||!(N(it.altura)>0))return false;
+    const o=_orc11Opcao(_orc11RefDoItem(it)),d=o&&o.dim,t=o?String(o.nome).toUpperCase():'';
+    if(!d||!(d.l>0&&d.a>0)||Math.abs(d.a-N(it.altura))>0.011||!/LETREIRO|LETRA|LOGO/.test(t)||/POR LETRA|DEALER|PAINEL|TESTEIRA|ACM|M²|LINEAR/.test(t))return false;
+    it.largura=String(_orcxArred(d.l,3));it.origem='estimada';it.conf='media';
+    it.cot={L:d.l,A:N(it.altura),de:med(0,N(it.altura)),aplicada:true,txt:'a largura não está cotada no projeto. Usei a do caderno para a mesma altura de letra: '+med(d.l,d.a),av:'Largura do caderno, para a mesma altura de letra — confira'};return true;
   }
   window._iaxLerCotas=async function(ia,files,modelo){
     if(!ia||!ia.imgs||!ia.itens.length||orc2._iaManual)return;
-    const viva=()=>orc2.ia===ia;
+    const viva=()=>orc2.ia===ia,abertos=new Map(),lidas=new Set(),resp=new Map(),cont={conf:0,troc:0,pre:0,av:0,cad:0},ruins=[],k=p=>p.arq+'|'+p.pag;
+    ia.pgs=(ia.pgs&&ia.pgs.length?ia.pgs:ia.imgs.map(g=>({arq:g.arq,pag:g.pag,rel:0}))).filter((p,i,a)=>files[p.arq-1]&&a.findIndex(x=>k(x)===k(p))===i);
+    const daPag=ia.itens.map(it=>paginasDoItem(ia,it)),semMed=()=>ia.itens.filter((it,i)=>{if(!falta(it))return false;const m=juntar(resp.get(i)||[]);return!((N(it.largura)>0||m&&m.L)&&(N(it.altura)>0||m&&m.A));}).length;
+    let fila=[],feitas=0,total=0;
+    async function rodada(pags){
+      total+=pags.length;const voando=new Set();
+      for(const p of pags){
+        if(!viva())break;lidas.add(k(p));const f=files[p.arq-1],nomePg=(files.length>1?f.name+' · ':'')+(p.pag?'Página '+p.pag:'Imagem');
+        ban(ia,'🔎 Medindo as peças nos desenhos com zoom ('+(feitas+1)+' de '+total+')… já dá para ir conferindo.');
+        let ps;try{ps=await partes(f,p.pag,abertos);}catch(e){console.warn('cotas: '+nomePg,e);ruins.push(nomePg);feitas++;continue;}
+        const its=ia.itens.map((it,i)=>i).filter(i=>daPag[i].some(x=>k(x)===k(p))||duvida(ia.itens[i]));if(!its.length){feitas++;continue;}
+        const imgs=ps.map(x=>({data:x.data,arq:p.arq,pag:p.pag,rot:nomePg+' — '+x.rot,num:x.num}));
+        const t=perguntar(ia,modelo,p,imgs,its).then(rs=>rs.forEach(r=>{const i=(parseInt(r.n)||0)-1;if(its.indexOf(i)<0)return;r._dele=daPag[i].some(x=>k(x)===k(p));r._img=imgs[(parseInt(r.imagem)||0)-1]||(r.achou?imgs[0]:null);if(!resp.has(i))resp.set(i,[]);resp.get(i).push(r);}))
+          .catch(e=>{console.warn('cotas: '+nomePg,e);ruins.push(nomePg);}).finally(()=>{feitas++;voando.delete(t);});
+        voando.add(t);if(voando.size>=2)await Promise.race(voando);
+      }
+      await Promise.all(voando);
+    }
     try{
-      const pgs=new Map();ia.itens.forEach(it=>{const g=ia.imgs[it.img-1];if(!g||!files[g.arq-1])return;const k=g.arq+'|'+g.pag,x=pgs.get(k)||{arq:g.arq,pag:g.pag,d:0,n:0};x.n++;if(duvida(it))x.d++;pgs.set(k,x);});
-      const l=[...pgs.values()].sort((a,b)=>b.d-a.d||b.n-a.n).slice(0,MAX_PAG);if(!l.length)return;
-      ban(ia,'🔎 Lendo as cotas dos desenhos com zoom… já dá para ir conferindo.');
-      const imgs=[],cont=[];
-      for(const p of l){if(imgs.length>=MAX_IMG||!viva())break;const f=files[p.arq-1];let ps=[];try{ps=await partes(f,p.pag);}catch(e){console.warn('cotas: página',e);}
-        for(const x of ps){if(imgs.length>=MAX_IMG)break;const rot=(files.length>1?f.name+' · ':'')+(p.pag?'Página '+p.pag:'Imagem')+' — '+x.rot;imgs.push({data:x.data,arq:p.arq,pag:p.pag,rot});
-          cont.push({type:'text',text:'[IMG '+imgs.length+'] '+rot+(x.num?'\nnúmeros: '+x.num:'')},{type:'image',source:{type:'base64',media_type:'image/jpeg',data:x.data}});}}
-      if(!viva())return;if(!imgs.length){ban(ia,'');return;}
-      const E=x=>{const o=_orc11Opcao(_orc11RefDoItem(x));return o?o.nome:'';};
-      const lista=ia.itens.map((x,i)=>(i+1)+') '+x.descricao+' | produto: '+(E(x)||'-')+' | medida do 1º leitor: '+med(N(x.largura),N(x.altura))+(duvida(x)?' (EM DÚVIDA)':'')+' | onde: '+(x.onde||'-')+(x.obs?' | obs.: '+x.obs.slice(0,220):'')).join('\n');
-      const ctrl=new AbortController(),t=setTimeout(()=>ctrl.abort(),300000);let r,js;
-      try{r=await fetch('https://api.anthropic.com/v1/messages',{signal:ctrl.signal,method:'POST',headers:{'content-type':'application/json','x-api-key':orc2.iaCfg.chave,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-        body:JSON.stringify({model:modelo,max_tokens:16000,messages:[{role:'user',content:[{type:'text',text:PROMPT(lista)},...cont,{type:'text',text:'Responda agora com as cotas lidas nos desenhos.'}]}],output_config:{format:{type:'json_schema',schema:SCHEMA}}})});js=await r.json().catch(()=>null);}
-      finally{clearTimeout(t);}
-      if(!r.ok)throw new Error((js&&js.error&&js.error.message)||'HTTP '+r.status);
-      const out=JSON.parse(((js&&js.content)||[]).filter(b=>b.type==='text').map(b=>b.text).join(''));
+      const pt=new Map();ia.itens.forEach((it,i)=>daPag[i].forEach(p=>{const x=pt.get(k(p))||{arq:p.arq,pag:p.pag,f:0,d:0,n:0};x.n++;if(duvida(it))x.d++;if(falta(it))x.f++;pt.set(k(p),x);}));
+      fila=[...pt.values()].sort((a,b)=>b.f-a.f||b.d-a.d||b.n-a.n).slice(0,MAX_PAG);
+      await rodada(fila);
+      if(viva()&&semMed()){const ex=ia.pgs.filter(p=>!lidas.has(k(p))&&p.rel>=3).sort((a,b)=>b.rel-a.rel).slice(0,MAX_EXTRA);if(ex.length)await rodada(ex);}
       if(!viva())return;
-      const u=js.usage;if(u&&ia.uso)['input_tokens','output_tokens'].forEach(k=>{ia.uso[k]=(ia.uso[k]||0)+(u[k]||0);});
-      const c=aplicar(ia,out.itens,imgs),pl=(n,a,b)=>n+' '+(n===1?a:b),tx=[c.conf?pl(c.conf,'medida confirmada','medidas confirmadas'):'',c.troc?pl(c.troc,'corrigida pela cota','corrigidas pela cota'):'',c.av?pl(c.av,'diferente da cota, confira','diferentes da cota, confira'):''].filter(Boolean);
-      ban(ia,tx.length?'📐 Cotas dos desenhos: '+tx.join(' · '):'📐 Olhei os desenhos com zoom e não achei cota destes itens.',c.av||c.troc?'#b45309':'#047857');
+      if(!lidas.size){ban(ia,'');return;}
+      ia.itens.forEach((it,i)=>{const m=juntar(resp.get(i)||[]);const r=m?aplicar(ia,it,m):'';if(r)cont[r]++;
+        if(resp.has(i)&&peloCaderno(it))cont.cad++;});
+      const pl=(n,a,b)=>n?n+' '+(n===1?a:b):'',sem=ia.itens.filter(it=>it.sel&&falta(it)&&it.conf!=='alta').length;
+      const tx=[pl(cont.pre,'medida preenchida pelo desenho','medidas preenchidas pelo desenho'),pl(cont.cad,'largura pelo caderno','larguras pelo caderno'),pl(cont.conf,'confirmada','confirmadas'),pl(cont.troc,'corrigida pela cota','corrigidas pela cota'),pl(cont.av,'diferente do desenho, confira','diferentes do desenho, confira'),pl(sem,'item ainda sem medida completa','itens ainda sem medida completa'),ruins.length?'não consegui ampliar: '+[...new Set(ruins)].join(', '):''].filter(Boolean);
+      ban(ia,(ruins.length?'⚠️':'📐')+' Medidas do projeto: '+(tx.join(' · ')||'nenhuma medida nova nos desenhos'),ruins.length||sem||cont.av||cont.troc?'#b45309':'#047857');
       ia.itens.forEach((it,i)=>window._iaxLinha(i));
       const at=document.getElementById('iacf');if(at&&window._iacfPainel)at.outerHTML=window._iacfPainel();
-    }catch(e){console.warn('cotas dos desenhos',e);if(viva())ban(ia,'⚠️ Não consegui ler as cotas com zoom. Confira as medidas em amarelo no projeto.','#b45309');}
+    }catch(e){console.warn('cotas dos desenhos',e);if(viva())ban(ia,'⚠️ Não consegui medir pelos desenhos. Confira as medidas em amarelo no projeto.','#b45309');}
+    finally{abertos.forEach(d=>{try{d.destroy();}catch(e){}});}
   };
 })();
 </script>
