@@ -102974,7 +102974,7 @@ ${V.l.map(x=>x.n+') '+x.txt).join('\n')}
     r.classList.add('oxl-on');
     const tabs=r.querySelector(':scope > .dash-tabs');if(tabs)tabs.style.display='none';
     let grid=r.querySelector(':scope > .oxl');
-    if(!grid){grid=document.createElement('div');grid.className='oxl';grid.innerHTML='<div class="oxl-main"></div><aside class="oxl-side" id="oxl-side"></aside>';(tabs||r.querySelector('.orc2-barra')).insertAdjacentElement('afterend',grid);}
+    if(!grid){grid=document.createElement('div');grid.className='oxl';grid.innerHTML='<div class="oxl-main"></div><aside class="oxl-side"><div id="oxl-side"></div><div id="oxl-pag"></div></aside>';(tabs||r.querySelector('.orc2-barra')).insertAdjacentElement('afterend',grid);}
     let modal=r.querySelector(':scope > .oxl-modal');
     if(!modal){modal=document.createElement('div');modal.className='oxl-modal';modal.innerHTML='<div class="oxl-mbox"><div class="oxl-mh"><b id="oxl-mt"></b><button type="button" class="oxl-ok" onclick="oxlFechar()">✓ Pronto</button></div><div class="oxl-mb"></div></div>';modal.addEventListener('mousedown',ev=>{if(ev.target===modal)oxlFechar();});r.appendChild(modal);}
     const main=grid.querySelector('.oxl-main'),mb=modal.querySelector('.oxl-mb');
@@ -103009,7 +103009,7 @@ ${V.l.map(x=>x.n+') '+x.txt).join('\n')}
       ${st?`<div class="oxl-st">${_orcxEsc(st.textContent.trim())}</div>`:''}
       <button type="button" class="oxl-bt pri" onclick="orc2Pdf()">📄 Proposta PDF</button>
       <button type="button" class="oxl-bt" onclick="oxlAbrir('projeto')">🏢 Dados do projeto</button>
-    </div>`;
+    </div>`;  try{if(typeof window._orcPagSide==='function')window._orcPagSide();}catch(e){}
   }
   window._oxlLateral=lateral;
   // ── "O que o vendedor pediu": só o que falta ──
@@ -103067,7 +103067,7 @@ ${V.l.map(x=>x.n+') '+x.txt).join('\n')}
   const st=document.createElement('style');st.textContent=`
   #sec-cat-ORCAMENTOS .oxl-on .orc2-barra .orc2-k{display:none!important}
   #sec-cat-ORCAMENTOS .oxl{display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:14px;align-items:start}
-  #sec-cat-ORCAMENTOS .oxl-side{position:sticky;top:12px}
+  #sec-cat-ORCAMENTOS .oxl-side{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:10px;scrollbar-width:thin}
   #sec-cat-ORCAMENTOS .oxl-card{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:2px}
   #sec-cat-ORCAMENTOS .oxl-l{display:flex;justify-content:space-between;gap:8px;font-size:.8rem;color:#64748b;padding:5px 0 0}
   #sec-cat-ORCAMENTOS .oxl-l b{color:#1a2b5e;white-space:nowrap}
@@ -111189,47 +111189,82 @@ ${l}`;
   const soma=g=>(g.ent&&g.ent.tem?N(g.ent.pct):0)+(g.parc||[]).reduce((s,x)=>s+N(x.pct),0);
   function atual(d){const p=(d&&d.proposta)||{};return p.pag&&p.pag.parc?JSON.parse(JSON.stringify(p.pag)):padrao(d);}
   window._orcPagTexto=texto;
-  // ── janela ──
-  let G=null,depois=null;
-  function linhaQ(id,v){return`<input class="fc no-upper" style="text-transform:none" list="orcpag-qd" id="${id}" value="${E(v||'')}" placeholder="Ex.: 30 dias" oninput="_orcPagLer()">`;}
+  // ── card fixo no painel lateral, embaixo de "Dados do projeto" (2026-12-10) ──
+  // Guilherme: "coloca as formas de pagamento nesse espaço em branco embaixo de dados do projeto… obrigatório antes de
+  // emitir um pdf… sem emitir o pdf tudo bem pode ficar sem". Substitui a janela (que saía sem estilo).
+  let G=null,gDoc=null;
+  const box=()=>document.getElementById('oxl-pag');
+  function guardar(){const d=orc2&&orc2.doc;if(!d||!G)return;
+    const s=soma(G),valido=Math.abs(s-100)<0.01&&!(G.parc||[]).some(x=>!(N(x.pct)>0)||!String(x.quando||'').trim())&&!(G.ent.tem&&(!(N(G.ent.pct)>0)||!String(G.ent.quando||'').trim()));
+    const eraOk=!!(d.proposta&&d.proposta.pag&&d.proposta.pag.ok);
+    d.proposta=Object.assign({},d.proposta||{});
+    d.proposta.pag={ent:{tem:!!G.ent.tem,pct:G.ent.tem?N(G.ent.pct):0,quando:G.ent.tem?String(G.ent.quando||'').trim():''},parc:(G.parc||[]).map(x=>({pct:N(x.pct),quando:String(x.quando||'').trim()})),ok:eraOk&&valido,
+      em:(d.proposta.pag&&d.proposta.pag.em)||null,por:(d.proposta.pag&&d.proposta.pag.por)||null};
+    if(d.proposta.pag.ok)d.proposta.pagamento=texto(G);
+    const f=document.getElementById('orcpag-forma');if(f)d.proposta.formaPag=f.value.trim();
+    try{_orc2GuardarRascunho();}catch(e){}
+    return valido;}
+  function estado(){const d=orc2&&orc2.doc,b=box();if(!d||!b||!G)return;
+    const ok=!!(d.proposta&&d.proposta.pag&&d.proposta.pag.ok),s=soma(G),cem=Math.abs(s-100)<0.01;
+    b.querySelector('.opg-card').classList.toggle('ok',ok);
+    const sm=b.querySelector('.opg-soma');if(sm){sm.className='opg-soma '+(cem?'ok':'x');sm.textContent=cem?'✅ Soma 100%':'⚠️ Soma em '+P(s)+'% — precisa fechar 100%';}
+    const pv=b.querySelector('.opg-prev b');if(pv)pv.textContent=texto(G)||'—';
+    const st=b.querySelector('.opg-st');if(st)st.innerHTML=ok?'✅ Confirmada':'Falta confirmar';
+    const bt=b.querySelector('.opg-conf');if(bt)bt.style.display=ok?'none':'';
+    const av=b.querySelector('.opg-av');if(av)av.style.display=ok?'none':'';}
+  function linhaQ(id,v){return`<input class="fc no-upper opg-in" list="orcpag-qd" id="${id}" value="${E(v||'')}" placeholder="Ex.: 30 dias" oninput="_orcPagLer()">`;}
   function desenhar(){
-    const box=document.getElementById('orcpag-corpo');if(!box||!G)return;
-    const s=soma(G),ok=Math.abs(s-100)<0.01;
-    const parc=(G.parc||[]).map((x,i)=>`<div class="orcpag-l"><b>${i+1}ª parcela</b><label>%<input class="fc" inputmode="decimal" id="orcpag-p${i}" value="${x.pct===''?'':P(N(x.pct))}" oninput="_orcPagLer()"></label><label>Quando${linhaQ('orcpag-q'+i,x.quando)}</label></div>`).join('');
-    box.innerHTML=`<div class="orcpag-sec">Entrada</div>
-      <div class="orcx-chips" style="margin-bottom:8px"><button type="button" class="orcx-chip${G.ent.tem?' on':''}" onclick="_orcPagEnt(true)">Tem entrada</button><button type="button" class="orcx-chip${!G.ent.tem?' on':''}" onclick="_orcPagEnt(false)">Não tem entrada</button></div>
-      ${G.ent.tem?`<div class="orcpag-l"><b>Entrada</b><label>%<input class="fc" inputmode="decimal" id="orcpag-ep" value="${G.ent.pct===''?'':P(N(G.ent.pct))}" oninput="_orcPagLer()"></label><label>Quando${linhaQ('orcpag-eq',G.ent.quando)}</label></div>`:''}
-      <div class="orcpag-sec">Parcelas${G.ent.tem?' (restante)':''}</div>
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px"><select class="fc" style="max-width:200px" onchange="_orcPagN(this.value)">${[0,1,2,3,4,5,6,7,8,9,10].map(n=>`<option value="${n}" ${n===(G.parc||[]).length?'selected':''}>${n===0?'Sem parcelamento':n+(n===1?' parcela':' parcelas')}</option>`).join('')}</select>
-        ${(G.parc||[]).length>1?'<button type="button" class="orcx-link" onclick="_orcPagDividir()">⚖ Dividir igual</button>':''}</div>
-      ${parc}
+    const b=box(),d=orc2&&orc2.doc;if(!b||!d||!G)return;
+    const L=G.parc||[];
+    const linha=(rot,idp,vp,idq,vq)=>`<div class="opg-l"><div class="opg-rot">${rot}</div><div class="opg-cp"><label>%<input class="fc opg-in" inputmode="decimal" id="${idp}" value="${vp===''?'':P(N(vp))}" oninput="_orcPagLer()"></label><label>Quando${linhaQ(idq,vq)}</label></div></div>`;
+    b.innerHTML=`<div class="opg-card">
+      <div class="opg-h"><b>💳 Forma de pagamento</b><span class="opg-st"></span></div>
+      ${G.bk&&!(d.proposta&&d.proposta.pag)?'<div class="opg-dica">Padrão Burger King — mude se precisar.</div>':!(d.proposta&&d.proposta.pag)?'<div class="opg-dica">Padrão 50% + 1 parcela — mude se precisar.</div>':''}
+      <label class="opg-lb">Como paga<input class="fc no-upper opg-in" id="orcpag-forma" list="orcpag-fm" value="${E((d.proposta&&d.proposta.formaPag)||'')}" placeholder="${E((typeof _orc4Emp==='function'&&_orc4Emp().formaPag)||'Boleto, PIX, depósito…')}" oninput="_orcPagLer()"></label>
+      <datalist id="orcpag-fm"><option value="Boleto"><option value="PIX"><option value="Depósito"><option value="Transferência bancária"><option value="Boleto ou PIX"></datalist>
+      <div class="opg-sec">Entrada</div>
+      <div class="opg-seg"><button type="button" class="${G.ent.tem?'on':''}" onclick="_orcPagEnt(true)">Tem entrada</button><button type="button" class="${!G.ent.tem?'on':''}" onclick="_orcPagEnt(false)">Sem entrada</button></div>
+      ${G.ent.tem?linha('Entrada','orcpag-ep',G.ent.pct,'orcpag-eq',G.ent.quando):''}
+      <div class="opg-sec">Parcelas${G.ent.tem?' (restante)':''}</div>
+      <div class="opg-np"><select class="fc opg-in" onchange="_orcPagN(this.value)">${[0,1,2,3,4,5,6,7,8,9,10].map(n=>`<option value="${n}" ${n===L.length?'selected':''}>${n===0?'Sem parcelas':n+(n===1?' parcela':' parcelas')}</option>`).join('')}</select>${L.length>1?'<button type="button" class="opg-lk" onclick="_orcPagDividir()">⚖ Dividir igual</button>':''}</div>
+      ${L.map((x,i)=>linha((i+1)+'ª parcela','orcpag-p'+i,x.pct,'orcpag-q'+i,x.quando)).join('')}
       <datalist id="orcpag-qd">${QUANDO.map(q=>`<option value="${E(q)}">`).join('')}</datalist>
-      <div class="orcpag-soma ${ok?'ok':'x'}">${ok?'✅ Soma 100%':'⚠️ A soma está em '+P(s)+'% — precisa fechar 100%'}</div>
-      <div class="orcpag-prev"><small>Vai sair na proposta assim:</small><b>${E(texto(G)||'—')}</b></div>`;
+      <div class="opg-soma"></div>
+      <div class="opg-prev"><small>Sai na proposta assim:</small><b></b></div>
+      <div class="opg-av">⚠️ Sem confirmar, o PDF da proposta não sai.</div>
+      <button type="button" class="opg-conf" onclick="_orcPagConfirmar()">✔ Confirmar forma de pagamento</button>
+    </div>`;
+    estado();
   }
+  window._orcPagSide=function(forcar){
+    const b=box(),d=orc2&&orc2.doc;if(!b||!d)return;
+    const mexendo=b.contains(document.activeElement);
+    const intocado=!(d.proposta&&d.proposta.pag);
+    if(!forcar&&gDoc!==d&&mexendo&&b.firstChild){gDoc=d;return;}
+    if(!forcar&&gDoc===d&&b.firstChild){
+      if(intocado&&!mexendo&&G&&!!G.bk!==ehBK(d)){G=padrao(d);desenhar();}
+      return;}
+    gDoc=d;G=atual(d);if(intocado)G.bk=ehBK(d);desenhar();
+  };
   window._orcPagLer=function(){if(!G)return;
     const v=id=>(document.getElementById(id)||{}).value;
     if(G.ent.tem){const a=v('orcpag-ep'),b=v('orcpag-eq');if(a!=null)G.ent.pct=a===''?'':N(a);if(b!=null)G.ent.quando=b;}
     (G.parc||[]).forEach((x,i)=>{const a=v('orcpag-p'+i),b=v('orcpag-q'+i);if(a!=null)x.pct=a===''?'':N(a);if(b!=null)x.quando=b;});
-    const s=soma(G),ok=Math.abs(s-100)<0.01,sm=document.querySelector('#orcpag-corpo .orcpag-soma'),pv=document.querySelector('#orcpag-corpo .orcpag-prev b');
-    if(sm){sm.className='orcpag-soma '+(ok?'ok':'x');sm.textContent=ok?'✅ Soma 100%':'⚠️ A soma está em '+P(s)+'% — precisa fechar 100%';}
-    if(pv)pv.textContent=texto(G)||'—';};
-  window._orcPagEnt=function(t){_orcPagLer();G.ent.tem=!!t;if(t&&!(N(G.ent.pct)>0))G.ent.pct=50;desenhar();};
+    guardar();estado();};
+  window._orcPagEnt=function(t){_orcPagLer();G.ent.tem=!!t;if(t&&!(N(G.ent.pct)>0))G.ent.pct=50;
+    if((G.parc||[]).length)window._orcPagDividir(true);else{guardar();desenhar();}};
   window._orcPagN=function(n){_orcPagLer();n=parseInt(n)||0;const L=G.parc||[];while(L.length<n)L.push({pct:'',quando:L.length?(parseInt(L[L.length-1].quando)||30)+30+' dias':'30 dias'});L.length=n;G.parc=L;
-    if(n)window._orcPagDividir(true);else desenhar();};
+    if(n)window._orcPagDividir(true);else{guardar();desenhar();}};
   window._orcPagDividir=function(silencio){if(!silencio)_orcPagLer();const L=G.parc||[];if(!L.length){desenhar();return;}
-    const rest=100-(G.ent.tem?N(G.ent.pct):0),cada=Math.floor(rest/L.length*100)/100;L.forEach((x,i)=>{x.pct=i===L.length-1?Math.round((rest-cada*(L.length-1))*100)/100:cada;});desenhar();};
+    const rest=100-(G.ent.tem?N(G.ent.pct):0),cada=Math.floor(rest/L.length*100)/100;L.forEach((x,i)=>{x.pct=i===L.length-1?Math.round((rest-cada*(L.length-1))*100)/100:cada;});guardar();desenhar();};
+  // compatível com quem ainda chama a janela (card de Condições, PDF): leva até o card e destaca
+  let depois=null;
   window._orcPagAbrir=function(cb){
-    const d=orc2&&orc2.doc;if(!d)return;G=atual(d);depois=typeof cb==='function'?cb:null;
-    const ant=d.proposta&&d.proposta.pagamento&&!(d.proposta.pag&&d.proposta.pag.ok)?String(d.proposta.pagamento):'';
-    _ppModal('mo-orc-pag',`<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:6px"><div><div style="font-size:1.02rem;font-weight:800;color:#1a2b5e">💳 Forma de pagamento desta proposta</div>
-      <div style="font-size:.74rem;color:#64748b;margin-top:2px">${G.bk&&!(d.proposta&&d.proposta.pag)?'Cliente Burger King: já veio a condição padrão do BK. ':!(d.proposta&&d.proposta.pag)?'Já veio a condição padrão (50% de entrada + 1 parcela em 30 dias). ':''}Confira e mude se precisar.</div></div>
-      <button type="button" onclick="document.getElementById('mo-orc-pag').remove()" style="border:0;background:none;font-size:1.3rem;cursor:pointer;color:#64748b">×</button></div>
-      ${ant?`<div style="font-size:.72rem;color:#9a3412;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;padding:6px 10px;margin:6px 0">Texto que estava antes: ${E(ant)}</div>`:''}
-      <div class="fg" style="margin:8px 0"><label>Forma de pagamento</label><input class="fc no-upper" style="text-transform:none" id="orcpag-forma" list="orcpag-fm" value="${E((d.proposta&&d.proposta.formaPag)||'')}" placeholder="${E((typeof _orc4Emp==='function'&&_orc4Emp().formaPag)||'Ex.: Boleto, PIX, depósito')}"><datalist id="orcpag-fm"><option value="Boleto"><option value="PIX"><option value="Depósito"><option value="Transferência bancária"><option value="Boleto ou PIX"></datalist></div>
-      <div id="orcpag-corpo"></div>
-      <div style="display:flex;gap:10px;margin-top:14px"><button type="button" class="orc2-btn pri" style="flex:1" onclick="_orcPagConfirmar()">✔ Confirmar forma de pagamento${depois?' e gerar o PDF':''}</button><button type="button" class="orc2-btn" onclick="document.getElementById('mo-orc-pag').remove()">Cancelar</button></div>`,620);
-    desenhar();
+    depois=typeof cb==='function'?cb:null;
+    try{if(document.querySelector('#sec-cat-ORCAMENTOS .oxl-modal.ab')&&typeof oxlFechar==='function')oxlFechar();}catch(e){}
+    setTimeout(()=>{window._orcPagSide();const c=document.querySelector('#oxl-pag .opg-card');if(!c)return;
+      c.scrollIntoView({behavior:'smooth',block:'nearest'});c.classList.remove('pisca');void c.offsetWidth;c.classList.add('pisca');
+      const bt=c.querySelector('.opg-conf');if(bt&&depois)bt.textContent='✔ Confirmar e gerar o PDF';},80);
   };
   window._orcPagConfirmar=function(){
     _orcPagLer();const d=orc2&&orc2.doc;if(!d||!G)return;
@@ -111237,15 +111272,11 @@ ${l}`;
     if(G.ent.tem&&!String(G.ent.quando||'').trim()){toast('Informe quando é a entrada','terr');return;}
     if((G.parc||[]).some(x=>!(N(x.pct)>0)||!String(x.quando||'').trim())){toast('Preencha o % e o quando de cada parcela','terr');return;}
     if(!(G.ent.tem&&N(G.ent.pct)>0)&&!(G.parc||[]).length){toast('Informe a entrada ou as parcelas','terr');return;}
-    const s=soma(G);if(Math.abs(s-100)>0.01){toast('A soma da entrada com as parcelas está em '+P(s)+'% — precisa fechar 100%','terr');return;}
-    const forma=((document.getElementById('orcpag-forma')||{}).value||'').trim();
-    d.proposta=Object.assign({},d.proposta||{});
-    d.proposta.pag={ent:{tem:!!G.ent.tem,pct:G.ent.tem?N(G.ent.pct):0,quando:G.ent.tem?String(G.ent.quando).trim():''},parc:(G.parc||[]).map(x=>({pct:N(x.pct),quando:String(x.quando).trim()})),ok:true,em:new Date().toISOString(),por:quem()};
-    d.proposta.pagamento=texto(G);if(forma)d.proposta.formaPag=forma;
+    const s=soma(G);if(Math.abs(s-100)>0.01){toast('A soma está em '+P(s)+'% — precisa fechar 100%','terr');return;}
+    guardar();d.proposta.pag.ok=true;d.proposta.pag.em=new Date().toISOString();d.proposta.pag.por=quem();d.proposta.pagamento=texto(G);
     try{_orc2GuardarRascunho();}catch(e){}
-    const m=document.getElementById('mo-orc-pag');if(m)m.remove();
-    toast('💳 Forma de pagamento confirmada','tok');
-    try{if(orc2.aba==='resumo'&&typeof orc2Render==='function')orc2Render();}catch(e){}
+    toast('💳 Forma de pagamento confirmada','tok');estado();
+    const bt=document.querySelector('#oxl-pag .opg-conf');if(bt)bt.textContent='✔ Confirmar forma de pagamento';
     const cb=depois;depois=null;if(cb)setTimeout(cb,60);
   };
   // ── card "Condições desta proposta": resumo + botão no lugar do texto livre ──
@@ -111261,21 +111292,41 @@ ${l}`;
   // ── PDF só com forma de pagamento confirmada ──
   if(typeof orc2Pdf==='function'){const _pdf=orc2Pdf;orc2Pdf=async function(){
     try{const d=orc2&&orc2.doc;if(d&&!(d.proposta&&d.proposta.pag&&d.proposta.pag.ok)){const self=this,args=arguments;
-      toast('💳 Antes do PDF, confirme a forma de pagamento desta proposta','twar');window._orcPagAbrir(()=>orc2Pdf.apply(self,args));return;}}catch(e){console.warn('pagamento (pdf)',e);}
+      toast('💳 Antes do PDF, confirme a forma de pagamento (painel à direita)','twar');window._orcPagAbrir(()=>orc2Pdf.apply(self,args));return;}}catch(e){console.warn('pagamento (pdf)',e);}
     return _pdf.apply(this,arguments);};}
   const st=document.createElement('style');st.textContent=`
-    #mo-orc-pag .orcpag-sec{font-size:.68rem;font-weight:800;color:#1d4ed8;text-transform:uppercase;letter-spacing:.05em;margin:12px 0 6px}
-    #mo-orc-pag .orcpag-l{display:grid;grid-template-columns:90px 110px minmax(0,1fr);gap:8px;align-items:end;margin-bottom:8px}
-    #mo-orc-pag .orcpag-l b{font-size:.78rem;color:#1e293b;padding-bottom:10px}
-    #mo-orc-pag .orcpag-l label{font-size:.68rem;font-weight:700;color:#64748b;display:flex;flex-direction:column;gap:3px}
-    #mo-orc-pag .orcpag-soma{font-size:.76rem;font-weight:800;margin-top:8px;padding:6px 10px;border-radius:8px}
-    #mo-orc-pag .orcpag-soma.ok{background:#f0fdf4;color:#15803d}#mo-orc-pag .orcpag-soma.x{background:#fef2f2;color:#b91c1c}
-    #mo-orc-pag .orcpag-prev{margin-top:10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px 12px;display:flex;flex-direction:column;gap:2px}
-    #mo-orc-pag .orcpag-prev small{font-size:.66rem;color:#64748b}#mo-orc-pag .orcpag-prev b{font-size:.84rem;color:#1a2b5e}
+    #oxl-pag .opg-card{background:#fff;border:1.5px solid #fbbf24;border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:6px;font-family:inherit}
+    #oxl-pag .opg-card.ok{border-color:#e2e8f0}
+    #oxl-pag .opg-card.pisca{animation:opgPisca 1.4s ease 2}
+    @keyframes opgPisca{0%,100%{box-shadow:0 0 0 0 rgba(233,30,99,0)}50%{box-shadow:0 0 0 5px rgba(233,30,99,.35)}}
+    #oxl-pag .opg-h{display:flex;justify-content:space-between;align-items:center;gap:6px}
+    #oxl-pag .opg-h b{font-size:.84rem;color:#1a2b5e}
+    #oxl-pag .opg-st{font-size:.64rem;font-weight:800;padding:2px 8px;border-radius:999px;background:#fef3c7;color:#92400e;white-space:nowrap}
+    #oxl-pag .opg-card.ok .opg-st{background:#dcfce7;color:#15803d}
+    #oxl-pag .opg-dica{font-size:.68rem;color:#64748b;margin-top:-2px}
+    #oxl-pag .opg-lb,#oxl-pag .opg-cp label{display:flex;flex-direction:column;gap:3px;font-size:.64rem;font-weight:700;color:#64748b}
+    #oxl-pag .opg-in{text-transform:none;padding:6px 8px;font-size:.78rem;border-radius:8px;min-width:0;width:100%;box-sizing:border-box}
+    #oxl-pag .opg-sec{font-size:.62rem;font-weight:800;color:#1d4ed8;text-transform:uppercase;letter-spacing:.05em;margin-top:6px}
+    #oxl-pag .opg-seg{display:grid;grid-template-columns:1fr 1fr;background:#f1f5f9;border-radius:9px;padding:3px;gap:3px}
+    #oxl-pag .opg-seg button{border:none;background:transparent;border-radius:7px;padding:6px 4px;font-size:.72rem;font-weight:800;color:#64748b;cursor:pointer;font-family:inherit}
+    #oxl-pag .opg-seg button.on{background:#fff;color:#1a2b5e;box-shadow:0 1px 3px rgba(15,23,42,.12)}
+    #oxl-pag .opg-l{display:flex;flex-direction:column;gap:3px}
+    #oxl-pag .opg-rot{font-size:.72rem;font-weight:800;color:#1e293b}
+    #oxl-pag .opg-cp{display:grid;grid-template-columns:62px minmax(0,1fr);gap:6px}
+    #oxl-pag .opg-np{display:flex;gap:8px;align-items:center}
+    #oxl-pag .opg-np select{flex:1}
+    #oxl-pag .opg-lk{background:none;border:none;color:#0369a1;font-weight:700;font-size:.7rem;cursor:pointer;padding:0;font-family:inherit;white-space:nowrap}
+    #oxl-pag .opg-soma{font-size:.7rem;font-weight:800;padding:5px 8px;border-radius:8px;margin-top:4px}
+    #oxl-pag .opg-soma.ok{background:#f0fdf4;color:#15803d}#oxl-pag .opg-soma.x{background:#fef2f2;color:#b91c1c}
+    #oxl-pag .opg-prev{background:#f8fafc;border:1px solid #e2e8f0;border-radius:9px;padding:6px 9px;display:flex;flex-direction:column;gap:1px}
+    #oxl-pag .opg-prev small{font-size:.62rem;color:#64748b}#oxl-pag .opg-prev b{font-size:.76rem;color:#1a2b5e;line-height:1.3}
+    #oxl-pag .opg-av{font-size:.68rem;font-weight:700;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:5px 8px}
+    #oxl-pag .opg-conf{border:none;border-radius:10px;padding:9px 10px;font-size:.78rem;font-weight:800;cursor:pointer;font-family:inherit;background:#16a34a;color:#fff;box-shadow:0 3px 10px rgba(22,163,74,.25)}
+    #oxl-pag .opg-conf:hover{filter:brightness(1.05)}
     .orcpag-res{display:flex;justify-content:space-between;align-items:center;gap:10px;border:1.5px solid #e2e8f0;border-radius:10px;padding:9px 12px;cursor:pointer;background:#fff;font-size:.82rem}
     .orcpag-res b{font-size:.74rem;white-space:nowrap;color:#1a2b5e}.orcpag-res.pend{border-color:#f59e0b;background:#fffbeb}.orcpag-res.pend b{color:#b45309}
     .orcpag-res:hover{border-color:#94a3b8}
-    @media(max-width:600px){#mo-orc-pag .orcpag-l{grid-template-columns:1fr 1fr}#mo-orc-pag .orcpag-l b{grid-column:1/-1;padding:0}}`;
+`;
   document.head.appendChild(st);
 })();
 </script>
