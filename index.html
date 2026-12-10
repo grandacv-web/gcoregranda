@@ -36,6 +36,36 @@
      este valor e avisar quem estiver com o navegador aberto que tem versão nova. -->
 <script>const APP_BUILD_VERSION='2026-12-09.8';</script>
 <script>
+// ══ Memória do navegador cheia ("exceeded the quota") nunca mais derruba uma ação (2026-12-10, Clabonde: "não deu certo
+// de abrir o chamado... deu um erro de quota exceeded") ══
+// O sistema guarda no navegador (localStorage, limite ~5 MB por site) uma CÓPIA de apoio da configuração (gcore_cfg, que
+// já passa de 1 MB), rascunhos de orçamento (com fotos da leitura com IA) etc. Quando enche, o navegador recusa a gravação
+// com um erro — e em mais de 150 lugares essa cópia é gravada sem proteção, então o erro interrompia a ação no meio
+// (abrir chamado, salvar…), mesmo com o servidor já tendo gravado. Agora: se encher, apaga a cópia de apoio da
+// configuração (o servidor é a fonte de verdade, ela volta na próxima abertura) e tenta de novo; se ainda não couber,
+// só deixa de guardar a cópia, sem erro. Nada do servidor muda.
+(function(){
+  try{
+    const S=window.Storage&&Storage.prototype;if(!S||S._gcQuotaSafe)return;S._gcQuotaSafe=true;
+    const orig=S.setItem;
+    const ehCota=e=>!!e&&(e.name==='QuotaExceededError'||e.name==='NS_ERROR_DOM_QUOTA_REACHED'||e.code===22||e.code===1014||/quota/i.test(String(e.message||'')));
+    S.setItem=function(k,v){
+      try{return orig.call(this,k,v);}
+      catch(e){
+        if(!ehCota(e))throw e;
+        try{if(k!=='gcore_cfg')this.removeItem('gcore_cfg');}catch(x){}
+        try{return orig.call(this,k,v);}catch(e2){
+          if(!ehCota(e2))throw e2;
+          try{if(k==='gcore_cfg')this.removeItem('gcore_cfg');}catch(x){}
+          try{if(!window._gcQuotaAvisado){window._gcQuotaAvisado=true;console.warn('Memória do navegador cheia — cópia local não guardada:',k,String(v==null?'':v).length,'caracteres');}}catch(x){}
+          return undefined;
+        }
+      }
+    };
+  }catch(e){}
+})();
+</script>
+<script>
 // ── Arquivos no Cloudinary com o NOME ORIGINAL (2026-10-27, a pedido do usuário: "ao baixar não
 // distorcer nem mudar o nome do arquivo") ──
 // Todo upload do sistema passa por aqui (são dezenas de telas, todas via fetch pro
@@ -12318,6 +12348,16 @@ function renderConselhoPedidos(){
       <td style="font-weight:600;white-space:normal;word-break:break-word;min-width:120px">${p.cliente?(p.nomeFantasia||p.cliente):((p.conselhoClienteProvisorio||_conselhoNomeCrm(p))?`<span title="Nome provisório — ainda sem Razão Social preenchida">${p.conselhoClienteProvisorio||_conselhoNomeCrm(p)} <span style="font-size:.62rem;color:var(--ink4);font-weight:600">(provisório)</span></span>`:'—')}${jaEmitido?` <span style="font-size:.62rem;color:var(--ink4);font-weight:600">(OS ${p.os||'—'})</span>`:''}</td>
       <td style="white-space:nowrap;font-weight:700">${p.os?String(p.os).replace(/&/g,'&amp;').replace(/</g,'&lt;'):'<span style="color:var(--ink4);font-weight:400">—</span>'}</td>
       <td style="font-size:.78rem">${p.job||'—'}</td>
+      <td style="white-space:nowrap;font-size:.74rem">${(function(){
+        // (2026-12-10, Clabonde) valores do rascunho, se já preenchidos: Bruto, Operacionais (somados) e Líquido.
+        // Líquido = o salvo no rascunho (calcLiq: bruto − operacionais valendo); Operacionais = Bruto − Líquido.
+        try{const v=p.valores||{},br=moneyToNum(v['Valor Bruto']||v['Valor Total']||'0');
+          if(!(br>0))return'<span style="color:var(--ink4)">—</span>';
+          const lq=v['Valor Líquido do Pedido']!=null?moneyToNum(v['Valor Líquido do Pedido']):br,op=Math.max(0,Math.round((br-lq)*100)/100);
+          const f=n=>'R$ '+n.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+          const l=(r,n,c)=>`<div style="display:flex;justify-content:space-between;gap:10px"><span style="color:var(--ink4)">${r}</span><b style="color:${c}">${f(n)}</b></div>`;
+          return l('Bruto',br,'var(--ink2)')+l('Operacionais',op,'#b45309')+l('Líquido',lq,'#15803d');
+        }catch(e){return'—';}})()}</td>
       <td style="font-size:.72rem;color:var(--ink4)">${p.conselhoCriadoPor||'—'}</td>
       <td>${statusHtml}${(function(){try{return _finxRiscoBadge(p.cliente||p.conselhoClienteProvisorio||_conselhoNomeCrm(p)||'');}catch(e){return'';}})()}</td>
       <td style="white-space:nowrap">
@@ -12328,7 +12368,7 @@ function renderConselhoPedidos(){
     </tr>`;
   }).join('');
   wrap.innerHTML=`<div style="overflow-x:auto"><table class="dash-table">
-    <thead><tr><th>Data do Conselho</th><th>Cliente</th><th>Nº do Pedido</th><th>JOB</th><th>Criado por</th><th>Status</th><th></th></tr></thead>
+    <thead><tr><th>Data do Conselho</th><th>Cliente</th><th>Nº do Pedido</th><th>JOB</th><th>Valores</th><th>Criado por</th><th>Status</th><th></th></tr></thead>
     <tbody>${rows}</tbody>
   </table></div>`;
 }
@@ -110189,7 +110229,8 @@ ${l}`;
 (function(){
   'use strict';
   const st=document.createElement('style');st.textContent=`
-  #sec-cat-ORCAMENTOS .oxl-add{padding:1.5vh 12px}
+  /* (2026-12-10) a janela fica por baixo do menu lateral (64 px) — por isso o respiro à esquerda: senão o menu cobre o começo dela */
+  #sec-cat-ORCAMENTOS .oxl-add{padding:1.5vh 12px 1.5vh 76px}
   #sec-cat-ORCAMENTOS .oxl-add .oxl-abox{width:min(1400px,100%);height:97vh;max-height:97vh}
   #sec-cat-ORCAMENTOS .oxl-add #orc2-cat-tab{max-height:none!important;overflow:visible!important}
   #sec-cat-ORCAMENTOS .oxl-add input.fc:has(+ #orc2-cat-tab){position:sticky;top:-14px;z-index:4;box-shadow:0 6px 12px -8px rgba(15,23,42,.25)}
@@ -110216,12 +110257,14 @@ ${l}`;
   const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   const _ad=orc2CatAdicionar;
   function doClique(){try{const ev=window.event;if(!ev||ev.type!=='click'||!ev.target||!ev.target.closest)return false;const b=ev.target.closest('button');return!!b&&/orc2CatAdicionar\(/.test(b.getAttribute('onclick')||'');}catch(e){return false;}}
-  function adicionar(id,n){
+  function adicionar(id,n,med){
     const d=orc2.doc;if(!d)return;
     const antes=new Map(d.produtos.map(x=>[x.id,_orc2Qtd1(x)]));
     _ad.call(window,id);
-    if(n===1)return;
     const novos=d.produtos.filter(x=>!antes.has(x.id));
+    // (2026-12-10) item por m²: grava largura × altura digitadas na janela (o preço = preço do m² × área)
+    if(med&&typeof window.orc2M2Med==='function')novos.filter(x=>x.porM2).forEach(x=>{try{window.orc2M2Med(x.id,'l',med.l);window.orc2M2Med(x.id,'a',med.a);}catch(e){console.warn('medida m²',e);}});
+    if(n===1)return;
     if(novos.length)novos.forEach(x=>{x.qtd=n;});
     else{const inc=d.produtos.find(x=>antes.has(x.id)&&_orc2Qtd1(x)!==antes.get(x.id));if(inc)inc.qtd=antes.get(inc.id)+n;else return;}
     _orc2DepoisDeMudarProdutos();
@@ -110230,14 +110273,24 @@ ${l}`;
     const p=_orc2CatalogoAchar(id);if(!p)return _ad.call(window,id);
     let nome=p.nome||'';try{nome=[p.codigo,[(_prodCatTxt(p.tipoProduto)||p.nome||'').trim(),String(p.variacao||'').trim()].filter(Boolean).join(' — ')].filter(Boolean).join(' · ');}catch(e){}
     let preco='';try{preco=Number(p.precoFinal)>0?_orcxBRL(Number(p.precoFinal)):'';}catch(e){}
+    const m2=typeof _prodPorM2==='function'&&_prodPorM2(p);
+    const fmM=v=>v>0?(Math.round(v*1000)/1000).toLocaleString('pt-BR',{maximumFractionDigits:3}):'';
+    const l0=m2&&p.m2MedidaPadrao?fmM((Number(p.largura)||0)/100):'',a0=m2&&p.m2MedidaPadrao?fmM((Number(p.altura)||0)/100):'';
+    const num=v=>{const t=String(v||'').trim().replace(/\s/g,'');if(!t)return 0;const x=parseFloat(t.includes(',')?t.replace(/\./g,'').replace(',','.'):t);return x>0?x:0;};
     const old=document.getElementById('oqa-modal');if(old)old.remove();
     const m=document.createElement('div');m.id='oqa-modal';
     m.style.cssText='position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:10070;display:flex;align-items:center;justify-content:center;padding:16px';
     m.innerHTML=`<div style="background:#fff;border-radius:16px;padding:20px 22px;width:400px;max-width:100%;box-shadow:0 20px 50px rgba(0,0,0,.3)">
       <div style="font-size:.66rem;font-weight:800;color:#e91e63;text-transform:uppercase;letter-spacing:.06em">Adicionar ao orçamento</div>
       <div style="font-size:.92rem;font-weight:800;color:#0f172a;margin-top:4px;line-height:1.35">${esc(nome)}</div>
-      ${preco?`<div style="font-size:.76rem;color:#64748b;margin-top:2px">${esc(preco)} cada</div>`:''}
-      <label for="oqa-n" style="display:block;font-size:.8rem;font-weight:700;color:#334155;margin:16px 0 8px">Quantidade *</label>
+      ${preco?`<div style="font-size:.76rem;color:#64748b;margin-top:2px">${esc(preco)} ${m2?'o m²':'cada'}</div>`:''}
+      ${m2?`<div style="margin-top:14px;padding:10px 12px;border-radius:10px;background:#f0fdfa;border:1px solid #99f6e4;font-size:.74rem;color:#0f766e;font-weight:700">📐 Vendido por metro quadrado — informe a medida de cada peça</div>
+      <div style="display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:end;margin-top:10px">
+        <div><label for="oqa-l" style="display:block;font-size:.74rem;font-weight:700;color:#334155;margin-bottom:5px">Largura (m) *</label><input id="oqa-l" type="text" inputmode="decimal" placeholder="ex.: 1,20" value="${esc(l0)}" style="width:100%;box-sizing:border-box;height:40px;border:1.5px solid #e5e7eb;border-radius:10px;text-align:center;font-size:1rem;font-weight:700;color:#0f172a;font-family:inherit"></div>
+        <div style="padding-bottom:10px;color:#94a3b8;font-weight:800">×</div>
+        <div><label for="oqa-a" style="display:block;font-size:.74rem;font-weight:700;color:#334155;margin-bottom:5px">Altura (m) *</label><input id="oqa-a" type="text" inputmode="decimal" placeholder="ex.: 0,80" value="${esc(a0)}" style="width:100%;box-sizing:border-box;height:40px;border:1.5px solid #e5e7eb;border-radius:10px;text-align:center;font-size:1rem;font-weight:700;color:#0f172a;font-family:inherit"></div>
+      </div>`:''}
+      <label for="oqa-n" style="display:block;font-size:.8rem;font-weight:700;color:#334155;margin:16px 0 8px">Quantidade${m2?' de peças':''} *</label>
       <div style="display:flex;align-items:center;gap:8px">
         <button type="button" data-d="-1" style="width:42px;height:42px;border-radius:10px;border:1.5px solid #e2e8f0;background:#f8fafc;font-size:1.2rem;font-weight:800;color:#334155;cursor:pointer">−</button>
         <input id="oqa-n" type="number" min="1" step="1" inputmode="numeric" value="1" style="flex:1;height:42px;box-sizing:border-box;border:1.5px solid #e5e7eb;border-radius:10px;text-align:center;font-size:1.15rem;font-weight:800;color:#0f172a;font-family:inherit">
@@ -110251,16 +110304,29 @@ ${l}`;
     document.body.appendChild(m);
     const inp=m.querySelector('#oqa-n'),tot=m.querySelector('#oqa-tot');
     const val=()=>{const n=parseInt(inp.value,10);return n>=1?n:0;};
+    const iL=m.querySelector('#oqa-l'),iA=m.querySelector('#oqa-a');
     const atual=()=>{const n=val();inp.style.borderColor=n?'#e5e7eb':'#dc2626';
-      try{tot.innerHTML=n&&Number(p.precoFinal)>0?(n>1?`Total: <b>${esc(_orcxBRL(Number(p.precoFinal)*n))}</b>`:''):(n?'':'<span style="color:#dc2626">Informe uma quantidade de 1 ou mais.</span>');}catch(e){}};
+      try{
+        if(m2){const L=num(iL.value),A=num(iA.value),ar=Math.round(L*A*10000)/10000,pr=Number(p.precoFinal)||0;
+          if(!n){tot.innerHTML='<span style="color:#dc2626">Informe uma quantidade de 1 ou mais.</span>';return;}
+          tot.innerHTML=ar>0?`${fmM(ar)} m² por peça × ${esc(_orcxBRL(pr))} = <b>${esc(_orcxBRL(Math.round(ar*pr*100)/100))}</b> cada${n>1?` · Total: <b>${esc(_orcxBRL(Math.round(ar*pr*100)/100*n))}</b>`:''}`:'<span style="color:#64748b">Digite a largura e a altura para ver o valor.</span>';return;}
+        tot.innerHTML=n&&Number(p.precoFinal)>0?(n>1?`Total: <b>${esc(_orcxBRL(Number(p.precoFinal)*n))}</b>`:''):(n?'':'<span style="color:#dc2626">Informe uma quantidade de 1 ou mais.</span>');}catch(e){}};
     const fechar=()=>{m.remove();};
-    const ok=()=>{const n=val();if(!n){atual();inp.focus();return;}fechar();adicionar(id,n);};
+    const ok=()=>{const n=val();if(!n){atual();inp.focus();return;}
+      let med=null;
+      if(m2){const L=num(iL.value),A=num(iA.value);
+        if(!(L>0)){iL.style.borderColor='#dc2626';iL.focus();tot.innerHTML='<span style="color:#dc2626">Informe a largura (em metros).</span>';return;}
+        if(!(A>0)){iA.style.borderColor='#dc2626';iA.focus();tot.innerHTML='<span style="color:#dc2626">Informe a altura (em metros).</span>';return;}
+        if(L>50||A>50){tot.innerHTML='<span style="color:#dc2626">Medida em metros (ex.: 1,20). Confira o valor digitado.</span>';return;}
+        med={l:String(L),a:String(A)};}
+      fechar();adicionar(id,n,med);};
+    [iL,iA].forEach(x=>{if(x)x.addEventListener('input',()=>{x.style.borderColor='#e5e7eb';atual();});});
     m.addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;
       if(b.dataset.d){inp.value=Math.max(1,(val()||1)+Number(b.dataset.d));atual();}
       else if(b.dataset.a==='ok')ok();else if(b.dataset.a==='x')fechar();});
     inp.addEventListener('input',atual);
     m.addEventListener('keydown',ev=>{ev.stopPropagation();if(ev.key==='Enter'){ev.preventDefault();ok();}else if(ev.key==='Escape'){ev.preventDefault();fechar();}});
-    atual();setTimeout(()=>{inp.focus();inp.select();},0);
+    atual();setTimeout(()=>{const f=m2&&iL&&!iL.value?iL:inp;f.focus();if(f.select)f.select();},0);
   }
   orc2CatAdicionar=function(id){
     if(doClique()&&orc2&&orc2.doc)return perguntar(id);
@@ -110315,6 +110381,334 @@ ${l}`;
     try{if(typeof usuarioLogado!=='undefined'&&usuarioLogado&&window._fbSaveCfg&&typeof cfg!=='undefined'&&cfg&&(cfg.produtos||[]).length>0&&typeof _prodPodeEditar==='function'&&_prodPodeEditar()){
       if(n>=12&&cfg[PRE]){clearInterval(tm);if(!cfg[FLAG])migrar();}}}catch(e){console.warn('OJ sem instalação',e);}
     if(n>300)clearInterval(tm);},2000);
+})();
+</script>
+<script>
+// ══ Orçamentos → "Solicitante" puxa os contatos da carteira do CRM (2026-12-10, Clabonde: "ao digitar um nome possa puxar
+// da nossa carteira de clientes do CRM... se não tiver na lista deixar livre pra ele pôr o nome que quiser. Mas só o
+// vendedor que cadastra cliente") ══
+// Ao digitar (ou ao clicar no campo vazio) abre a lista de contatos do CRM (decisores dos negócios); os do negócio
+// deste orçamento vêm primeiro. Escolher preenche o nome. O campo continua livre: o que não estiver na lista fica como
+// texto digitado — daqui NÃO se cadastra contato (cadastro de cliente é só pelo vendedor, no CRM).
+(function(){
+  'use strict';
+  const ID='orcx-solicitante';
+  const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const norm=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().replace(/\s+/g,' ').trim();
+  const st=document.createElement('style');st.textContent=`
+  .sol-pop{position:fixed;z-index:10080;background:#fff;border:1px solid #e2e8f0;border-radius:12px;box-shadow:0 16px 40px rgba(15,23,42,.2);overflow:hidden;display:flex;flex-direction:column}
+  .sol-h{font-size:.62rem;font-weight:800;color:#94a3b8;letter-spacing:.07em;text-transform:uppercase;padding:9px 12px 5px}
+  .sol-l{overflow-y:auto;padding:0 6px 6px}
+  .sol-o{display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:9px;cursor:pointer}
+  .sol-o.at{background:#fdf2f8}
+  .sol-av{flex:0 0 auto;width:28px;height:28px;border-radius:50%;background:#1a2b5e;color:#fff;font-size:.68rem;font-weight:800;display:flex;align-items:center;justify-content:center}
+  .sol-o.neg .sol-av{background:#e91e63}
+  .sol-t{flex:1;min-width:0}
+  .sol-n{font-size:.8rem;font-weight:700;color:#1e293b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sol-s{font-size:.68rem;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sol-tag{flex:0 0 auto;font-size:.6rem;font-weight:800;color:#e91e63;background:#fdf2f8;border-radius:6px;padding:2px 6px}
+  .sol-rod{font-size:.68rem;color:#64748b;padding:7px 12px;border-top:1px solid #f1f5f9;background:#f8fafc}`;
+  document.head.appendChild(st);
+  function contatos(){
+    let L=[];try{L=_crmTodosContatos();}catch(e){}
+    let negId='';try{negId=orc2&&orc2.doc&&orc2.doc.crm&&orc2.doc.crm.id||'';}catch(e){}
+    let emp='';try{emp=norm((document.getElementById('orcx-empresa')||{}).value);}catch(e){}
+    const vistos=new Set(),out=[];
+    L.forEach(c=>{const k=norm(c.nome)+'|'+norm(c.empresaNome);if(!norm(c.nome)||vistos.has(k))return;vistos.add(k);
+      const neg=!!negId&&c.empresaId===negId,mesmaEmp=!!emp&&norm(c.empresaNome)===emp;out.push(Object.assign({},c,{_neg:neg,_prio:neg?0:mesmaEmp?1:2}));});
+    return out;
+  }
+  let pop=null,inp=null,itens=[],at=-1;
+  function fechar(){if(pop){pop.remove();pop=null;}itens=[];at=-1;}
+  function pos(){if(!pop||!inp)return;const r=inp.getBoundingClientRect(),vw=window.innerWidth,vh=window.innerHeight;
+    if(r.bottom<0||r.top>vh){fechar();return;}
+    const w=Math.min(Math.max(r.width,320),vw-16),left=Math.max(8,Math.min(r.left,vw-w-8)),baixo=vh-r.bottom-10,cima=r.top-10,up=baixo<220&&cima>baixo;
+    pop.style.width=w+'px';pop.style.left=left+'px';pop.style.maxHeight=Math.min(340,up?cima:baixo)+'px';
+    if(up){pop.style.top='';pop.style.bottom=(vh-r.top+4)+'px';}else{pop.style.bottom='';pop.style.top=(r.bottom+4)+'px';}}
+  function desenhar(){
+    if(!inp)return;const q=norm(inp.value);const todos=contatos();
+    let l;
+    if(q.length<2){l=todos.filter(c=>c._prio<2);}
+    else l=todos.filter(c=>[c.nome,c.empresaNome,c.cargo,c.email].some(x=>norm(x).includes(q))).sort((a,b)=>(a._prio-b._prio)||(norm(a.nome).startsWith(q)?0:1)-(norm(b.nome).startsWith(q)?0:1)||norm(a.nome).localeCompare(norm(b.nome),'pt-BR'));
+    l=l.slice(0,30);
+    if(!l.length||(l.length===1&&norm(l[0].nome)===q)){fechar();return;}
+    if(!pop){pop=document.createElement('div');pop.className='sol-pop';document.body.appendChild(pop);
+      pop.addEventListener('mousedown',ev=>{ev.preventDefault();const o=ev.target.closest('.sol-o');if(o)escolher(+o.dataset.i);});
+      pop.addEventListener('mousemove',ev=>{const o=ev.target.closest('.sol-o');if(o&&+o.dataset.i!==at){at=+o.dataset.i;marcar();}});}
+    itens=l;at=q.length>=2?0:-1;
+    const ini=n=>norm(n).split(' ').filter(Boolean).slice(0,2).map(x=>x[0]).join('');
+    pop.innerHTML=`<div class="sol-h">${q.length<2?'Contatos deste cliente no CRM':'Contatos da carteira do CRM'}</div><div class="sol-l">${l.map((c,i)=>`<div class="sol-o${c._neg?' neg':''}" data-i="${i}"><span class="sol-av">${esc(ini(c.nome))}</span><span class="sol-t"><div class="sol-n">${esc(c.nome)}</div><div class="sol-s">${esc([c.cargo,c.empresaNome&&c.empresaNome!=='—'?c.empresaNome:''].filter(Boolean).join(' · ')||'—')}</div></span>${c._neg?'<span class="sol-tag">deste negócio</span>':''}</div>`).join('')}</div>
+      <div class="sol-rod">Não está na lista? Pode digitar o nome livre. Contato novo no CRM é cadastrado pelo vendedor.</div>`;
+    pos();marcar();
+  }
+  function marcar(){if(!pop)return;pop.querySelectorAll('.sol-o').forEach(o=>o.classList.toggle('at',+o.dataset.i===at));const a=pop.querySelector('.sol-o.at');if(a)a.scrollIntoView({block:'nearest'});}
+  function escolher(i){const c=itens[i];if(!c||!inp)return;inp.value=c.nome;fechar();inp.dispatchEvent(new Event('input',{bubbles:true}));inp.dispatchEvent(new Event('change',{bubbles:true}));}
+  document.addEventListener('focusin',ev=>{if(ev.target&&ev.target.id===ID){inp=ev.target;inp.setAttribute('autocomplete','off');desenhar();}});
+  document.addEventListener('input',ev=>{if(ev.target&&ev.target.id===ID&&ev.isTrusted){inp=ev.target;desenhar();}});
+  document.addEventListener('focusout',ev=>{if(ev.target&&ev.target.id===ID)setTimeout(()=>{if(document.activeElement!==inp)fechar();},120);});
+  document.addEventListener('keydown',ev=>{if(!pop||!ev.target||ev.target.id!==ID)return;
+    if(ev.key==='ArrowDown'){ev.preventDefault();at=(at+1)%itens.length;marcar();}
+    else if(ev.key==='ArrowUp'){ev.preventDefault();at=(at-1+itens.length)%itens.length;marcar();}
+    else if(ev.key==='Enter'&&at>=0){ev.preventDefault();escolher(at);}
+    else if(ev.key==='Escape'){ev.preventDefault();ev.stopPropagation();fechar();}
+    else if(ev.key==='Tab')fechar();},true);
+  window.addEventListener('resize',fechar);document.addEventListener('scroll',ev=>{if(pop&&!pop.contains(ev.target))pos();},true);
+})();
+</script>
+<script>
+// ══ Produtos por m² nos cadernos + Estrutura metálica auxiliar com 2 variações (2026-12-10, Clabonde) ══
+// "quando um item é por metro quadrado... perguntar além da quantidade qual é a medida... ajuste o caderno da Omoda e
+// todos os demais nos itens que tiverem por metro quadrado" + "ESTRUTURA METÁLICA AUXILIAR PAINEL MODULAR: duas
+// variações — 0,90 × 0,90 m com valor fixo por unidade de R$ 203 e outra por m² (mesmo R$ 203 o m²)".
+// Migração única (flag prodM2Cadernos20261210), navegador de Projetos/admin:
+//  • OMODA & JAECOO (pela linha da homologação em origemCarga): item 15 = estrutura 0,90 × 0,90 m, R$ 203 por UNIDADE;
+//    item 24 = mesma estrutura POR M², R$ 203/m², sem medida fixa (o usuário digita); itens 35, 36, 37 (revestimento em
+//    ACM) = R$ 692,58/m², sem medida fixa.
+//  • Todos os cadernos: variação cujo nome diz "POR M²"/"POR M2"/"/M²" passa a ser vendida por m² (o preço do cadastro já
+//    é o do m²; só muda a forma de vender). Medida do cadastro não vale pra m² — o orçamento pede largura × altura.
+// No orçamento, a janela do ＋ pede largura × altura e a quantidade de peças (ver qtd_ao_escolher).
+(function(){
+  'use strict';
+  const FLAG='prodM2Cadernos20261210',CAD='OMODA & JAECOO';
+  const normCad=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().replace(/\s+/g,' ').trim();
+  const quem=()=>(typeof usuarioLogado!=='undefined'&&usuarioLogado&&(usuarioLogado.nomeExibicao||usuarioLogado.email))||'—';
+  const R=v=>{try{return fmtR(v);}catch(e){return'R$ '+(Number(v)||0).toFixed(2);}};
+  const ehM2Nome=p=>/POR\s*M\s*[²2]\b|\/\s*M\s*[²2]\b/i.test([p.variacao,p.nome].join(' '));
+  const itemOJ=p=>{if(normCad(p.categoria)!==CAD)return 0;const m=/HOMOLOGA[ÇC][ÃA]O OMODA & JAECOO 2026 · ITEM (\d+)$/i.exec(String(p.origemCarga||''));return m?+m[1]:0;};
+  function renomear(p,v){p.variacao=v;try{p.nome=_prodNomeAuto(p.tipoProduto,p.variacao);}catch(e){}}
+  function migrar(){
+    if(cfg[FLAG])return;
+    const agora=new Date().toISOString(),q=quem(),feitos=[],hist=[];
+    (cfg.produtos||[]).forEach(p=>{
+      if(!p)return;const it=itemOJ(p);const antes={vendaPor:p.vendaPor||'un',preco:Number(p.precoFinal)||0,variacao:p.variacao||''};
+      if(it===15){ // estrutura 0,90 × 0,90 — por unidade
+        delete p.vendaPor;delete p.m2MedidaPadrao;p.precoFinal=203;p.modoPreco='tabela';p.largura=90;p.altura=90;
+        renomear(p,'0,90 × 0,90 M · VALOR POR UNIDADE');p.medida='0,90 × 0,90 m';
+        hist.push([p.id,'Variação acertada','0,90 × 0,90 m com valor fixo de '+R(203)+' por unidade (antes: '+(antes.variacao||'—')+', '+R(antes.preco)+') · pedido do Clabonde']);
+        feitos.push((p.codigo||'')+' 0,90 × 0,90 m — '+R(203)+'/un');return;}
+      if(it===24){ // mesma estrutura por m²
+        p.vendaPor='m2';delete p.m2MedidaPadrao;p.precoFinal=203;p.modoPreco='tabela';p.largura=null;p.altura=null;p.medida='';
+        renomear(p,'POR M² · MEDIDA SOB MEDIDA');
+        hist.push([p.id,'Mudou a unidade do preço','→ metro quadrado (m²), '+R(203)+'/m², medida informada no orçamento (antes: '+(antes.variacao||'—')+', '+R(antes.preco)+') · pedido do Clabonde']);
+        feitos.push((p.codigo||'')+' por m² — '+R(203)+'/m²');return;}
+      if(it===35||it===36||it===37){
+        if(p.vendaPor==='m2')return;p.vendaPor='m2';delete p.m2MedidaPadrao;p.largura=null;p.altura=null;p.medida='';
+        hist.push([p.id,'Mudou a unidade do preço','unidade → metro quadrado (m²), '+R(Number(p.precoFinal)||0)+'/m² (homologação: unidade m²) · pedido do Clabonde']);
+        feitos.push((p.codigo||'')+' '+(p.variacao||'')+' → por m²');return;}
+      if(p.vendaPor!=='m2'&&p.vendaPor!=='letra'&&ehM2Nome(p)){
+        p.vendaPor='m2';delete p.m2MedidaPadrao;
+        hist.push([p.id,'Mudou a unidade do preço','unidade → metro quadrado (m²), '+R(Number(p.precoFinal)||0)+'/m² (o nome da variação diz "por m²") · pedido do Clabonde']);
+        feitos.push((p.codigo||'')+' '+(p.categoria||'')+' '+(p.variacao||p.nome||'')+' → por m²');}
+    });
+    cfg[FLAG]={em:agora,por:q,feitos};
+    if(window._fbSaveCfg)window._fbSaveCfg(cfg);try{localStorage.setItem('gcore_cfg',JSON.stringify(cfg));}catch(e){}
+    hist.forEach(([id,a,d])=>{try{_prodHist(id,a,d);}catch(e){}});
+    try{renderComercialProdutos();}catch(e){}
+    console.info('Produtos por m² (2026-12-10):',feitos);
+    if(feitos.length)try{toast('📐 Cadernos: '+feitos.length+' variações acertadas (por m² / estrutura auxiliar) — ver o histórico de cada produto','tok');}catch(e){}
+  }
+  let n=0;const tm=setInterval(()=>{n++;
+    try{if(typeof usuarioLogado!=='undefined'&&usuarioLogado&&window._fbSaveCfg&&typeof cfg!=='undefined'&&cfg&&(cfg.produtos||[]).length>0&&typeof _prodPodeEditar==='function'&&_prodPodeEditar()&&typeof _prodPorM2==='function'){
+      if(n>=14&&cfg.ojReajuste5_20261209&&cfg.ojSemInstalacao_20261210){clearInterval(tm);if(!cfg[FLAG])migrar();}}}catch(e){console.warn('m² cadernos',e);}
+    if(n>300)clearInterval(tm);},2000);
+})();
+</script>
+<script>
+// ══ Notas fiscais dos operacionais + budget do frete explicado (2026-12-10, Clabonde) ══
+// (1) "quando ele colocar valor de instalador para encerrar a obra ele ser obrigado a colocar o PDF ou JPG da NOTA FISCAL
+//     de instalação, de frete, de elevação. Pode ser mais de um arquivo; sem isso não consegue fechar o pedido."
+//     → p.nfOperacionais = {inst:[], frete:[], munque:[]} (cada arquivo {nome,url,img,tam,em,por}). Anexa na Ficha da obra
+//       (tarefas Contratar Instalador/Frete/Elevação) e em 💰 Lançar Fornecedores. Operacional com valor fechado > 0 e sem
+//       nota → entra na lista "Falta informar" que já trava a finalização (_plRealizadoPendente).
+// (2) Gastos extras: campo opcional de nota fiscal por gasto (gastosExtras[i].nf).
+// (3) Histórico de Pedidos: as notas aparecem com link (abre no leitor; baixa se quiser, com o nome original).
+// (4) Frete: mostra de onde vem o budget (frete vendido − frete do chumbador, × 70%), pra ninguém achar que está errado.
+(function(){
+  'use strict';
+  const K={inst:{l:'instalação',fech:'fechadoInst',forn:'instalador'},frete:{l:'frete',fech:'fechadoFrete',forn:'transportadora'},munque:{l:'elevação / munque',fech:'fechadoMunque',forn:'munque'}};
+  const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const quem=()=>(typeof usuarioLogado!=='undefined'&&usuarioLogado&&(usuarioLogado.nomeExibicao||usuarioLogado.email))||'—';
+  const num=v=>{try{return moneyToNum(v||0)||0;}catch(e){return 0;}};
+  const ped=id=>(typeof pedidos!=='undefined'?pedidos:[]).find(x=>String(x.id)===String(id));
+  const lista=(p,k)=>((p&&p.nfOperacionais&&p.nfOperacionais[k])||[]).filter(a=>a&&a.url);
+  const precisa=(p,k)=>num(((p&&p.fornGestao)||{})[K[k].fech])>0.005;
+  const chip=(a,rm)=>`<span style="display:inline-flex;align-items:center;gap:5px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:3px 4px 3px 8px;font-size:.72rem;max-width:260px"><a href="${esc(a.url)}" download="${esc(a.nome||'nota-fiscal')}" target="_blank" style="color:#1d4ed8;font-weight:700;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="Abrir ${esc(a.nome||'')}">${a.img?'🖼️':'📄'} ${esc(a.nome||'nota fiscal')}</a>${rm?`<button type="button" onclick="${rm}" title="Tirar este arquivo" style="border:none;background:none;color:#dc2626;cursor:pointer;font-size:.75rem;padding:0 3px">✕</button>`:''}</span>`;
+  async function subir(files,pasta){
+    if(!(cfg.cld_cloud&&cfg.cld_preset))throw new Error('o envio de arquivos não está configurado (Cloudinary)');
+    const out=[];
+    for(const f of files){
+      const img=/^image\//.test(f.type),pdf=/pdf$/i.test(f.type)||/\.pdf$/i.test(f.name);
+      if(!img&&!pdf)throw new Error(`"${f.name}" não é PDF nem imagem (JPG/PNG)`);
+      const fd=new FormData();fd.append('file',f);fd.append('upload_preset',cfg.cld_preset);fd.append('folder',pasta);
+      const r=await fetch(`https://api.cloudinary.com/v1_1/${cfg.cld_cloud}/${img?'image':'raw'}/upload`,{method:'POST',body:fd});
+      const d=await r.json();if(!d.secure_url)throw new Error(`não consegui enviar "${f.name}"`+(d.error&&d.error.message?' ('+d.error.message+')':''));
+      try{if(typeof _cldRegistrarUpload==='function')_cldRegistrarUpload(f.size);}catch(e){}
+      out.push({nome:f.name,url:d.secure_url,img,tam:f.size,em:new Date().toISOString(),por:quem()});
+    }
+    return out;
+  }
+  function escolher(multi,cb){const i=document.createElement('input');i.type='file';i.multiple=!!multi;i.accept='.pdf,application/pdf,image/jpeg,image/png';i.style.display='none';
+    i.onchange=()=>{const fs=[...(i.files||[])];i.remove();if(fs.length)cb(fs);};document.body.appendChild(i);i.click();}
+  // ── bloco de notas de um operacional ──
+  function blocoInner(p,k,edita){
+    const L=lista(p,k),obr=precisa(p,k);
+    const falta=obr&&!L.length;
+    return`<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+      <span style="font-size:.72rem;font-weight:800;color:${falta?'#b91c1c':'#334155'}">📎 Nota fiscal de ${esc(K[k].l)}${obr?' *':''}</span>
+      ${L.map((a,i)=>chip(a,edita?`_nfopTirar('${esc(String(p.id))}','${k}',${i})`:'')).join('')}
+      ${edita?`<button type="button" onclick="_nfopAnexar('${esc(String(p.id))}','${k}',this)" style="border:1.5px dashed ${falta?'#f87171':'#94a3b8'};background:#fff;color:${falta?'#b91c1c':'#334155'};border-radius:8px;padding:4px 10px;font-size:.72rem;font-weight:700;cursor:pointer;font-family:inherit">+ Anexar (PDF ou JPG)</button>`:''}
+      ${falta?'<span style="font-size:.68rem;color:#b91c1c">obrigatória para finalizar a obra</span>':(!L.length?'<span style="font-size:.68rem;color:#94a3b8">anexe quando tiver a nota</span>':'')}
+    </div>`;
+  }
+  function bloco(p,k,edita){return`<div data-nfblk="${esc(String(p.id))}|${k}" data-ed="${edita?1:0}" style="margin-top:6px;padding:7px 10px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0">${blocoInner(p,k,edita)}</div>`;}
+  function redesenhar(p,k){document.querySelectorAll(`[data-nfblk="${CSS.escape(String(p.id)+'|'+k)}"]`).forEach(el=>{el.innerHTML=blocoInner(p,k,el.dataset.ed==='1');});}
+  window._nfopAnexar=function(pid,k,btn){
+    const p=ped(pid);if(!p)return;
+    escolher(true,async fs=>{
+      const t0=btn&&btn.textContent;if(btn){btn.disabled=true;btn.textContent='Enviando…';}
+      try{const novos=await subir(fs,'gcore_notas_fiscais');
+        p.nfOperacionais=p.nfOperacionais||{};p.nfOperacionais[k]=(p.nfOperacionais[k]||[]).concat(novos);
+        await savePedidoFS(p);redesenhar(p,k);toast(novos.length>1?novos.length+' notas anexadas ✔':'Nota fiscal anexada ✔','tok');}
+      catch(e){toast('Não consegui anexar: '+(e.message||e),'terr');if(btn){btn.disabled=false;btn.textContent=t0;}}
+    });
+  };
+  window._nfopTirar=async function(pid,k,i){
+    const p=ped(pid);if(!p)return;const L=(p.nfOperacionais&&p.nfOperacionais[k])||[];const a=L[i];if(!a)return;
+    if(!confirm(`Tirar a nota "${a.nome||''}" deste pedido?`))return;
+    L.splice(i,1);p.nfOperacionaisRemovidas=(p.nfOperacionaisRemovidas||[]).concat([Object.assign({},a,{k,removidaEm:new Date().toISOString(),removidaPor:quem()})]).slice(-50);
+    try{await savePedidoFS(p);}catch(e){}redesenhar(p,k);
+  };
+  // ── Ficha da obra: tarefa Contratar Instalador/Frete/Elevação ──
+  const TK={instalador:'inst',frete:'frete',elevacao:'munque'};
+  if(typeof _plFichaTarefaHtml==='function'){const _o=_plFichaTarefaHtml;_plFichaTarefaHtml=function(p,t,hoje,calc,c,fg,concl,podeEditar){
+    let h=_o.apply(this,arguments);
+    try{
+      const k=t&&TK[t.key];if(!k||!p)return h;
+      if(t.key==='frete')h+=notaBudgetFrete(p);
+      const contratado=!!((fg||{})[K[k].forn])||precisa(p,k)||lista(p,k).length;
+      if(contratado)h+=bloco(p,k,!!podeEditar);
+    }catch(e){console.warn('nf ficha',e);}
+    return h;};}
+  // ── 💰 Lançar Fornecedores ──
+  if(typeof abrirFgLancar==='function'){const _o=abrirFgLancar;abrirFgLancar=function(pid){
+    const r=_o.apply(this,arguments);
+    try{const p=ped(pid);if(!p)return r;
+      [['inst','fgl-save-inst'],['frete','fgl-save-frete'],['munque','fgl-save-munque']].forEach(([k,id])=>{
+        const el=document.getElementById(id);if(!el)return;let box=document.getElementById('fgl-nf-'+k);
+        if(!box){box=document.createElement('div');box.id='fgl-nf-'+k;el.insertAdjacentElement('afterend',box);}
+        box.innerHTML=bloco(p,k,true);});
+      const bf=document.getElementById('fgl-budget-frete');let nb=document.getElementById('fgl-budget-frete-nota');
+      if(bf){if(!nb){nb=document.createElement('div');nb.id='fgl-budget-frete-nota';(bf.closest('.g2')||bf).insertAdjacentElement('afterend',nb);}nb.innerHTML=notaBudgetFrete(p);}
+      // gastos extras: recupera as notas já anexadas
+      const ge=((p.fornGestao||{}).gastosExtras||[]);
+      if(Array.isArray(_fglExtras)){_fglExtras.forEach(e=>{const s=ge.find(x=>x&&x.id===e.id);if(s&&Array.isArray(s.nf))e.nf=s.nf.slice();});_fglRenderExtras();}
+    }catch(e){console.warn('nf lançar',e);}
+    return r;};}
+  // ── frete: de onde vem o budget ──
+  // (2026-12-10) "esse frete do chumbador entrou lá em planejamento pra ele dar baixa?" — o frete do chumbador só sai do
+  // budget da obra se o pedido do chumbador existir e estiver ativo (é lá que o Planejamento contrata e dá baixa).
+  // Antes descontava sempre que a emissão marcava "Frete do chumbador: Sim", mesmo sem o pedido do chumbador → o budget sumia.
+  window._nfChumbFilho=function(p){try{return(typeof pedidos!=='undefined'?pedidos:[]).find(x=>x&&x.isChumbador&&x.chumbadorDe===p.id&&!_chumbInativo(x))||null;}catch(e){return null;}};
+  if(typeof _fgRowChumbador==='function'){const _r=_fgRowChumbador;_fgRowChumbador=function(p,r){
+    try{if(p&&r&&!p.isChumbador&&_chumbFreteVendido(p)>0&&!_nfChumbFilho(p))return r;}catch(e){}
+    return _r.apply(this,arguments);};}
+  function notaBudgetFrete(p){
+    try{const r=pedidoToVendaRow(p),fc=_chumbFreteVendido(p),ft=Number(r.ft)||0;if(!(ft>0)||p.isChumbador)return'';
+      const base=Math.max(0,ft-fc);
+      const filho=fc>0?_nfChumbFilho(p):null,desc=fc>0&&!!filho;const base2=desc?base:ft;
+      return`<div style="font-size:.7rem;color:#475569;margin-top:4px;padding:5px 9px;background:#f1f5f9;border-radius:8px">💡 Budget do frete = 70% de ${fmtR(base2)}${desc?` — frete vendido ${fmtR(ft)} − ${fmtR(fc)} do <b>frete do chumbador</b>. O budget desse (${fmtR(fc*0.7)}) está no Planejamento no pedido <b>${esc(filho.nomeFantasia||filho.cliente||'do chumbador')}</b> (OS ${esc(filho.os||'—')}).`:` (frete vendido)`+(fc>0?' — o frete do chumbador marcado na emissão não tem pedido do chumbador ativo, então fica todo nesta obra.':'')}</div>`;}catch(e){return'';}
+  }
+  // ── gastos extras: nota fiscal opcional ──
+  if(typeof _fglRenderExtras==='function'){const _o=_fglRenderExtras;_fglRenderExtras=function(){
+    const r=_o.apply(this,arguments);
+    try{const w=document.getElementById('fgl-extras-list');if(!w)return r;
+      [...w.children].forEach((row,i)=>{const e=_fglExtras[i];if(!e)return;const L=(e.nf||[]).filter(a=>a&&a.url);
+        row.insertAdjacentHTML('afterend',`<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:-2px 0 10px">
+          <span style="font-size:.7rem;color:#64748b">📎 Nota fiscal (opcional)</span>${L.map((a,j)=>chip(a,`_nfgeTirar(${i},${j})`)).join('')}
+          <button type="button" onclick="_nfgeAnexar(${i},this)" style="border:1.5px dashed #cbd5e1;background:#fff;color:#475569;border-radius:8px;padding:3px 9px;font-size:.7rem;font-weight:700;cursor:pointer;font-family:inherit">+ Anexar</button></div>`);});
+    }catch(e){console.warn('nf gasto extra',e);}
+    return r;};}
+  window._nfgeAnexar=function(i,btn){const e=_fglExtras[i];if(!e)return;
+    escolher(true,async fs=>{if(btn){btn.disabled=true;btn.textContent='Enviando…';}
+      try{const novos=await subir(fs,'gcore_notas_fiscais');e.nf=(e.nf||[]).concat(novos);_fglRenderExtras();toast('Nota anexada — clique em 💾 Salvar Lançamento','tinf');}
+      catch(x){toast('Não consegui anexar: '+(x.message||x),'terr');if(btn){btn.disabled=false;btn.textContent='+ Anexar';}}});};
+  window._nfgeTirar=function(i,j){const e=_fglExtras[i];if(!e||!e.nf)return;e.nf.splice(j,1);_fglRenderExtras();};
+  // grava as notas junto com os gastos extras (salvarFgLancamento monta a lista só com valor/motivo/setor)
+  if(typeof salvarFgLancamento==='function'){const _o=salvarFgLancamento;salvarFgLancamento=async function(){
+    window._nfgeMapa=new Map((_fglExtras||[]).filter(e=>e&&e.id&&Array.isArray(e.nf)&&e.nf.length).map(e=>[e.id,e.nf.slice()]));
+    try{return await _o.apply(this,arguments);}finally{window._nfgeMapa=null;}};}
+  if(typeof savePedidoFS==='function'){const _s=savePedidoFS;savePedidoFS=async function(p){
+    try{const m=window._nfgeMapa;if(m&&m.size&&p&&String(p.id)===String(_fglPedidoId)&&p.fornGestao&&Array.isArray(p.fornGestao.gastosExtras))
+      p.fornGestao.gastosExtras.forEach(e=>{if(e&&m.has(e.id))e.nf=m.get(e.id);});}catch(e){}
+    return _s.apply(this,arguments);};}
+  // ── trava da finalização ──
+  if(typeof _plRealizadoPendente==='function'){const _o=_plRealizadoPendente;_plRealizadoPendente=function(p){
+    const r=_o.apply(this,arguments)||[];
+    try{if(p&&!p.isChumbador)Object.keys(K).forEach(k=>{if(precisa(p,k)&&!lista(p,k).length)r.push({k:'nf_'+k,l:'📎 Nota fiscal de '+K[k].l+' (PDF ou JPG)'});});}catch(e){}
+    return r;};}
+  if(typeof _plAvisoRealizadoPendente==='function'){const _o=_plAvisoRealizadoPendente;_plAvisoRealizadoPendente=function(p,falta){
+    const r=_o.apply(this,arguments);
+    try{if((falta||[]).some(f=>String(f.k).startsWith('nf_'))){const m=document.getElementById('pl-real-pend-modal');if(m){
+      const t=m.querySelector('div[style*="font-size:1rem"]');if(t)t.textContent='Falta informar o realizado e as notas fiscais';
+      const d=m.querySelector('div[style*="margin:6px 0 12px"]');if(d)d.innerHTML=d.innerHTML.replace('informe quem fez e quanto custou cada serviço abaixo:','informe quem fez e quanto custou cada serviço e anexe a nota fiscal de cada operacional com valor (em 💰 Lançar Fornecedores ou na ficha da obra):');}}}catch(e){}
+    return r;};}
+  // ── Histórico de Pedidos ──
+  let _exp=false;
+  ['hpExportarPedidoExcel','hpExportarPedidoPDF'].forEach(n=>{const f=window[n];if(typeof f!=='function')return;window[n]=async function(){_exp=true;try{return await f.apply(this,arguments);}finally{_exp=false;}};});
+  if(typeof _histPedidoEventos==='function'){const _o=_histPedidoEventos;_histPedidoEventos=function(p){
+    const ev=_o.apply(this,arguments)||[];
+    try{
+      const links=L=>_exp?L.map(a=>a.nome||'nota fiscal').join(', '):L.map(a=>chip(a,'')).join(' ');
+      const ts=s=>{try{return _histParseTs(s);}catch(e){return Date.parse(s)||0;}};
+      const qd=s=>{try{return _histFmtQuando(s);}catch(e){return s||'';}};
+      Object.keys(K).forEach(k=>{const L=lista(p,k);if(!L.length)return;const ult=L.map(a=>a.em||'').sort().pop()||'';
+        ev.push({icone:'📎',titulo:'Nota fiscal de '+K[k].l+(L.length>1?' ('+L.length+' arquivos)':''),quandoTxt:qd(ult),detalhe:links(L)+(_exp?'':` <span style="font-size:.7rem;color:#94a3b8">· anexada por ${esc([...new Set(L.map(a=>a.por).filter(Boolean))].join(', ')||'—')}</span>`),cor:'#1d4ed8',ts:ts(ult)});});
+      (((p&&p.fornGestao)||{}).gastosExtras||[]).forEach(e=>{const L=(e&&e.nf||[]).filter(a=>a&&a.url);if(!L.length)return;const ult=L.map(a=>a.em||'').sort().pop()||'';
+        ev.push({icone:'📎',titulo:'Nota fiscal do gasto extra'+(e.motivo?' — '+e.motivo:''),quandoTxt:qd(ult),detalhe:(e.valor?(_exp?e.valor+' · ':esc(e.valor)+' · '):'')+links(L),cor:'#1d4ed8',ts:ts(ult)});});
+      ev.sort((a,b)=>(a.ts||0)-(b.ts||0));
+    }catch(e){console.warn('nf histórico',e);}
+    return ev;};}
+})();
+</script>
+<script>
+// ══ Correção pontual: OMODA FANCAR — frete do chumbador tirado do budget (2026-12-10, Clabonde: "arrume o pedido da
+// FANCAR original que tirou 4 mil do budget e coloque o budget correto") ══
+// O frete carreta (R$ 11.500) é um só; a emissão marcou R$ 4.000 como "frete do chumbador" e o budget da obra caiu pra
+// R$ 5.250. Esta correção única (flag fancarFreteChumb20261210) acha o pedido da FANCAR (não chumbador, frete vendido
+// R$ 11.500 com R$ 4.000 de frete do chumbador) e tira a marcação → budget da obra = 70% de R$ 11.500 = R$ 8.050.
+// Se existir o pedido do chumbador ligado a ele, o frete dele vai a zero (continua no Pipeline pra produção/entrega,
+// mas sem budget de frete duplicado). Guarda o valor antigo no próprio pedido. Só roda se achar exatamente 1 pedido.
+(function(){
+  'use strict';
+  const FLAG='fancarFreteChumb20261210';
+  const norm=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase();
+  const quem=()=>(typeof usuarioLogado!=='undefined'&&usuarioLogado&&(usuarioLogado.nomeExibicao||usuarioLogado.email))||'—';
+  async function corrigir(){
+    if(cfg[FLAG])return;
+    const L=(pedidos||[]).filter(p=>p&&!p.isChumbador&&/FANCAR/.test(norm([p.cliente,p.nomeFantasia,p.job].join(' ')))&&(p.frete||{})['Frete do Chumbador']==='Sim'
+      &&Math.abs(moneyToNum((p.frete||{})['Valor do Frete']||'0')-11500)<0.5&&Math.abs(moneyToNum((p.frete||{})['Valor do Frete do Chumbador']||'0')-4000)<0.5);
+    const agora=new Date().toISOString(),q=quem();
+    if(L.length!==1){cfg[FLAG]={em:agora,por:q,achados:L.map(p=>p.os),feito:false};if(window._fbSaveCfg)window._fbSaveCfg(cfg);console.warn('Correção FANCAR: achou',L.length,'pedidos — nada alterado');return;}
+    const p=L[0],fr=p.frete;
+    p.ajusteFreteChumb20261210={antes:{freteChumbador:fr['Frete do Chumbador'],valorFreteChumbador:fr['Valor do Frete do Chumbador']},em:agora,por:q,motivo:'Frete carreta único (R$ 11.500) — R$ 4.000 marcados como frete do chumbador por engano; budget da obra corrigido a pedido do Clabonde'};
+    fr['Frete do Chumbador']='Não';delete fr['Valor do Frete do Chumbador'];
+    await savePedidoFS(p);
+    const f=(pedidos||[]).find(x=>x&&x.isChumbador&&x.chumbadorDe===p.id);
+    if(f&&Number(f.freteChumbadorValor)>0){f.ajusteFreteChumb20261210={antes:f.freteChumbadorValor,em:agora,por:q};f.freteChumbadorValor=0;await savePedidoFS(f);}
+    cfg[FLAG]={em:agora,por:q,os:p.os||'',filho:f?(f.os||''):'',feito:true};
+    if(window._fbSaveCfg)window._fbSaveCfg(cfg);try{localStorage.setItem('gcore_cfg',JSON.stringify(cfg));}catch(e){}
+    try{toast('🚚 OS '+(p.os||'')+' FANCAR: budget do frete corrigido para R$ 8.050,00 (70% de R$ 11.500)','tok');}catch(e){}
+    try{if(typeof renderPlanejamentoObras==='function')renderPlanejamentoObras();}catch(e){}
+  }
+  let n=0;const tm=setInterval(()=>{n++;
+    try{const u=typeof _getUserCat==='function'?_getUserCat():{};
+      if(typeof usuarioLogado!=='undefined'&&usuarioLogado&&u&&u.isAdm&&typeof cfg!=='undefined'&&cfg&&window._fbSaveCfg&&typeof pedidos!=='undefined'&&pedidos.length>20){
+        if(n>=10){clearInterval(tm);if(!cfg[FLAG])corrigir().catch(e=>console.warn('correção FANCAR',e));}}}catch(e){}
+    if(n>300)clearInterval(tm);},2000);
+  // histórico do pedido
+  if(typeof _histPedidoEventos==='function'){const _o=_histPedidoEventos;_histPedidoEventos=function(p){const ev=_o.apply(this,arguments)||[];
+    try{const a=p&&p.ajusteFreteChumb20261210;if(a&&a.motivo)ev.push({icone:'🚚',titulo:'Budget do frete corrigido',quandoTxt:_histFmtQuando(a.em),detalhe:a.motivo+' · por '+(a.por||'—'),cor:'#0f766e',ts:_histParseTs(a.em)});ev.sort((x,y)=>(x.ts||0)-(y.ts||0));}catch(e){}
+    return ev;};}
 })();
 </script>
 </body>
