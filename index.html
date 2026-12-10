@@ -6360,6 +6360,9 @@ window._fbDeleteProspEmpresa=(id)=>deleteDoc(doc(db,'prospEmpresas',String(id)))
 window._fbWatchProspEmpresas=(cb,errCb)=>onSnapshot(collection(db,'prospEmpresas'),snap=>{_fbGuardarBasesSnap('prospEmpresas',snap);cb(snap);},errCb||(e=>console.error('prospEmpresas watch error',e)));
 // CRM Comercial (2026-09-08) — coleção própria, não mistura com prospEmpresas acima.
 window._fbSaveCrmEmpresa=(e)=>_fbSaveMerge('crmEmpresas',e.id,e);
+// (2026-12-10, Clabonde: "tá demorando muito pra gravar um negócio") — negócio NOVO (id recém-gerado, ainda não existe no
+// servidor) grava direto, sem transação: aparece na hora no funil (gravação local) e sobe pro servidor em seguida.
+window._fbCreateCrmEmpresa=(e)=>{let d;try{d=JSON.parse(JSON.stringify(e));}catch(x){d=e;}return setDoc(doc(db,'crmEmpresas',String(e.id)),d);};
 window._fbDeleteCrmEmpresa=(id)=>deleteDoc(doc(db,'crmEmpresas',String(id)));
 window._fbWatchCrmEmpresas=(cb,errCb)=>onSnapshot(collection(db,'crmEmpresas'),snap=>{_fbGuardarBasesSnap('crmEmpresas',snap);cb(snap);},errCb||(e=>console.error('crmEmpresas watch error',e)));
 // Config global (compartilhada entre todos os usuários)
@@ -12313,6 +12316,7 @@ function renderConselhoPedidos(){
     return`<tr>
       <td style="white-space:nowrap;font-weight:700;${atrasado?'color:#dc2626':''}">${fmtD(p.conselhoData)||'—'}${atrasado?' ⚠️':''}</td>
       <td style="font-weight:600;white-space:normal;word-break:break-word;min-width:120px">${p.cliente?(p.nomeFantasia||p.cliente):((p.conselhoClienteProvisorio||_conselhoNomeCrm(p))?`<span title="Nome provisório — ainda sem Razão Social preenchida">${p.conselhoClienteProvisorio||_conselhoNomeCrm(p)} <span style="font-size:.62rem;color:var(--ink4);font-weight:600">(provisório)</span></span>`:'—')}${jaEmitido?` <span style="font-size:.62rem;color:var(--ink4);font-weight:600">(OS ${p.os||'—'})</span>`:''}</td>
+      <td style="white-space:nowrap;font-weight:700">${p.os?String(p.os).replace(/&/g,'&amp;').replace(/</g,'&lt;'):'<span style="color:var(--ink4);font-weight:400">—</span>'}</td>
       <td style="font-size:.78rem">${p.job||'—'}</td>
       <td style="font-size:.72rem;color:var(--ink4)">${p.conselhoCriadoPor||'—'}</td>
       <td>${statusHtml}${(function(){try{return _finxRiscoBadge(p.cliente||p.conselhoClienteProvisorio||_conselhoNomeCrm(p)||'');}catch(e){return'';}})()}</td>
@@ -12324,7 +12328,7 @@ function renderConselhoPedidos(){
     </tr>`;
   }).join('');
   wrap.innerHTML=`<div style="overflow-x:auto"><table class="dash-table">
-    <thead><tr><th>Data do Conselho</th><th>Cliente</th><th>JOB</th><th>Criado por</th><th>Status</th><th></th></tr></thead>
+    <thead><tr><th>Data do Conselho</th><th>Cliente</th><th>Nº do Pedido</th><th>JOB</th><th>Criado por</th><th>Status</th><th></th></tr></thead>
     <tbody>${rows}</tbody>
   </table></div>`;
 }
@@ -68791,10 +68795,24 @@ function _crmMensagemTimelineHtml(ev,empresaId){
       </div>
     </div>`;
 }
+// (2026-12-10, Clabonde: "tá demorando muito pra gravar um negócio") — antes a tela ficava em "Gravando..." até o
+// servidor confirmar a transação (com internet oscilando, vários segundos). Agora:
+//  • negócio NOVO grava direto (window._fbCreateCrmEmpresa), sem transação — aparece na hora;
+//  • a tela espera no máximo 1,5 s; se o servidor ainda não respondeu, segue e a gravação termina sozinha em segundo
+//    plano. Erro que chegar depois aparece em toast vermelho. Enquanto houver gravação pendente, fechar/recarregar a
+//    página pede confirmação (pra ninguém perder o que acabou de salvar).
+const _crmGravPend=new Set();
+try{window.addEventListener('beforeunload',ev=>{if(_crmGravPend.size){ev.preventDefault();ev.returnValue='';}});}catch(x){}
 async function _crmSalvarEmpresaObj(e){
-  try{
-    if(window._fbSaveCrmEmpresa)await window._fbSaveCrmEmpresa(e);
-  }catch(err){console.error('Erro ao salvar empresa do CRM:',err);toast('Erro ao salvar: '+(err.message||err),'terr');throw err;}
+  if(!window._fbSaveCrmEmpresa)return;
+  let nova=false;
+  try{nova=!!window._fbCreateCrmEmpresa&&!(Array.isArray(crmEmpresas)&&crmEmpresas.some(x=>x&&x.id===e.id))&&/^pe_/.test(String(e.id||''))&&(Date.now()-Date.parse(e.criadoEm||'')<15*60000);}catch(x){nova=false;}
+  let pr;
+  try{pr=Promise.resolve(nova?window._fbCreateCrmEmpresa(e):window._fbSaveCrmEmpresa(e));}catch(err){pr=Promise.reject(err);}
+  const tk={};_crmGravPend.add(tk);
+  const fim=pr.then(()=>{_crmGravPend.delete(tk);},err=>{_crmGravPend.delete(tk);console.error('Erro ao salvar empresa do CRM:',err);toast('Erro ao salvar: '+(err&&err.message||err),'terr');throw err;});
+  const r=await Promise.race([fim.then(()=>'ok'),new Promise(res=>setTimeout(()=>res('lento'),1500))]);
+  if(r==='lento')fim.catch(()=>{});
 }
 // ── ABA FECHAMENTO (2026-09-10, a pedido do usuário) — GANHOU/PERDEU. Ganhou já abre o
 // formulário de emissão (openEmissao/mo-em) pré-preenchido e salva como rascunho no Conselho
@@ -105924,6 +105942,24 @@ ${modelos()||'(nenhum)'}`;
     return null;
   }
   function fechar(){const m=document.getElementById('crm-mot-modal');if(m)m.remove();}
+  // (2026-12-10, Clabonde: "aqui ter a opção de marcar uma pessoa") — opcional. Mesma lista e mesmo aviso do @ nos
+  // comentários do card: os marcados vão em ev.mencoes[] e cada um recebe "💬 Você foi marcado" no sino (tipoAuto 'mencao').
+  let marc=[];
+  const pessoas=()=>{const eu=String((usuarioLogado&&usuarioLogado.nomeExibicao)||'').toUpperCase().trim();try{return _crmNomesEquipe().filter(n=>n&&n!==eu).sort((a,b)=>a.localeCompare(b,'pt-BR'));}catch(x){return[];}};
+  function marcarChips(){
+    const box=document.getElementById('crm-mot-marc-chips'),sel=document.getElementById('crm-mot-marc');if(!box)return;
+    box.innerHTML=marc.map((n,i)=>`<span style="display:inline-flex;align-items:center;gap:6px;background:#e0f7fa;color:#00838f;border-radius:14px;padding:4px 6px 4px 10px;font-size:.76rem;font-weight:700;white-space:nowrap">@${esc(_tcNome(n))}<button type="button" onclick="_crmMotDesmarcar(${i})" title="Tirar a marcação" style="border:none;background:#00838f;color:#fff;border-radius:50%;width:18px;height:18px;line-height:18px;padding:0;font-size:.7rem;cursor:pointer">✕</button></span>`).join('');
+    box.style.display=marc.length?'flex':'none';
+    if(sel)sel.innerHTML='<option value="">Selecione uma pessoa</option>'+pessoas().filter(n=>!marc.includes(n)).map(n=>`<option value="${esc(n)}">${esc(_tcNome(n))}</option>`).join('');
+  }
+  function marcarHtml(ini){
+    marc=Array.isArray(ini)?ini.slice():[];
+    return`<label for="crm-mot-marc" style="display:block;font-size:.8rem;font-weight:700;color:#334155;margin:12px 0 6px">👤 Marcar alguém <span style="font-weight:500;color:#94a3b8">(opcional — a pessoa recebe o aviso no sino)</span></label>
+      <select id="crm-mot-marc" class="fc" onchange="_crmMotMarcar(this.value)"></select>
+      <div id="crm-mot-marc-chips" style="display:none;flex-wrap:wrap;gap:6px;margin-top:8px"></div>`;
+  }
+  window._crmMotMarcar=function(n){if(n&&!marc.includes(n))marc.push(n);marcarChips();};
+  window._crmMotDesmarcar=function(i){marc.splice(i,1);marcarChips();};
   function redesenhar(id){try{renderCrmKanban();}catch(x){}try{if(typeof _crmCardAtualId!=='undefined'&&_crmCardAtualId===id){const e=crmEmpresas.find(x=>x.id===id);if(e)_crmRenderCard(e);}}catch(x){}}
   function abrir(e,dest,r){
     fechar();
@@ -105935,14 +105971,14 @@ ${modelos()||'(nenhum)'}`;
     m.innerHTML=`<div style="background:#fff;border-radius:14px;padding:20px 22px;max-width:520px;width:100%;box-shadow:0 20px 50px rgba(0,0,0,.25)">
       <div style="font-size:.72rem;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:.04em">${esc(e.nome||'')} · ${esc((_crmEtapas().find(x=>x.key===e.etapa)||{}).label||e.etapa)} → ${esc(r.lab)}</div>
       <label for="crm-mot-txt" style="display:block;font-size:1rem;font-weight:800;color:${cor};margin:6px 0 8px">${r.tipo==='frente'?'🎯':'↩️'} ${esc(r.pergunta)} *</label>
-      <textarea id="crm-mot-txt" class="no-upper" rows="4" placeholder="${esc(r.ph)}" style="width:100%;box-sizing:border-box;border:1.5px solid #cbd5e1;border-radius:9px;padding:9px 11px;font-size:.86rem;font-family:inherit;color:#1e293b;resize:vertical">${esc(antes)}</textarea>${mes}
+      <textarea id="crm-mot-txt" class="no-upper" rows="4" placeholder="${esc(r.ph)}" style="width:100%;box-sizing:border-box;border:1.5px solid #cbd5e1;border-radius:9px;padding:9px 11px;font-size:.86rem;font-family:inherit;color:#1e293b;resize:vertical">${esc(antes)}</textarea>${mes}${marcarHtml(g&&g.p.dest===dest?g.p.marc:null)}
       <div id="crm-mot-erro" style="font-size:.78rem;color:#dc2626;min-height:1em;margin-top:6px"></div>
       <div style="display:flex;gap:8px;margin-top:8px">
         <button type="button" onclick="_crmMotCancelar()" class="dash-btn-conf" style="background:#94a3b8;flex:1">Cancelar</button>
         <button type="button" onclick="_crmMotConfirmar()" class="dash-btn-conf" style="background:#e91e63;flex:2">Salvar e mover para ${esc(r.lab)}</button>
       </div></div>`;
     try{if(typeof _dynModalSemFechaClique==='function')_dynModalSemFechaClique(m);}catch(x){}
-    document.body.appendChild(m);
+    document.body.appendChild(m);marcarChips();
     setTimeout(()=>{const t=document.getElementById('crm-mot-txt');if(t)t.focus();},0);
   }
   window._crmMotCancelar=function(){const p=pend;pend=null;fechar();if(p){toast('O card não mudou de etapa — falta responder a pergunta','tinf');redesenhar(p.id);}};
@@ -105952,6 +105988,7 @@ ${modelos()||'(nenhum)'}`;
     if(txt.length<3){if(er)er.textContent='Escreva a resposta pra poder mover o card.';if(ta){ta.style.borderColor='#dc2626';ta.focus();}return;}
     const sm=document.getElementById('crm-mot-mes');
     if(sm){if(!sm.value){if(er)er.textContent='Selecione o mês em que o negócio deve fechar.';sm.style.borderColor='#dc2626';sm.focus();return;}p.mes=sm.value;}
+    p.marc=marc.slice();
     pend=null;fechar();
     return window._crmMotMover(p,txt);
   };
@@ -105959,6 +105996,7 @@ ${modelos()||'(nenhum)'}`;
     const e=crmEmpresas.find(x=>x.id===p.id);if(!e)return;
     const agora=new Date().toISOString(),ev={id:'pcm_'+Date.now()+'_'+Math.random().toString(36).slice(2,7),autor:quem(),autorEmail:(usuarioLogado&&usuarioLogado.email)||'',em:agora,
       texto:(p.r.tipo==='frente'?'🎯 O que falta para fechar o negócio: ':'↩️ Por que voltou para '+p.r.lab+': ')+txt};
+    if(Array.isArray(p.marc)&&p.marc.length){ev.mencoes=p.marc.slice();ev.texto+='\nMarcado: '+p.marc.map(n=>'@'+n).join(', ');}
     const campo=p.r.tipo==='frente'?'faltaFechar':p.dest==='orcamento'?'devolucaoOrc':'motivoVolta',antes=e[campo],devAntes=e.devolucaoOrc,etapaDe=e.etapa;
     if(!e.timeline)e.timeline=[];
     if(p.mes&&e.previsaoFechamento!==p.mes){const a=e.previsaoFechamento||'';e.previsaoFechamento=p.mes;e.previsaoFechamentoEm=agora;e.previsaoFechamentoPor=quem();e.atualizadoEm=agora;
@@ -105975,7 +106013,7 @@ ${modelos()||'(nenhum)'}`;
         guard[p.id]={p,txt,de:etapaDe}; // parou na avaliação do orçamento: a resposta espera ela terminar
         // parou só porque abriu a janela do mês de fechamento: guarda a resposta pra usar quando o mês for confirmado
         try{if(_crmPrevFechCtx&&_crmPrevFechCtx.id===p.id&&_crmPrevFechCtx.etapaDestino===p.dest&&document.getElementById('crm-prevfech-modal'))_crmPrevFechCtx.motivo={p,txt};}catch(x){}}
-      else{delete guard[p.id];try{toast('Card movido para '+p.r.lab,'tok');}catch(x){}}
+      else{delete guard[p.id];try{toast('Card movido para '+p.r.lab+(ev.mencoes&&ev.mencoes.length?' — avisamos: '+ev.mencoes.map(_tcNome).join(', '):''),'tok');}catch(x){}}
       try{if(typeof _orc5AtualizarBarra==='function')_orc5AtualizarBarra();}catch(x){}
     }
   };
@@ -106091,7 +106129,7 @@ ${modelos()||'(nenhum)'}`;
 <script>
 // ══ OMODA & JAECOO: reajuste de 5% + LETREIRO DEALER NAME por letra + valor do item em destaque (2026-12-09, Clabonde) ══
 // (1) Reajuste: planilha "GRANDA CV - OMODA JAECOO HOMOLOGAÇÃO 2026 - REAJUSTE 5%". O preço do caderno passa a ser a
-//     coluna TOTAL da planilha (preço com desconto + instalação). Migração única (flag ojReajuste5_20261209), roda no
+//     coluna PREÇO C/ DESCONTO da planilha (sem instalação — 2026-12-10; antes era a TOTAL). Migração única (flag ojReajuste5_20261209), roda no
 //     navegador de Projetos/admin; casa pelo item da homologação gravado em origemCarga. Histórico em cada produto.
 //     Orçamentos e pedidos já feitos NÃO mudam (o preço fica gravado no item).
 // (2) Preço por letra ("Preço por: 🔠 Letra" na ficha): o preço do caderno é de UMA letra; a medida que manda é a
@@ -106118,11 +106156,12 @@ ${modelos()||'(nenhum)'}`;
   const fm=(n,d)=>(Number(n)||0).toLocaleString('pt-BR',{minimumFractionDigits:d==null?2:d,maximumFractionDigits:d==null?2:d});
   function reprecificar(it){if(!it||!it.porLetra)return;it.precoUnit=R2(N(it.precoLetra)*(parseInt(it.letras)||0));}
 
-  // ── (1) reajuste de 5% (coluna TOTAL = preço com desconto + instalação) ──
+  // ── (1) reajuste de 5% (coluna PREÇO C/ DESCONTO — sem instalação; trocado em 2026-12-10, antes era a coluna TOTAL) ──
   // item da homologação → preço novo
-  const OJ_REAJ5={1:190.74,2:179.91,3:196.40,5:76.55,6:6680.92,7:64536.29,8:153027.89,9:178097.42,10:4029.55,11:6384.10,12:11053.20,13:16416.62,
-    14:5739.96,15:223.30,16:11380.30,17:17436.01,18:11965.34,19:18049.96,20:42573.30,21:31145.73,22:28288.84,23:18821.12,24:223.30,
-    25:5041.58,26:11427.57,27:19045.95,28:28008.75,29:5585.29,30:12207.70,31:19827.95,32:29015.94,33:548.97,34:952.30,35:761.84,36:761.84,37:761.84};
+  // (2026-12-10, Clabonde) coluna PREÇO C/ DESCONTO da planilha — SEM instalação (a instalação entra à parte no orçamento)
+  const OJ_REAJ5={1:173.40,2:163.55,3:178.55,5:69.59,6:6073.57,7:58669.35,8:139116.27,9:161906.74,10:3663.22,11:5803.72,12:10048.37,13:14924.20,
+    14:5218.14,15:203.00,16:10345.73,17:15850.92,18:10877.58,19:16409.05,20:38703.00,21:28314.30,22:25717.13,23:17110.11,24:203.00,
+    25:4583.25,26:10388.70,27:17314.50,28:25462.50,29:5077.53,30:11097.91,31:18025.41,32:26378.13,33:499.07,34:865.73,35:692.58,36:692.58,37:692.58};
   const DEALER={33:'LETRA DE 0,20 M DE ALTURA · PREÇO POR LETRA',34:'LETRA DE 0,28 M DE ALTURA · PREÇO POR LETRA'};
   const FLAG='ojReajuste5_20261209';
   function migrar(){
@@ -106136,7 +106175,7 @@ ${modelos()||'(nenhum)'}`;
       p.precoAnteriorReajuste=antes;p.precoFinal=novo;p.modoPreco='tabela';p.precoTabelaEm=agora;p.precoTabelaPor=q;
       p.reajuste20261209={de:antes,para:novo,em:agora,por:q};
       feitos.push((p.codigo||'')+' '+fmtR(antes)+' → '+fmtR(novo));
-      const hist=[['Reajuste de preço','Reajuste de 5% OMODA & JAECOO (planilha de 09/12/2026): '+fmtR(antes)+' → '+fmtR(novo)+' · preço com desconto + instalação']];
+      const hist=[['Reajuste de preço','Reajuste de 5% OMODA & JAECOO (planilha de 09/12/2026): '+fmtR(antes)+' → '+fmtR(novo)+' · preço com desconto, sem instalação (a instalação entra à parte no orçamento)']];
       if(DEALER[ref]&&p.vendaPor!=='letra'){
         const dimAnt=(p.largura?fm(p.largura/100)+' × ':'')+fm((p.altura||0)/100)+' m';
         p.vendaPor='letra';p.variacao=DEALER[ref];p.largura=null;
@@ -106147,14 +106186,14 @@ ${modelos()||'(nenhum)'}`;
       }
       fichas.push({id:p.id,hist,ref,novo});
     });
-    cfg[FLAG]={em:agora,por:q,feitos,letra};
+    cfg[FLAG]={em:agora,por:q,feitos,letra};cfg.ojSemInstalacao_20261210={em:agora,por:q,viaReajuste:true};
     if(window._fbSaveCfg)window._fbSaveCfg(cfg);try{localStorage.setItem('gcore_cfg',JSON.stringify(cfg));}catch(e){}
     // ficha: histórico + linha nas observações
     (async()=>{for(const f of fichas){try{
       if(!window._fbProdFichaTx)break;
       const r=await window._fbProdFichaTx(f.id,x=>{
         x.historico=Array.isArray(x.historico)?x.historico:[];f.hist.forEach(([a,d])=>x.historico.push({em:agora,por:q,acao:a,det:d}));
-        if(x.spec&&typeof x.spec.obs==='string'&&x.spec.obs.indexOf('Reajuste de 5%')<0)x.spec.obs='Reajuste de 5% (09/12/2026): preço de tabela com desconto + instalação = '+fmtR(f.novo)+(DEALER[f.ref]?' por letra':'')+'.\n'+x.spec.obs;
+        if(x.spec&&typeof x.spec.obs==='string'&&x.spec.obs.indexOf('Reajuste de 5%')<0)x.spec.obs='Reajuste de 5% (09/12/2026): preço de tabela com desconto, sem instalação = '+fmtR(f.novo)+(DEALER[f.ref]?' por letra':'')+'.\n'+x.spec.obs;
         return x;});
       try{_pfFicha[f.id]=r;}catch(e){}
     }catch(e){console.warn('ficha reajuste OJ',e);}}})();
@@ -109999,6 +110038,283 @@ ${l}`;
     if(max===1)return _sg.apply(this,arguments);const cad=cadProjeto(it),mod=typeof CAD_MODELO==='string'?CAD_MODELO:'';
     return _sg.call(this,it,Math.max(12,(max||3)*4)).filter(o=>o.tipo!=='catalogo'||(o.cad===cad||o.cad===mod)&&(certeza(o)||igualdade(o.nome.split(' — ')[0],it)>0)).slice(0,max||3);
   };
+})();
+</script>
+<script>
+// ══ Seletor de produto do "O que orçar" mais bonito (2026-12-10, Clabonde: "deixar esse menu mais robusto e mais bonito,
+// tá simples demais, parece o Windows 95") ══
+// O <select class="crm-ck-prod"> continua existindo (escondido) e é ele que o resto do sistema lê — este seletor só
+// mostra as opções dele em grupos (Produtos · Cadernos de cliente · Outro), com busca e teclado, e grava a escolha nele
+// disparando o mesmo "change". Nenhuma regra do checklist muda.
+(function(){
+  'use strict';
+  const SEL='select.crm-ck-prod';
+  const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const norm=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
+  const ICO=/^((?:\p{Extended_Pictographic}|\p{Regional_Indicator})️?(?:‍\p{Extended_Pictographic}️?)*)\s*/u;
+  const css=document.createElement('style');
+  css.textContent=`
+.cps-wrap{position:relative}
+.cps-sel-hid{position:absolute!important;left:0;bottom:0;width:1px!important;height:1px!important;opacity:0!important;pointer-events:none!important;padding:0!important;border:0!important}
+.cps-btn{display:flex;align-items:center;gap:9px;width:100%;box-sizing:border-box;background:#fff;border:1.5px solid #e5e7eb;border-radius:10px;padding:6px 10px 6px 6px;min-height:38px;cursor:pointer;font-family:inherit;text-align:left;transition:border-color .15s,box-shadow .15s}
+.cps-btn:hover{border-color:#f9a8d4}
+.cps-btn:focus-visible,.cps-btn.on{outline:none;border-color:#e91e63;box-shadow:0 0 0 3px rgba(233,30,99,.14)}
+.cps-ic{flex:0 0 auto;width:28px;height:28px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:1rem;background:#fdf2f8}
+.cps-btn .cps-ic.vazio{background:#f1f5f9;color:#94a3b8;font-size:.85rem}
+.cps-btn-t{flex:1;min-width:0;font-size:.84rem;font-weight:700;color:#1e293b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cps-btn-t.vazio{font-weight:500;color:#94a3b8}
+.cps-chev{flex:0 0 auto;color:#94a3b8;font-size:.7rem;transition:transform .15s}
+.cps-btn.on .cps-chev{transform:rotate(180deg);color:#e91e63}
+.cps-pop{position:fixed;z-index:10080;background:#fff;border:1px solid #e2e8f0;border-radius:14px;box-shadow:0 18px 48px rgba(15,23,42,.22),0 2px 6px rgba(15,23,42,.06);display:flex;flex-direction:column;overflow:hidden;animation:cpsIn .12s ease-out}
+@keyframes cpsIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+.cps-busca{padding:10px 10px 8px;border-bottom:1px solid #f1f5f9}
+.cps-busca input{width:100%;box-sizing:border-box;border:1.5px solid #e5e7eb;border-radius:9px;padding:8px 10px 8px 32px;font-size:.84rem;font-family:inherit;color:#1e293b;background:#f8fafc url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.5' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") no-repeat 11px center}
+.cps-busca input:focus{outline:none;border-color:#e91e63;background-color:#fff}
+.cps-lista{overflow-y:auto;padding:6px 8px 8px;overscroll-behavior:contain}
+.cps-grp{font-size:.62rem;font-weight:800;color:#94a3b8;letter-spacing:.08em;text-transform:uppercase;padding:10px 6px 6px}
+.cps-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.cps-op{display:flex;align-items:center;gap:9px;border:1.5px solid transparent;border-radius:10px;padding:7px 8px;cursor:pointer;background:#fff;min-width:0}
+.cps-grid .cps-op{border-color:#f1f5f9;background:#fafafa}
+.cps-op .cps-l{flex:1;min-width:0;font-size:.8rem;font-weight:600;color:#334155;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cps-op .cps-ok{flex:0 0 auto;color:#e91e63;font-weight:900;font-size:.8rem}
+.cps-op.ativo{background:#fdf2f8!important;border-color:#f9a8d4!important}
+.cps-op.sel{background:#fce7f3!important;border-color:#e91e63!important}
+.cps-op.sel .cps-l{color:#9d174d;font-weight:800}
+.cps-cad .cps-ic{background:#fef9c3}
+.cps-outro{margin-top:8px;border:1.5px dashed #cbd5e1!important;background:#fff!important}
+.cps-outro .cps-ic{background:#f1f5f9}
+.cps-vazio{padding:18px 8px;text-align:center;font-size:.8rem;color:#94a3b8}
+@media(max-width:560px){.cps-grid{grid-template-columns:1fr}}`;
+  document.head.appendChild(css);
+
+  function partes(o){const t=String(o.textContent||'').trim();const m=t.match(ICO);return m?{ic:m[1],l:t.slice(m[0].length)}:{ic:'',l:t};}
+  function opcoes(sel){
+    return [...sel.options].filter(o=>o.value&&!o.hidden&&!o.disabled).map(o=>{const p=partes(o);
+      const grupo=o.value==='outro'?'outro':(p.ic==='📒'||String(o.value).startsWith('cad:'))?'cad':'prod';
+      return{v:o.value,ic:p.ic||'•',l:p.l,grupo};});
+  }
+  function atualizar(sel){
+    const b=sel._cpsBtn;if(!b)return;const o=sel.selectedIndex>=0?sel.options[sel.selectedIndex]:null;
+    const sig=(o&&o.value?o.value+'|'+o.textContent:'')+'|'+(sel.style.borderColor||'');if(b._sig===sig)return;b._sig=sig;
+    if(o&&o.value){const p=partes(o);b.innerHTML=`<span class="cps-ic">${esc(p.ic||'•')}</span><span class="cps-btn-t">${esc(p.l)}</span><span class="cps-chev">▼</span>`;}
+    else b.innerHTML=`<span class="cps-ic vazio">＋</span><span class="cps-btn-t vazio">${esc((o&&o.textContent)||'Escolha o produto…')}</span><span class="cps-chev">▼</span>`;
+    const bc=sel.style.borderColor;b.style.borderColor=bc&&!/229,\s*231,\s*235|e5e7eb/i.test(bc)?bc:'';
+  }
+  function melhorar(sel){
+    if(sel._cpsBtn)return;
+    const w=document.createElement('div');w.className='cps-wrap';sel.parentNode.insertBefore(w,sel);w.appendChild(sel);
+    sel.classList.add('cps-sel-hid');sel.tabIndex=-1;
+    const b=document.createElement('button');b.type='button';b.className='cps-btn';b.setAttribute('aria-haspopup','listbox');w.insertBefore(b,sel);sel._cpsBtn=b;
+    b.addEventListener('click',()=>abrir(sel));
+    b.addEventListener('keydown',ev=>{if(['ArrowDown','Enter',' '].includes(ev.key)){ev.preventDefault();abrir(sel);}});
+    sel.addEventListener('focus',()=>{try{b.focus({preventScroll:true});}catch(x){b.focus();}});
+    sel.addEventListener('change',()=>atualizar(sel));
+    atualizar(sel);
+  }
+  // ── painel ──
+  let pop=null,atual=null,ativo=-1,itens=[];
+  function fechar(devolverFoco){
+    if(!pop)return;pop.remove();pop=null;document.removeEventListener('mousedown',fora,true);window.removeEventListener('resize',fecharR);document.removeEventListener('scroll',rolou,true);
+    const s=atual;atual=null;if(s&&s._cpsBtn){s._cpsBtn.classList.remove('on');s._cpsBtn.setAttribute('aria-expanded','false');if(devolverFoco)try{s._cpsBtn.focus({preventScroll:true});}catch(x){}}
+  }
+  const fecharR=()=>fechar(false);
+  function fora(ev){if(pop&&!pop.contains(ev.target)&&!(atual&&atual._cpsBtn.contains(ev.target)))fechar(false);}
+  function rolou(ev){if(pop&&!pop.contains(ev.target))posicionar();}
+  function posicionar(){
+    if(!pop||!atual)return;const r=atual._cpsBtn.getBoundingClientRect(),vw=window.innerWidth,vh=window.innerHeight;
+    if(r.bottom<0||r.top>vh){fechar(false);return;}
+    const w=Math.min(Math.max(r.width,380),vw-16),left=Math.max(8,Math.min(r.left,vw-w-8));
+    const baixo=vh-r.bottom-12,cima=r.top-12,emCima=baixo<300&&cima>baixo,h=Math.max(200,Math.min(560,emCima?cima:baixo));
+    pop.style.width=w+'px';pop.style.left=left+'px';pop.style.maxHeight=h+'px';
+    if(emCima){pop.style.top='';pop.style.bottom=(vh-r.top+6)+'px';}else{pop.style.bottom='';pop.style.top=(r.bottom+6)+'px';}
+  }
+  function desenhar(q){
+    const sel=atual;if(!sel||!pop)return;const t=norm(q).trim();const v=sel.value;
+    const ops=opcoes(sel).filter(o=>!t||norm(o.l).includes(t));
+    const g=k=>ops.filter(o=>o.grupo===k);itens=[];
+    const op=(o,cls)=>{itens.push(o);return`<div class="cps-op ${cls||''}${o.v===v?' sel':''}" role="option" aria-selected="${o.v===v}" data-i="${itens.length-1}"><span class="cps-ic">${esc(o.ic)}</span><span class="cps-l" title="${esc(o.l)}">${esc(o.l)}</span>${o.v===v?'<span class="cps-ok">✓</span>':''}</div>`;};
+    let h='';const P=g('prod'),C=g('cad'),O=g('outro');
+    if(P.length)h+=`<div class="cps-grp">Produtos</div><div class="cps-grid">${P.map(o=>op(o)).join('')}</div>`;
+    if(C.length)h+=`<div class="cps-grp">📒 Cadernos de cliente</div><div class="cps-grid">${C.map(o=>op(o,'cps-cad')).join('')}</div>`;
+    if(O.length)h+=O.map(o=>op(o,'cps-outro')).join('');
+    if(!itens.length)h=`<div class="cps-vazio">Nada encontrado para “${esc(q)}”.</div>`;
+    const L=pop.querySelector('.cps-lista');L.innerHTML=h;
+    const iSel=itens.findIndex(o=>o.v===v);ativo=t?(itens.length?0:-1):iSel;marcar(false);
+  }
+  function marcar(rolar){
+    if(!pop)return;pop.querySelectorAll('.cps-op').forEach(el=>el.classList.toggle('ativo',+el.dataset.i===ativo));
+    if(rolar){const el=pop.querySelector(`.cps-op[data-i="${ativo}"]`);if(el)el.scrollIntoView({block:'nearest'});}
+  }
+  function escolher(i){
+    const o=itens[i],sel=atual;if(!o||!sel)return;fechar(true);
+    if(sel.value!==o.v){sel.value=o.v;sel.dispatchEvent(new Event('input',{bubbles:true}));sel.dispatchEvent(new Event('change',{bubbles:true}));}
+    sel.style.borderColor='';atualizar(sel);
+  }
+  function abrir(sel){
+    if(atual===sel){fechar(true);return;}fechar(false);atual=sel;
+    pop=document.createElement('div');pop.className='cps-pop';pop.setAttribute('role','listbox');
+    const muitos=opcoes(sel).length>8;
+    pop.innerHTML=`${muitos?'<div class="cps-busca"><input type="text" class="no-upper" placeholder="Buscar produto ou caderno…" autocomplete="off"></div>':''}<div class="cps-lista"></div>`;
+    document.body.appendChild(pop);sel._cpsBtn.classList.add('on');sel._cpsBtn.setAttribute('aria-expanded','true');
+    posicionar();desenhar('');marcar(true);
+    const inp=pop.querySelector('.cps-busca input');
+    if(inp){inp.addEventListener('input',()=>desenhar(inp.value));setTimeout(()=>{try{inp.focus({preventScroll:true});}catch(x){}},0);}
+    else pop.tabIndex=-1,setTimeout(()=>{try{pop.focus({preventScroll:true});}catch(x){}},0);
+    pop.addEventListener('mousemove',ev=>{const el=ev.target.closest('.cps-op');if(el&&+el.dataset.i!==ativo){ativo=+el.dataset.i;marcar(false);}});
+    pop.addEventListener('click',ev=>{const el=ev.target.closest('.cps-op');if(el)escolher(+el.dataset.i);});
+    pop.addEventListener('keydown',ev=>{
+      if(ev.key==='Escape'){ev.preventDefault();ev.stopPropagation();fechar(true);}
+      else if(ev.key==='ArrowDown'){ev.preventDefault();if(itens.length){ativo=(ativo+1)%itens.length;marcar(true);}}
+      else if(ev.key==='ArrowUp'){ev.preventDefault();if(itens.length){ativo=(ativo-1+itens.length)%itens.length;marcar(true);}}
+      else if(ev.key==='Enter'){ev.preventDefault();if(ativo>=0)escolher(ativo);}
+      else if(ev.key==='Tab'){fechar(false);}
+    });
+    document.addEventListener('mousedown',fora,true);window.addEventListener('resize',fecharR);document.addEventListener('scroll',rolou,true);
+  }
+  // ── liga em todo select de produto que aparecer (linhas novas, janela reaberta) ──
+  function varrer(){document.querySelectorAll(SEL).forEach(s=>{try{melhorar(s);atualizar(s);}catch(x){console.warn('seletor de produto',x);}});}
+  try{new MutationObserver(m=>{if(m.some(r=>r.addedNodes.length))varrer();}).observe(document.body,{childList:true,subtree:true});}catch(x){}
+  setInterval(()=>{document.querySelectorAll(SEL).forEach(s=>{if(s._cpsBtn)atualizar(s);else melhorar(s);});if(atual&&!document.body.contains(atual))fechar(false);},600);
+  varrer();
+})();
+</script>
+<script>
+// ══ Janela "Adicionar item ao orçamento" com mais espaço (2026-12-10, Clabonde: "essa janela espreme demais ali onde
+// escolhemos os itens… preciso de espaço pro cara trabalhar e ver melhor as coisas") ══
+// • Janela maior: quase a tela toda (até 1400 px de largura, 97% da altura).
+// • A lista de produtos do caderno não tem mais rolagem própria de 520 px dentro da janela (rolagem dentro de rolagem):
+//   ela cresce e a janela inteira rola. A busca fica presa no topo enquanto rola.
+// • Faixa "Ler projeto com IA" mais baixa dentro dessa janela (título + botão; o texto explicativo sai).
+// • Ao adicionar uma variação (a lista é redesenhada) a janela volta pro mesmo ponto, não pro topo.
+(function(){
+  'use strict';
+  const st=document.createElement('style');st.textContent=`
+  #sec-cat-ORCAMENTOS .oxl-add{padding:1.5vh 12px}
+  #sec-cat-ORCAMENTOS .oxl-add .oxl-abox{width:min(1400px,100%);height:97vh;max-height:97vh}
+  #sec-cat-ORCAMENTOS .oxl-add #orc2-cat-tab{max-height:none!important;overflow:visible!important}
+  #sec-cat-ORCAMENTOS .oxl-add input.fc:has(+ #orc2-cat-tab){position:sticky;top:-14px;z-index:4;box-shadow:0 6px 12px -8px rgba(15,23,42,.25)}
+  #sec-cat-ORCAMENTOS .oxl-add .orc2-ia-bar{padding:8px 14px;margin-bottom:10px}
+  #sec-cat-ORCAMENTOS .oxl-add .orc2-ia-bar span{display:none}
+  @media(max-width:980px){#sec-cat-ORCAMENTOS .oxl-add{padding:0}#sec-cat-ORCAMENTOS .oxl-add .oxl-abox{height:100%;max-height:100vh}}`;
+  document.head.appendChild(st);
+  if(typeof _orc2ReRenderProdutos==='function'){const _p=_orc2ReRenderProdutos;_orc2ReRenderProdutos=function(){
+    const ab0=document.querySelector('#oxl-add.ab .oxl-ab'),y=ab0?ab0.scrollTop:0;
+    const r=_p.apply(this,arguments);
+    if(ab0&&y){const volta=()=>{const ab=document.querySelector('#oxl-add.ab .oxl-ab');if(ab&&ab!==ab0&&ab.scrollTop<y)ab.scrollTop=y;};volta();try{requestAnimationFrame(volta);}catch(e){}setTimeout(volta,60);}
+    return r;};}
+})();
+</script>
+<script>
+// ══ Caderno no orçamento: ao clicar ＋ numa variação, pergunta a QUANTIDADE (2026-12-10, Clabonde: "ao escolher um item
+// precisa perguntar pro cara a quantidade do que ele escolheu") ══
+// Só quando a pessoa clica no ＋ da lista (botão com onclick orc2CatAdicionar). Chamadas do próprio sistema — "Orçar" do
+// pedido do vendedor, que já traz a quantidade — seguem direto, sem pergunta. A regra de adicionar não muda: roda a
+// mesma orc2CatAdicionar e depois só acerta a quantidade (item novo = N; item igual já existente = soma N).
+(function(){
+  'use strict';
+  if(typeof orc2CatAdicionar!=='function')return;
+  const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const _ad=orc2CatAdicionar;
+  function doClique(){try{const ev=window.event;if(!ev||ev.type!=='click'||!ev.target||!ev.target.closest)return false;const b=ev.target.closest('button');return!!b&&/orc2CatAdicionar\(/.test(b.getAttribute('onclick')||'');}catch(e){return false;}}
+  function adicionar(id,n){
+    const d=orc2.doc;if(!d)return;
+    const antes=new Map(d.produtos.map(x=>[x.id,_orc2Qtd1(x)]));
+    _ad.call(window,id);
+    if(n===1)return;
+    const novos=d.produtos.filter(x=>!antes.has(x.id));
+    if(novos.length)novos.forEach(x=>{x.qtd=n;});
+    else{const inc=d.produtos.find(x=>antes.has(x.id)&&_orc2Qtd1(x)!==antes.get(x.id));if(inc)inc.qtd=antes.get(inc.id)+n;else return;}
+    _orc2DepoisDeMudarProdutos();
+  }
+  function perguntar(id){
+    const p=_orc2CatalogoAchar(id);if(!p)return _ad.call(window,id);
+    let nome=p.nome||'';try{nome=[p.codigo,[(_prodCatTxt(p.tipoProduto)||p.nome||'').trim(),String(p.variacao||'').trim()].filter(Boolean).join(' — ')].filter(Boolean).join(' · ');}catch(e){}
+    let preco='';try{preco=Number(p.precoFinal)>0?_orcxBRL(Number(p.precoFinal)):'';}catch(e){}
+    const old=document.getElementById('oqa-modal');if(old)old.remove();
+    const m=document.createElement('div');m.id='oqa-modal';
+    m.style.cssText='position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:10070;display:flex;align-items:center;justify-content:center;padding:16px';
+    m.innerHTML=`<div style="background:#fff;border-radius:16px;padding:20px 22px;width:400px;max-width:100%;box-shadow:0 20px 50px rgba(0,0,0,.3)">
+      <div style="font-size:.66rem;font-weight:800;color:#e91e63;text-transform:uppercase;letter-spacing:.06em">Adicionar ao orçamento</div>
+      <div style="font-size:.92rem;font-weight:800;color:#0f172a;margin-top:4px;line-height:1.35">${esc(nome)}</div>
+      ${preco?`<div style="font-size:.76rem;color:#64748b;margin-top:2px">${esc(preco)} cada</div>`:''}
+      <label for="oqa-n" style="display:block;font-size:.8rem;font-weight:700;color:#334155;margin:16px 0 8px">Quantidade *</label>
+      <div style="display:flex;align-items:center;gap:8px">
+        <button type="button" data-d="-1" style="width:42px;height:42px;border-radius:10px;border:1.5px solid #e2e8f0;background:#f8fafc;font-size:1.2rem;font-weight:800;color:#334155;cursor:pointer">−</button>
+        <input id="oqa-n" type="number" min="1" step="1" inputmode="numeric" value="1" style="flex:1;height:42px;box-sizing:border-box;border:1.5px solid #e5e7eb;border-radius:10px;text-align:center;font-size:1.15rem;font-weight:800;color:#0f172a;font-family:inherit">
+        <button type="button" data-d="1" style="width:42px;height:42px;border-radius:10px;border:1.5px solid #e2e8f0;background:#f8fafc;font-size:1.2rem;font-weight:800;color:#334155;cursor:pointer">＋</button>
+      </div>
+      <div id="oqa-tot" style="font-size:.78rem;color:#334155;margin-top:8px;min-height:1em;text-align:center"></div>
+      <div style="display:flex;gap:8px;margin-top:14px">
+        <button type="button" data-a="x" style="flex:1;background:#e2e8f0;color:#334155;border:none;border-radius:10px;padding:11px;font-size:.84rem;font-weight:700;cursor:pointer">Cancelar</button>
+        <button type="button" data-a="ok" style="flex:2;background:#e91e63;color:#fff;border:none;border-radius:10px;padding:11px;font-size:.84rem;font-weight:800;cursor:pointer">Adicionar</button>
+      </div></div>`;
+    document.body.appendChild(m);
+    const inp=m.querySelector('#oqa-n'),tot=m.querySelector('#oqa-tot');
+    const val=()=>{const n=parseInt(inp.value,10);return n>=1?n:0;};
+    const atual=()=>{const n=val();inp.style.borderColor=n?'#e5e7eb':'#dc2626';
+      try{tot.innerHTML=n&&Number(p.precoFinal)>0?(n>1?`Total: <b>${esc(_orcxBRL(Number(p.precoFinal)*n))}</b>`:''):(n?'':'<span style="color:#dc2626">Informe uma quantidade de 1 ou mais.</span>');}catch(e){}};
+    const fechar=()=>{m.remove();};
+    const ok=()=>{const n=val();if(!n){atual();inp.focus();return;}fechar();adicionar(id,n);};
+    m.addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;
+      if(b.dataset.d){inp.value=Math.max(1,(val()||1)+Number(b.dataset.d));atual();}
+      else if(b.dataset.a==='ok')ok();else if(b.dataset.a==='x')fechar();});
+    inp.addEventListener('input',atual);
+    m.addEventListener('keydown',ev=>{ev.stopPropagation();if(ev.key==='Enter'){ev.preventDefault();ok();}else if(ev.key==='Escape'){ev.preventDefault();fechar();}});
+    atual();setTimeout(()=>{inp.focus();inp.select();},0);
+  }
+  orc2CatAdicionar=function(id){
+    if(doClique()&&orc2&&orc2.doc)return perguntar(id);
+    return _ad.apply(this,arguments);
+  };
+})();
+</script>
+<script>
+// ══ OMODA & JAECOO: preço do caderno SEM instalação (2026-12-10, Clabonde: "coloque os valores do produto com desconto,
+// sem instalação, daí a instalação será colocada depois dentro dos métodos tradicionais") ══
+// Planilha "GRANDA CV - OMODA JAECOO HOMOLOGAÇÃO 2026 - REAJUSTE 5%", coluna PREÇO C/ DESCONTO. Correção única pra quem
+// já tinha rodado o reajuste de 09/12 com a coluna TOTAL (desconto + instalação). Se o reajuste ainda não rodou, ele
+// mesmo já grava estes valores e marca esta correção como feita. Mesma trava do reajuste: navegador de Projetos/admin.
+// Orçamentos e pedidos já feitos não mudam (o preço fica gravado no item).
+(function(){
+  'use strict';
+  const FLAG='ojSemInstalacao_20261210',PRE='ojReajuste5_20261209',CAD='OMODA & JAECOO';
+  const PRECO={1:173.40,2:163.55,3:178.55,5:69.59,6:6073.57,7:58669.35,8:139116.27,9:161906.74,10:3663.22,11:5803.72,12:10048.37,13:14924.20,
+    14:5218.14,15:203.00,16:10345.73,17:15850.92,18:10877.58,19:16409.05,20:38703.00,21:28314.30,22:25717.13,23:17110.11,24:203.00,
+    25:4583.25,26:10388.70,27:17314.50,28:25462.50,29:5077.53,30:11097.91,31:18025.41,32:26378.13,33:499.07,34:865.73,35:692.58,36:692.58,37:692.58};
+  const normCad=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().replace(/\s+/g,' ').trim();
+  const quem=()=>(typeof usuarioLogado!=='undefined'&&usuarioLogado&&(usuarioLogado.nomeExibicao||usuarioLogado.email))||'—';
+  const R=v=>{try{return fmtR(v);}catch(e){return'R$ '+(Number(v)||0).toFixed(2);}};
+  function migrar(){
+    if(cfg[FLAG]||!cfg[PRE])return;
+    const agora=new Date().toISOString(),q=quem(),feitos=[],fichas=[];
+    (cfg.produtos||[]).forEach(p=>{
+      if(!p||normCad(p.categoria)!==CAD)return;
+      const m=/HOMOLOGA[ÇC][ÃA]O OMODA & JAECOO 2026 · ITEM (\d+)$/i.exec(String(p.origemCarga||''));if(!m)return;
+      const novo=PRECO[+m[1]];if(!(novo>0))return;
+      const antes=Number(p.precoFinal)||0;if(Math.abs(antes-novo)<0.005)return;
+      p.precoComInstalacao20261209=antes;p.precoFinal=novo;p.modoPreco='tabela';p.precoTabelaEm=agora;p.precoTabelaPor=q;
+      p.semInstalacao20261210={de:antes,para:novo,em:agora,por:q};
+      feitos.push((p.codigo||'')+' '+R(antes)+' → '+R(novo));fichas.push({id:p.id,antes,novo,letra:p.vendaPor==='letra'});
+    });
+    cfg[FLAG]={em:agora,por:q,feitos};
+    if(window._fbSaveCfg)window._fbSaveCfg(cfg);try{localStorage.setItem('gcore_cfg',JSON.stringify(cfg));}catch(e){}
+    (async()=>{for(const f of fichas){try{
+      if(!window._fbProdFichaTx)break;
+      const r=await window._fbProdFichaTx(f.id,x=>{
+        x.historico=Array.isArray(x.historico)?x.historico:[];
+        x.historico.push({em:agora,por:q,acao:'Preço sem instalação',det:'Caderno OMODA & JAECOO: '+R(f.antes)+' → '+R(f.novo)+' · preço com desconto, sem instalação (a instalação entra à parte no orçamento)'});
+        if(x.spec&&typeof x.spec.obs==='string')x.spec.obs=x.spec.obs.replace(/^Reajuste de 5% \(09\/12\/2026\):[^\n]*\n?/,'');
+        if(x.spec&&typeof x.spec.obs==='string')x.spec.obs='Reajuste de 5% (09/12/2026): preço de tabela com desconto, sem instalação = '+R(f.novo)+(f.letra?' por letra':'')+'. A instalação entra à parte no orçamento.\n'+x.spec.obs;
+        return x;});
+      try{_pfFicha[f.id]=r;}catch(e){}
+    }catch(e){console.warn('ficha OJ sem instalação',e);}}})();
+    try{renderComercialProdutos();}catch(e){}
+    if(feitos.length)try{toast('📚 Caderno OMODA & JAECOO: '+feitos.length+' preços acertados (com desconto, sem instalação)','tok');}catch(e){}
+  }
+  let n=0;const tm=setInterval(()=>{n++;
+    try{if(typeof usuarioLogado!=='undefined'&&usuarioLogado&&window._fbSaveCfg&&typeof cfg!=='undefined'&&cfg&&(cfg.produtos||[]).length>0&&typeof _prodPodeEditar==='function'&&_prodPodeEditar()){
+      if(n>=12&&cfg[PRE]){clearInterval(tm);if(!cfg[FLAG])migrar();}}}catch(e){console.warn('OJ sem instalação',e);}
+    if(n>300)clearInterval(tm);},2000);
 })();
 </script>
 </body>
