@@ -41,7 +41,7 @@
      arquivo de propósito — ver _checarNovaVersaoSistema() mais abaixo, que lê só os
      primeiros KB do HTML publicado (sem baixar o arquivo de 2MB+ inteiro) pra comparar com
      este valor e avisar quem estiver com o navegador aberto que tem versão nova. -->
-<script>const APP_BUILD_VERSION='2026-12-11.24';</script>
+<script>const APP_BUILD_VERSION='2026-12-11.26';</script>
 <script>
 // ══ Memória do navegador cheia ("exceeded the quota") nunca mais derruba uma ação (2026-12-10, Clabonde: "não deu certo
 // de abrir o chamado... deu um erro de quota exceeded") ══
@@ -76913,6 +76913,15 @@ function orcxRender(){
 const orc2Render=orcxRender;
 
 // ── Lista ──
+// (2026-12-11) um status só por orçamento, pra lista ficar fácil de ler (prioridade: pedido > ganho/perdido > aprovação > vencida > aberto)
+const ORC2_ST={aberto:['Em aberto','#eff6ff','#1d4ed8'],aprov:['Aguardando aprovação','#fef3c7','#92400e'],recusado:['Recusado','#fee2e2','#991b1b'],vencida:['Vencida','#fee2e2','#991b1b'],ganho:['Ganho','#dcfce7','#166534'],perdido:['Perdido','#f1f5f9','#64748b'],pedido:['Virou pedido','#ede9fe','#6d28d9']};
+function _orc2StLista(x){try{
+  if(x.pedidoGerado&&x.pedidoGerado.os)return'pedido';
+  if(x._fonte==='novo'){const st=_orc8Status(x);if(st==='ganho')return'ganho';if(st==='perdido')return'perdido';}
+  if(x.aprovacao&&x.aprovacao.status==='pendente')return'aprov';
+  if(x.aprovacao&&x.aprovacao.status==='recusado')return'recusado';
+  if(x._fonte==='novo'&&_orc8Vencido(x))return'vencida';
+}catch(e){}return'aberto';}
 function _orc2ListaUnificada(){
   const l=Object.values(orc2.salvos||{}).map(x=>Object.assign({_fonte:'novo'},x));
   Object.values(orcxEstado.salvos||{}).forEach(x=>{if(x&&!x.migradoPara)l.push({_fonte:'legado',id:x.id,tipo:'operacionais',dataSalvo:x.dataSalvo,dataDisplay:x.dataDisplay,por:x.por,projeto:{empresa:x.empresa,solicitante:x.solicitante,cidade:x.cidade,uf:x.estado,job:x.job,pedido:x.pedido},produtos:[],totalCliente:x.totalNum,_legado:x});});
@@ -76931,22 +76940,35 @@ function _orc2RenderLista(c){
   // sub-aba por tipo (conta sobre a lista já filtrada por mês/ano/busca)
   const cont={'':lista.length,completo:0,produto:0,operacionais:0};lista.forEach(x=>{if(cont[x.tipo]!=null)cont[x.tipo]++;});
   const tipoF=orc2SubAba();if(tipoF)lista=lista.filter(x=>x.tipo===tipoF);
+  const stF=f.st||'';if(stF)lista=lista.filter(x=>_orc2StLista(x)===stF);
   const novoLbl={'':'＋ Novo orçamento',completo:'＋ Novo orçamento de produto e instalação',produto:'＋ Novo orçamento de produto',operacionais:'＋ Novo cálculo de operacionais'}[tipoF];
+  // (2026-12-11, Clabonde: "visão mais simples como a do Granda Mob — lista mais visual, fácil de ler") tabela limpa:
+  // Nº | Cliente | Tipo | Status (um selo só) | Data | Total; tipo e status viraram filtros na barra.
+  const TPC={completo:'Produto + instalação',produto:'Produto',operacionais:'Serviço'};
   c.innerHTML=`
   ${_orc2HtmlSubAbas()}
-  <div class="orc2-top"><h3>${tipoF?ORC2_TIPOS[tipoF].ic+' '+ORC2_TIPOS[tipoF].l:'Orçamentos'}</h3><button class="orc2-btn pri" type="button" onclick="${tipoF?`orc2Criar('${tipoF}')`:"orc2.view='novo';orc2Render()"}">${novoLbl}</button></div>
-  ${_orc8HtmlListaBanner()}<div class="dash-card" style="padding:12px 14px">
-    <div class="orc-sec-h"><b>✅ Orçamentos concluídos</b><span class="orc5-n">${lista.length}</span><span class="orc-sec-sub">já orçados — busque, filtre pelo mês e abra</span></div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
-      <input class="fc no-upper" style="flex:1;min-width:200px" placeholder="🔍 Buscar nº do orçamento, cliente, cidade, job, pedido ou produto" value="${_orcxEsc(f.busca||'')}" oninput="orc2Filtro('busca',this.value)" id="orc2-busca">
+  <div class="orc2-top"><h3>Orçamentos</h3><button class="orc2-btn pri" type="button" onclick="orc2.view='novo';orc2Render()">＋ Novo orçamento</button></div>
+  ${_orc8HtmlListaBanner()}<div class="dash-card" style="padding:14px 16px">
+    <div class="orc-sec-h"><b>✅ Orçamentos concluídos</b><span class="orc5-n">${lista.length}</span><span class="orc-sec-sub">já orçados — clique no orçamento pra abrir</span></div>
+    <div class="orc2-fbar">
+      <input class="fc no-upper" style="flex:3 1 280px;min-width:220px" placeholder="🔍 Buscar nº, cliente, cidade, job, pedido ou produto" value="${_orcxEsc(f.busca||'')}" oninput="orc2Filtro('busca',this.value)" id="orc2-busca">
+      <select class="fc" style="width:auto" onchange="orc2SetSubAba(this.value)" title="Tipo do orçamento"><option value="">Todos os tipos</option>${['completo','produto','operacionais'].map(k=>`<option value="${k}" ${tipoF===k?'selected':''}>${ORC2_TIPOS[k].ic} ${TPC[k]} (${cont[k]})</option>`).join('')}</select>
+      <select class="fc" style="width:auto" onchange="orc2Filtro('st',this.value)" title="Status"><option value="">Todos os status</option>${Object.entries(ORC2_ST).map(([k,v])=>`<option value="${k}" ${stF===k?'selected':''}>${v[0]}</option>`).join('')}</select>
       <select id="orcx-fil-mes" class="fc" style="width:auto" onchange="orc2Filtro('mes',this.value)"><option value="">Todos os meses</option>${_MESX_MESES_ORCX().map((m,i)=>`<option value="${i+1}" ${mesF===String(i+1)?'selected':''}>${m}</option>`).join('')}</select>
       <select id="orcx-fil-ano" class="fc" style="width:auto" onchange="orc2Filtro('ano',this.value)">${anos.map(a=>`<option ${String(a)===anoF?'selected':''}>${a}</option>`).join('')}</select>
     </div>
-    ${lista.length?lista.map(x=>{const p=x.projeto||{},t=ORC2_TIPOS[x.tipo]||ORC2_TIPOS.operacionais;const nP=(x.produtos||[]).length;
-      return`<div class="orc2-row" onclick="orc2Abrir('${x._fonte}','${x.id}')"><div><div class="n">${x.numero?`<span class="orc2-tag" style="background:#1a2b5e;color:#fff;margin:0 6px 0 0;white-space:nowrap">Nº ${_orcxEsc(x.numero)}</span>`:''}${_orcxEsc(p.empresa||'Sem cliente')}${x.rev?` <span class="orc2-tag" style="background:#f1f5f9;color:#475569">Rev. ${x.rev}</span>`:''}${_orc8TagsLista(x)}${x.aprovacao&&x.aprovacao.status==='pendente'?' <span class="orc2-tag t3">⏳ Aguardando aprovação</span>':x.aprovacao&&x.aprovacao.status==='recusado'?' <span class="orc2-tag" style="background:#fee2e2;color:#991b1b">✖ Recusado</span>':''}</div><div class="m">${_orcxEsc([x.dataDisplay,[p.cidade,p.uf].filter(Boolean).join('/'),p.job,nP?(nP+' '+(nP===1?'produto':'produtos')):'',x.por?('por '+x.por):''].filter(Boolean).join(' · '))}</div></div>
-      <span class="orc2-tag ${t.cls}">${t.ic} ${t.l}</span><div class="v">${_orcxBRL(x.totalCliente||0)}</div>
-      <div class="a" onclick="event.stopPropagation()"><button type="button" title="Duplicar" onclick="orc2Duplicar('${x._fonte}','${x.id}')">⧉</button><button type="button" title="Excluir" onclick="orc2Excluir('${x._fonte}','${x.id}')">🗑️</button></div></div>`;}).join('')
-    :`<div class="orc2-vazio"><div class="ic">${tipoF?ORC2_TIPOS[tipoF].ic:'🧮'}</div>${_orc2ListaUnificada().length?'Nenhum orçamento com esses filtros.':'Nenhum orçamento ainda. Clique em <b>'+novoLbl+'</b> pra começar.'}</div>`}
+    ${lista.length?`<table class="orc2-tab"><thead><tr><th>Nº</th><th>Cliente</th><th class="c-tp">Tipo</th><th>Status</th><th class="c-dt">Data</th><th style="text-align:right">Total</th><th></th></tr></thead><tbody>${lista.map(x=>{const p=x.projeto||{},t=ORC2_TIPOS[x.tipo]||ORC2_TIPOS.operacionais,st=_orc2StLista(x),S=ORC2_ST[st];
+      let ex='';try{if(x.rev)ex+=` <span class="orc2-mini">Rev. ${x.rev}</span>`;if(x._fonte==='novo'&&_orc8Defasado(x))ex+=' <span class="orc2-mini am" title="A planilha de matéria-prima mudou desde este orçamento">💲 preço mudou</span>';if(x._fonte==='novo'&&_orc8Opcoes(x).length)ex+=` <span class="orc2-mini">🅰️ ${_orc8Opcoes(x).length} opções</span>`;}catch(e){}
+      const sub=[[p.cidade,p.uf].filter(Boolean).join('/'),p.job].filter(Boolean).join(' · ');
+      const stTx=st==='pedido'?'🧾 Pedido '+_orcxEsc(x.pedidoGerado.os):st==='aberto'&&x.validadeAte?'Vale até '+_orc8Fd(x.validadeAte):S[0];
+      return`<tr onclick="orc2Abrir('${x._fonte}','${x.id}')"><td class="c-nr">${x.numero?_orcxEsc(x.numero):'—'}</td>
+        <td class="c-cl"><div class="cl">${_orcxEsc(p.empresa||'Sem cliente')}</div>${sub||ex?`<div class="sb">${_orcxEsc(sub)}${ex}</div>`:''}</td>
+        <td class="c-tp"><span title="${_orcxEsc(t.l)}">${t.ic} ${TPC[x.tipo]||t.l}</span></td>
+        <td><span class="orc2-st" style="background:${S[1]};color:${S[2]}">${stTx}</span></td>
+        <td class="c-dt">${_orcxEsc(x.dataDisplay||'')}${x.por?`<div class="sb">${_orcxEsc(x.por)}</div>`:''}</td>
+        <td class="c-vl">${_orcxBRL(x.totalCliente||0)}</td>
+        <td class="c-ac" onclick="event.stopPropagation()"><button type="button" title="Duplicar" onclick="orc2Duplicar('${x._fonte}','${x.id}')">⧉</button><button type="button" title="Excluir" onclick="orc2Excluir('${x._fonte}','${x.id}')">🗑️</button></td></tr>`;}).join('')}</tbody></table>`
+    :`<div class="orc2-vazio"><div class="ic">🧮</div>${_orc2ListaUnificada().length?'Nenhum orçamento com esses filtros.':'Nenhum orçamento ainda. Clique em <b>＋ Novo orçamento</b> pra começar.'}</div>`}
   </div>`;
   // guarda a contagem pras sub-abas (desenhadas antes da lista)
   const sub=c.querySelector?c.querySelector('.orc2-subabas'):null;
@@ -76966,11 +76988,11 @@ function orc2SetSubAba(k){
 }
 function _orc2HtmlSubAbas(){
   const at=orc2.view==='config'?'config':(orc2.view==='painel'||orc2.view==='orcamentista')?'painel':orc2SubAba();
-  const b=(k,l)=>`<button type="button" class="dash-tab-sub ${at===k?'active':''}" data-sub="${k}" onclick="orc2SetSubAba('${k}')">${l}${k==='config'||k==='painel'||k==='orcamentista'?'':' <span class="cnt"></span>'}</button>`;
+  const b=(k,l)=>`<button type="button" class="dash-tab-sub ${(k===''?['','completo','produto','operacionais'].includes(at):at===k)?'active':''}" data-sub="${k}" onclick="orc2SetSubAba('${k}')">${l}${k==='config'||k==='painel'||k==='orcamentista'?'':' <span class="cnt"></span>'}</button>`;
   // Indicadores do orçamentista (2026-10-26): saíram do CRM → Indicadores e vieram pra cá (admin + orçamentistas)
   let _vInd=false;try{_vInd=_orcavPodeVer();}catch(e){}
   const _adm=_getUserCat().isAdm;
-  return`<div class="dash-tabs-sub orc2-subabas" style="flex-wrap:wrap;gap:18px">${b('','Todos')}${b('completo','📦🚚 Produto e instalação')}${b('produto','📦 Só produto')}${b('operacionais','🚚 Só serviço (instalação/frete)')}${_vInd||_adm?'<span style="flex:1"></span>':''}${_vInd||_adm?b('painel','📊 Painel e indicadores'):''}${_adm?b('config','⚙️ Matérias-primas e preços'):''}</div>`;
+  return`<div class="dash-tabs-sub orc2-subabas" style="flex-wrap:wrap;gap:18px">${b('','📋 Orçamentos')}${_vInd||_adm?'<span style="flex:1"></span>':''}${_vInd||_adm?b('painel','📊 Painel e indicadores'):''}${_adm?b('config','⚙️ Matérias-primas e preços'):''}</div>`;
 }
 function orc2Filtro(k,v){orc2.filtro[k]=v;orc2Render();if(k==='busca'){const i=document.getElementById('orc2-busca');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}}}
 
@@ -77001,7 +77023,7 @@ function _orc2RenderEditor(c){
       ${d.tipo==='produto'?`<button type="button" onclick="orc2IncluirOperacionais()" title="Transformar em Produto e instalação">＋ Operacionais</button>`:''}
       ${d.id?`<button type="button" onclick="orc2NovaRevisao()" title="${_orc2RevPendente(d)?'O card voltou pra REVISÃO DE ORÇAMENTO — abra uma nova revisão':'Abrir uma nova revisão deste orçamento'}" ${_orc2RevPendente(d)?'style="background:#f59e0b;border-color:#f59e0b"':''}>📝 ${d.rev?'Rev. '+d.rev:'Revisão'}</button>`:''}${d.id?`<button type="button" onclick="orc2DuplicarAtual()" title="Criar um orçamento novo igual a este (o original não muda)">⧉ Duplicar orçamento</button>`:''}
       <button type="button" class="salvar" onclick="orc2Salvar()">💾 Salvar</button>
-      <button type="button" onclick="orc2Pdf()">📄 PDF</button>
+      <button type="button" onclick="orc2Pdf()">📄 PDF</button>${d.id?(()=>{let pp=null;try{pp=window._orcPedidoDoOrc&&window._orcPedidoDoOrc(d);}catch(e){}return`<button type="button" onclick="orcVirarPedido()" title="${pp?(pp.origemComercial?'Pedido já emitido':'Rascunho no Conselho de Pedidos — abrir a emissão'):'Gera a Ordem de Serviço em PDF e abre a emissão já preenchida'}" style="background:${pp?'#16a34a':'#e91e63'};border-color:${pp?'#16a34a':'#e91e63'};color:#fff;font-weight:800">🧾 ${pp?'Pedido '+_orcxEsc(pp.os||'')+(pp.origemComercial?' ✅':''):'Virar pedido'}</button>`;})():''}
       <button type="button" onclick="orc2Fechar()" title="Voltar pra lista">✕</button>
     </div>
   </div>
@@ -77979,9 +78001,19 @@ function _orc5HtmlFila(){
   return`<div class="dash-card orc5-fila" style="padding:12px 14px;margin-bottom:12px">
     <div class="orc5-fila-h" onclick="orc5ToggleFila()"><b>📥 Orçamentos na fila</b><span class="orc5-n">${fila.length}</span><span class="orc-sec-sub">aguardando orçamento — o 1º da lista é o próximo</span><span style="flex:1"></span><span class="orc5-seta">${aberta?'▲':'▼'}</span></div>
     <div class="orc5-fila-l" style="${aberta?'':'display:none'}">${fila.map((e,i)=>{const o=_orc5OrcDoCard(e.id)[0];
-      return`<div class="orc5-fi"><span class="pos">${i+1}º</span><div class="i"><div class="n">${_orcxEsc(e.nome||'—')}</div>${typeof _crmOrcPrioSelo==='function'?_crmOrcPrioSelo(e):''}<div class="m">${_orcxEsc([e.responsavel,[e.sedeCidade,e.sedeUf].filter(Boolean).join('/'),e.job,_orc5Dias(e)].filter(Boolean).join(' · '))}</div>${typeof _crmCkResumoFila==='function'?_crmCkResumoFila(e):''}</div>
+      return`<div class="orc5-fi"><span class="pos">${i+1}º</span><div class="i"><div class="n">${_orcxEsc(e.nome||'—')}</div><div class="m">${_orcxEsc([e.responsavel,[e.sedeCidade,e.sedeUf].filter(Boolean).join('/'),e.job,_orc5Dias(e)].filter(Boolean).join(' · '))}</div></div>
+      <div class="orc5-tg">${typeof _crmOrcPrioSelo==='function'?_crmOrcPrioSelo(e):''}${_orc5ChipItens(e)}</div>
       ${o?`<button type="button" class="orc2-btn sec" onclick="orc2Abrir('novo','${o.id}')">Abrir orçamento</button>`:`<button type="button" class="orc2-btn pri" onclick="orc5Orcar('${e.id}')">Orçar</button>`}</div>`;}).join('')}</div></div>`;
 }
+// (2026-12-11) fila enxuta: os itens viram um selo "📋 N itens" (lista completa no passar do mouse)
+function _orc5ChipItens(e){try{
+  const E=s=>_orcxEsc(s);
+  if(typeof _crmCkCaderno==='function'&&_crmCkCaderno(e)){let t='';try{t=_crmCkTextoCaderno(e.orcChecklist);}catch(x){}return`<span class="orc5-chip az" title="${E(t)}">📒 caderno / projeto</span>`;}
+  const its=typeof _crmCkItens==='function'?_crmCkItens(e):[];
+  if(!its.length)return'<span class="orc5-chip w">⚠️ sem a lista do que orçar</span>';
+  const tit=its.map(it=>{try{return'• '+_crmCkTextoItem(it);}catch(x){return'';}}).join('\n');
+  return`<span class="orc5-chip" title="${E(tit)}">📋 ${its.length} ${its.length===1?'item':'itens'}</span>`;
+}catch(x){return'';}}
 function orc5ToggleFila(){let a=true;try{a=localStorage.getItem('gcore_orc5_fila')!=='0';localStorage.setItem('gcore_orc5_fila',a?'0':'1');}catch(e){}orc2Render();}
 function orc5Orcar(id){orc2._crmPend=id;orc2.view='novo';orc2Render();}
 
@@ -78248,6 +78280,30 @@ function _orc5FaixaCard(e){
   #sec-cat-ORCAMENTOS .orc5-fi .i{flex:1;min-width:0}
   #sec-cat-ORCAMENTOS .orc5-fi .n{font-weight:800;font-size:.8rem;color:#1e293b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #sec-cat-ORCAMENTOS .orc5-fi .m{font-size:.68rem;color:#64748b}
+.orc5-tg{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.orc5-tg>*{margin:0!important}
+.orc5-chip{display:inline-block;font-size:.68rem;font-weight:800;border-radius:999px;padding:3px 10px;background:#fdf2f8;color:#9d174d;white-space:nowrap;cursor:default}
+.orc5-chip.w{background:#fffbeb;color:#b45309}.orc5-chip.az{background:#eff6ff;color:#1e40af}
+.orc2-fbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+.orc2-fbar select.fc{flex:0 1 auto;width:auto!important;max-width:220px}
+.orc2-tab{width:100%;border-collapse:separate;border-spacing:0;font-size:.8rem}
+.orc2-tab thead th{position:sticky;top:64px;z-index:5;background:#f8fafc;text-align:left;font-size:.64rem;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:.05em;padding:9px 10px;border-bottom:1.5px solid #e2e8f0;white-space:nowrap}
+.orc2-tab tbody tr{cursor:pointer;transition:background .12s}
+.orc2-tab tbody tr:hover{background:#f8fafc}
+.orc2-tab td{padding:10px;border-bottom:1px solid #f1f5f9;vertical-align:middle}
+.orc2-tab .c-nr{font-weight:800;color:#1a2b5e;white-space:nowrap;width:1%}
+.orc2-tab .c-cl{min-width:0}.orc2-tab .cl{font-weight:800;color:#0f172a;font-size:.84rem}
+.orc2-tab .sb{font-size:.7rem;color:#64748b;margin-top:2px}
+.orc2-tab .c-tp{white-space:nowrap;font-size:.74rem;color:#475569;width:1%}
+.orc2-tab .c-dt{white-space:nowrap;font-size:.74rem;color:#334155;width:1%}
+.orc2-tab .c-vl{text-align:right;font-weight:800;color:#1a2b5e;white-space:nowrap;font-size:.88rem;width:1%}
+.orc2-tab .c-ac{white-space:nowrap;width:1%;text-align:right}
+.orc2-tab .c-ac button{border:1px solid #e2e8f0;background:#fff;border-radius:8px;padding:4px 7px;cursor:pointer;font-size:.74rem;margin-left:3px}
+.orc2-tab .c-ac button:hover{background:#f1f5f9}
+.orc2-st{display:inline-block;font-size:.68rem;font-weight:800;border-radius:999px;padding:3px 10px;white-space:nowrap}
+.orc2-mini{display:inline-block;font-size:.62rem;font-weight:800;border-radius:6px;padding:1px 6px;background:#f1f5f9;color:#475569;margin-left:4px;white-space:nowrap}
+.orc2-mini.am{background:#fef3c7;color:#92400e}
+@media(max-width:760px){.orc2-tab .c-tp,.orc2-tab .c-dt{display:none}.orc5-tg .orc5-chip{display:none}}
   `;document.head.appendChild(st);}catch(e){}
   // editor: vínculo na aba Projeto + chip/mover na barra
   if(typeof _orc2HtmlProjeto==='function'){const _o=_orc2HtmlProjeto;_orc2HtmlProjeto=function(){let v='';try{v=_orc5HtmlVinculo();}catch(e){console.error('orc5 vinc',e);}return v+_o.apply(this,arguments);};}
@@ -111872,7 +111928,13 @@ ${l}`;
   'use strict';
   const E=s=>_orcxEsc(s);
   const me=()=>(typeof usuarioLogado!=='undefined'&&usuarioLogado&&(usuarioLogado.nomeExibicao||usuarioLogado.email))||'—';
-  function osDe(d){return d&&d.numero?'G'+String(d.numero).replace(/\D/g,''):'';}
+  // (2026-12-11, Clabonde: "códigos de pedido a partir do 1000, sem letra — por que tem o código no botão se nem sabe o
+  // número?") Nº do pedido = sequência própria do GCore (sistema/pedidosGcoreSeq, transação: nunca repete), 999 + n →
+  // 1000, 1001… Só é tirado quando o pedido é criado de fato (depois do "OK"); pula número que já exista como OS.
+  async function proxNumero(excluirId){
+    if(!window._fbSeqProx)throw new Error('sem conexão com o banco para numerar o pedido');
+    for(let k=0;k<40;k++){const n=await window._fbSeqProx('pedidosGcoreSeq');const os=String(999+n);if(!_osJaEmUso(os,excluirId))return os;}
+    throw new Error('não achei um número de pedido livre — fale com o administrador');}
   function pedidoDe(d){if(!d||typeof pedidos==='undefined')return null;
     const g=d.pedidoGerado;if(g&&g.id){const p=pedidos.find(x=>x.id===g.id);if(p)return p;}
     return pedidos.find(x=>x&&x.orcamentoId===d.id&&x.origemOrcGcore)||null;}
@@ -111942,13 +112004,13 @@ ${l}`;
     if(ja){if(ja.origemComercial){toast('Este orçamento já virou o pedido '+(ja.os||'')+' e ele já foi emitido','tinf');return;}
       await openEmissao(ja.id);toast('Este orçamento já virou pedido — abri o rascunho '+(ja.os||'')+' no Conselho','tinf');return;}
     if(!pronto(d))return;
-    const os=osDe(d);if(!os){toast('O orçamento ainda não tem número — salve de novo e tente','terr');return;}
     let card=null;try{card=d.crm&&d.crm.id?_orc5Card(d.crm.id):null;}catch(e){}
     let rasc=null;try{if(card)rasc=pedidos.find(p=>p&&p.crmEmpresaId===card.id&&!p.origemComercial&&p.conselhoStatus==='rascunho')||null;}catch(e){}
-    if(_osJaEmUso(os,rasc&&rasc.id)){toast('Já existe um pedido com a OS '+os+' — confira em Conselho de Pedidos','terr');return;}
-    if(!confirm('Transformar o orçamento '+_orc4Numero(d)+' ('+((d.projeto&&d.projeto.empresa)||'')+') em pedido?\n\n• OS nº '+os+'\n• O GCore gera a Ordem de Serviço em PDF\n• Abre a emissão como rascunho no Conselho de Pedidos, já preenchida — você confere e completa as confirmações de sempre antes de emitir.'))return;
-    rodando=true;toast('🧾 Montando a Ordem de Serviço '+os+'…','tinf');
+    if(!confirm('Transformar o orçamento '+_orc4Numero(d)+' ('+((d.projeto&&d.projeto.empresa)||'')+') em pedido?\n\n• O pedido recebe o próximo número da sequência do GCore (a partir de 1000)\n• O GCore gera a Ordem de Serviço em PDF\n• Abre a emissão como rascunho no Conselho de Pedidos, já preenchida — você confere e completa as confirmações de sempre antes de emitir.'))return;
+    rodando=true;
     try{
+      const os=await proxNumero(rasc&&rasc.id);
+      toast('🧾 Pedido nº '+os+' — montando a Ordem de Serviço…','tinf');
       try{if(window._orcAutoSalvarAgora)await window._orcAutoSalvarAgora();}catch(e){}
       const nome='OS '+os+' - '+String((d.projeto&&d.projeto.empresa)||'Cliente').replace(/[^\w\s\-À-ÿ]/g,'').trim()+'.pdf';
       const url=await enviar(await pdfOs(d,os),nome);
@@ -111969,20 +112031,13 @@ ${l}`;
       await salvarRascunhoConselho(true);
       d.pedidoGerado={id:editing,os,em:new Date().toISOString(),por:me()};
       try{await window._fbOrcSalvar(ORC2_DOC,d.id,JSON.parse(JSON.stringify(d)));if(orc2.salvos)orc2.salvos[d.id]=JSON.parse(JSON.stringify(d));}catch(e){console.warn('marcar orçamento como pedido',e);}
-      try{window._orcPagSide();}catch(e){}
-      toast('🧾 Pedido '+os+' criado como rascunho no Conselho — confira e complete a emissão','tok');
+      try{if(currentSection==='cat:ORCAMENTOS'&&orc2.view==='editor')orc2Render();else window._orcPagSide();}catch(e){}
+      toast('🧾 Pedido nº '+os+' criado como rascunho no Conselho — confira e complete a emissão','tok');
     }catch(e){console.error('virar pedido',e);toast('Não deu pra virar pedido: '+(e.message||e),'terr');}
     finally{rodando=false;}
   };
-  // ── botão no painel lateral (embaixo da forma de pagamento) ──
-  if(typeof window._orcPagSide==='function'){const _s=window._orcPagSide;window._orcPagSide=function(){
-    const r=_s.apply(this,arguments);
-    try{const b=document.getElementById('oxl-pag'),d=orc2&&orc2.doc;if(b&&d){
-      const p=pedidoDe(d),os=p?p.os:osDe(d);
-      b.insertAdjacentHTML('beforeend',p
-        ?`<div class="opv-card ok"><b>🧾 Virou pedido ${E(p.os||'')}</b><span>${p.origemComercial?'✅ Emitido':'Rascunho no Conselho de Pedidos — falta completar a emissão'}</span><button type="button" onclick="orcVirarPedido()">${p.origemComercial?'Ver':'Abrir a emissão'}</button></div>`
-        :`<div class="opv-card"><button type="button" class="opv-bt" onclick="orcVirarPedido()" ${d.id?'':'disabled title="Salve o orçamento primeiro"'}>🧾 Virar pedido${os?' '+E(os):''}</button><span>Gera a OS em PDF e abre a emissão já preenchida.</span></div>`);}}catch(e){console.warn('botão virar pedido',e);}
-    return r;};}
+  // (2026-12-11) o botão fica no cabeçalho do orçamento, ao lado do PDF (ver _orc2RenderEditor) — não mais no painel
+  window._orcPedidoDoOrc=pedidoDe;
   // ── "Ganhou" no CRM não cria outro rascunho quando o negócio já virou pedido pelo orçamento ──
   if(typeof crmAbrirEmissaoDoFechamento==='function'){const _g=crmAbrirEmissaoDoFechamento;crmAbrirEmissaoDoFechamento=function(e){
     try{const ex=e&&typeof pedidos!=='undefined'&&pedidos.find(p=>p&&p.crmEmpresaId===e.id&&p.origemOrcGcore);
