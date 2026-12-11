@@ -34,7 +34,7 @@
      arquivo de propósito — ver _checarNovaVersaoSistema() mais abaixo, que lê só os
      primeiros KB do HTML publicado (sem baixar o arquivo de 2MB+ inteiro) pra comparar com
      este valor e avisar quem estiver com o navegador aberto que tem versão nova. -->
-<script>const APP_BUILD_VERSION='2026-12-11.9';</script>
+<script>const APP_BUILD_VERSION='2026-12-11.13';</script>
 <script>
 // ══ Memória do navegador cheia ("exceeded the quota") nunca mais derruba uma ação (2026-12-10, Clabonde: "não deu certo
 // de abrir o chamado... deu um erro de quota exceeded") ══
@@ -111487,7 +111487,7 @@ ${l}`;
   function podeVer(){
     try{
       const u=_getUserCat();if(u.isAdm)return true;
-      return _minhasCats().includes('PROJETOS')&&_nivelRank(_nivelDe(u.email))>=2;
+      return false;   // (2026-12-11, Clabonde) só administradores — o supervisor de Projetos não vê mais
     }catch(e){return false;}
   }
 
@@ -111590,7 +111590,7 @@ ${l}`;
     const body=document.getElementById('pcom-body');if(!body)return;
     try{const l=document.getElementById('pcom-mes-lbl');if(l)l.textContent=MESES_PT[_mes.m]+' '+_mes.y;}catch(e){}
     if(!podeVer()){
-      body.innerHTML='<div style="padding:24px 4px;color:#dc2626;font-weight:700;font-size:.85rem">🔒 Acesso não permitido — apenas o supervisor de Projetos e os administradores veem o comissionamento.</div>';
+      body.innerHTML='<div style="padding:24px 4px;color:#dc2626;font-weight:700;font-size:.85rem">🔒 Acesso não permitido — apenas administradores veem o comissionamento.</div>';
       return;
     }
     try{
@@ -111656,7 +111656,7 @@ ${l}`;
     projSetTab=function(tab,btn){
       garantir();
       const sec=document.getElementById('proj-sec-comissionamento');if(sec)sec.style.display='none';
-      if(tab==='comissionamento'&&!podeVer()){toast('Só o supervisor de Projetos e os administradores abrem o comissionamento','terr');return;}
+      if(tab==='comissionamento'&&!podeVer()){toast('Só administradores abrem o comissionamento','terr');return;}
       const r=_st.apply(this,arguments);
       if(tab==='comissionamento'){
         if(!btn){const b=document.getElementById('pcom-tab-btn');if(b){document.querySelectorAll('.proj-main-tab').forEach(x=>x.classList.remove('active'));b.classList.add('active');}}
@@ -112165,6 +112165,86 @@ ${l}`;
     #em-aprov-zona .eap-chip button{background:none;border:none;cursor:pointer;font-family:inherit;font-size:.72rem;font-weight:700;color:#1d4ed8;padding:2px;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     #em-aprov-zona .eap-chip button.x{color:#b91c1c;font-size:.7rem}`;
   document.head.appendChild(st);
+})();
+</script>
+<script>
+// ══ CONSELHO: RASCUNHO DUPLICADO DE PEDIDO JÁ EMITIDO (build 2026-12-11.10) ══════════════════════════════════
+// Caso real (11/12/2026, OS 508 DAF FÁBRICA — PONTA GROSSA): a venda foi emitida e continuou um rascunho com a mesma OS no
+// Conselho de Pedidos. Causa: marcar a proposta como "Ganhou" no CRM sempre criava um rascunho novo, sem olhar se aquela
+// proposta já tinha pedido; e rascunho aceita uma OS que já está em outro pedido (só a emissão confere).
+// (1) "Ganhou" no CRM: se a proposta já tem pedido emitido, não cria rascunho (avisa); se já tem rascunho, abre o mesmo.
+// (2) Conselho de Pedidos: rascunho cuja OS já está num pedido emitido aparece como "⚠️ Já emitido — rascunho duplicado".
+//     Emitir de novo já era barrado pela checagem de OS em uso do submit().
+(function(){
+  'use strict';
+  const ativo=p=>p&&!(p.os&&typeof isVendaCancelada==='function'&&isVendaCancelada(p.os))&&!p.copiaOsRepetida;
+  const emitido=p=>{try{return _pedJaEmitido(p);}catch(e){return!!(p&&p.origemComercial);}};
+  function osDoEmitido(r){
+    if(!r||!r.os||emitido(r))return null;
+    try{const toks=_osTokens(r.os).map(_osNormTok);
+      return(pedidos||[]).find(x=>x&&x.id!==r.id&&ativo(x)&&emitido(x)&&x.os!=null&&_osTokens(x.os).some(t=>toks.includes(_osNormTok(t))))||null;}catch(e){return null;}
+  }
+  window._conselhoDuplicadoDe=osDoEmitido;
+  if(typeof crmAbrirEmissaoDoFechamento==='function'){const _o=crmAbrirEmissaoDoFechamento;crmAbrirEmissaoDoFechamento=function(e){
+    try{const L=(pedidos||[]).filter(p=>p&&e&&p.crmEmpresaId===e.id&&ativo(p));
+      const em=L.find(emitido);
+      if(em){toast('Esta proposta já tem pedido emitido (OS '+(em.os||'—')+') — não criei outro rascunho no Conselho.','twar');return;}
+      const ra=L.find(p=>p.conselhoStatus==='rascunho');
+      if(ra){toast('Esta proposta já tem rascunho no Conselho — abrindo o mesmo.','tinf');openEmissao(ra.id);return;}
+    }catch(x){console.warn('Ganhou → rascunho',x);}
+    return _o.apply(this,arguments);};}
+  if(typeof renderConselhoPedidos==='function'){const _r=renderConselhoPedidos;renderConselhoPedidos=function(){
+    const r=_r.apply(this,arguments);
+    try{const w=document.getElementById('conselho-pedidos-list');if(!w)return r;
+      (pedidos||[]).filter(p=>p&&p.conselhoStatus==='rascunho'&&!p.origemComercial).forEach(p=>{
+        const d=osDoEmitido(p);if(!d)return;
+        const bt=w.querySelector(`[onclick*="'${String(p.id).replace(/["\\]/g,'')}'"]`);const tr=bt&&bt.closest('tr');if(!tr)return;
+        const st=[...tr.querySelectorAll('td')].find(td=>/Pronto pra emitir|Rascunho/.test(td.textContent));if(!st)return;
+        let quando='';try{quando=d.emissaoEm?' em '+fmtD(String(d.emissaoEm).slice(0,10)):'';}catch(x){}
+        st.innerHTML=`<span style="color:#b91c1c;font-weight:800;white-space:nowrap;cursor:help" title="A OS ${String(d.os).replace(/"/g,'')} já foi emitida${quando} (${String((typeof _pedNome==='function'?_pedNome(d):d.cliente)||'').replace(/"/g,'')}). Este rascunho é uma sobra — pode excluir pela lixeira.">⚠️ Já emitido — rascunho duplicado</span>`;
+      });
+    }catch(x){console.warn('conselho duplicado',x);}
+    return r;};}
+})();
+</script>
+<script>
+// ══ E-MAIL DE FINALIZAÇÃO COM MUITAS FOTOS (build 2026-12-11.11; revisto no 2026-12-11.13) ═══════════════════
+// Caso real (11/12/2026, OS 308 ZAMP · BURGER KING DRIVE ITAPECERICA/SP): finalização com 81 fotos — o e-mail não saiu.
+// O EmailJS recusou: "Variables size limit. The maximum allowed variables size is 50Kb" (~900 caracteres por foto).
+// (2026-12-11.13, Clabonde) O e-mail leva no máximo 20 fotos (leve, abre rápido no celular) e, quando há mais, um aviso
+// em destaque: "Esta obra tem mais N fotos — veja todas na página da obra" com o botão para a página (o mesmo link do
+// rodapé). Todas as fotos continuam no pedido (formulário de finalização, Histórico e página da obra). Se mesmo assim o
+// e-mail passar do limite (texto muito longo), entram menos fotos.
+(function(){
+  'use strict';
+  if(typeof buildFinalizacaoEmailContent!=='function')return;
+  const MAX_FOTOS=20,LIMITE=45000;
+  const tam=s=>{try{return new TextEncoder().encode(String(s||'')).length;}catch(e){return String(s||'').length*2;}};
+  const _o=buildFinalizacaoEmailContent;
+  buildFinalizacaoEmailContent=function(p){
+    const r=_o.apply(this,arguments);
+    try{
+      const fin=(p&&p.finalizacao)||{},todas=fin.fotos||[],n=todas.length;
+      if(!r||!n||(n<=MAX_FOTOS&&tam(r.html_content)<=LIMITE))return r;
+      const com=k=>_o.call(this,Object.assign({},p,{finalizacao:Object.assign({},fin,{fotos:todas.slice(0,k)})}));
+      let k=Math.min(n,MAX_FOTOS),m=com(k);
+      while(k>0&&tam(m.html_content)>LIMITE-1500){k=Math.max(0,k-5);m=com(k);}
+      if(k>=n)return m;
+      const resto=n-k,h=m.html_content;
+      // link da página da obra: o mesmo que já vai no rodapé do e-mail
+      let link='';try{if(typeof PORTAL_BASE_URL!=='undefined'){const i=h.indexOf('href="'+PORTAL_BASE_URL);if(i>=0)link=h.slice(i+6,h.indexOf('"',i+6));}}catch(e){}
+      m.html_content=h.replace('Fotos e Vídeos de Finalização ('+k+')</span>','Fotos e Vídeos de Finalização ('+n+')</span>');
+      const aviso=`<tr><td style="padding:0 40px 28px">
+        <table width="100%" cellpadding="0" cellspacing="0" style="background:#fdf2f8;border:1px solid #fbcfe8;border-radius:10px"><tr><td style="padding:16px 20px">
+          <p style="margin:0 0 4px;font-size:14px;font-weight:700;color:#111827">📷 Esta obra tem mais ${resto} ${resto===1?'foto':'fotos'}</p>
+          <p style="margin:0 0 ${link?'12':'0'}px;font-size:13px;color:#374151;line-height:1.5">Aqui estão ${k} das ${n} fotos e vídeos da finalização. ${link?'Todas estão na página da obra:':'Se quiser receber as demais, é só responder este e-mail.'}</p>
+          ${link?`<a href="${link}" target="_blank" style="display:inline-block;background:#e91e63;color:#ffffff;text-decoration:none;font-size:13px;font-weight:700;padding:10px 18px;border-radius:8px">Ver todas as ${n} fotos</a>`:''}
+        </td></tr></table>
+      </td></tr>`;
+      if(m.html_content.indexOf('<!-- FOOTER -->')>=0)m.html_content=m.html_content.replace('<!-- FOOTER -->',aviso+'\n  <!-- FOOTER -->');
+      return m;
+    }catch(e){console.warn('e-mail de finalização (limite de fotos)',e);return r;}
+  };
 })();
 </script>
 </body>
