@@ -41,7 +41,7 @@
      arquivo de propósito — ver _checarNovaVersaoSistema() mais abaixo, que lê só os
      primeiros KB do HTML publicado (sem baixar o arquivo de 2MB+ inteiro) pra comparar com
      este valor e avisar quem estiver com o navegador aberto que tem versão nova. -->
-<script>const APP_BUILD_VERSION='2026-12-11.33';</script>
+<script>const APP_BUILD_VERSION='2026-12-11.42';</script>
 <script>
 // ══ Memória do navegador cheia ("exceeded the quota") nunca mais derruba uma ação (2026-12-10, Clabonde: "não deu certo
 // de abrir o chamado... deu um erro de quota exceeded") ══
@@ -6022,7 +6022,7 @@ window._pdfjsPadrao=function(lib){
 <script type="module" async>
 import{initializeApp,deleteApp}from'https://www.gstatic.com/firebasejs/12.14.0/firebase-app.js';
 import{getAuth,signInWithEmailAndPassword,signOut,onAuthStateChanged,createUserWithEmailAndPassword,sendPasswordResetEmail,EmailAuthProvider,reauthenticateWithCredential}from'https://www.gstatic.com/firebasejs/12.14.0/firebase-auth.js';
-import{getFirestore,initializeFirestore,persistentLocalCache,persistentMultipleTabManager,terminate,clearIndexedDbPersistence,collection,doc,getDoc,setDoc,updateDoc,deleteDoc,deleteField,onSnapshot,getDocs,FieldPath,writeBatch,runTransaction,waitForPendingWrites}from'https://www.gstatic.com/firebasejs/12.14.0/firebase-firestore.js';
+import{getFirestore,initializeFirestore,persistentLocalCache,persistentMultipleTabManager,terminate,clearIndexedDbPersistence,collection,doc,getDoc,setDoc,updateDoc,deleteDoc,deleteField,onSnapshot,getDocs,FieldPath,writeBatch,runTransaction,waitForPendingWrites,arrayUnion}from'https://www.gstatic.com/firebasejs/12.14.0/firebase-firestore.js';
 import{getFunctions,httpsCallable}from'https://www.gstatic.com/firebasejs/12.14.0/firebase-functions.js';
 
 const firebaseConfig={
@@ -6284,6 +6284,10 @@ window._fbSetDocCol=(col,id,data)=>setDoc(doc(db,col,String(id)),data);
 // Granda Mob (2026-11-05): leitura em tempo real e exclusão de uma coleção qualquer (gmobOrcamentos, gmobPedidos)
 window._fbWatchCol=(col,cb,errCb)=>onSnapshot(collection(db,col),s=>cb(s.docs.map(d=>d.data())),errCb||(e=>console.warn(col+' watch',e)));
 window._fbDelDocCol=(col,id)=>deleteDoc(doc(db,col,String(id)));
+// IA (2026-12-11): leituras guardadas pelo hash do arquivo (iaCache) e gasto com a API por mês (iaUso/AAAA-MM)
+window._fbIaCacheGet=(id)=>getDoc(doc(db,'iaCache',String(id))).then(s=>s.exists()?s.data():null);
+window._fbIaUsoAdd=(mes,reg)=>setDoc(doc(db,'iaUso',String(mes)),{regs:arrayUnion(reg)},{merge:true});
+window._fbIaUsoGet=(mes)=>getDoc(doc(db,'iaUso',String(mes))).then(s=>s.exists()?s.data():{});
 // Ficha técnica do produto (2026-10-16): especificação, projeto de instalação, versões de arquivos
 // e histórico de alterações ficam em produtosFicha/{produtoId}, fora do cfg (limite de 1 MB).
 window._fbPesosMpGet=()=>getDoc(doc(db,'sistema','pesosMp')).then(s=>s.exists()?s.data():{});
@@ -74768,14 +74772,16 @@ async function _orc2IaPaginas(buf,lim){
       const rel=u.trim().length<40?3:q(/FACHADA|ELEVACAO/g,3)+q(/LETREIRO|LETRA CAIXA|LOGO|TOTEM|TESTEIRA/g,3)+q(/COMUNICACAO VISUAL|SINALIZACAO/g,2)+q(/DETALHE|VISTA/g,1)+(q(/\b\d{1,2}[.,]\d{2}\b/g,8)>=8?2:0);
       relev.set(n,rel);inf.push({n,rel,tl:Math.max(W,H)>1300?Math.ceil(W/((lim&&lim.tile)||1100))*Math.ceil(H/((lim&&lim.tile)||1100)):0});}
     quota=new Map();let sobra=maxImg;inf.sort((a,b)=>b.rel-a.rel||a.n-b.n);
-    inf.forEach(p=>{quota.set(p.n,sobra>0?1:0);if(sobra>0)sobra--;});
+    // (2026-12-11) lim.pularSemRel: prancha sem nenhum sinal de comunicação visual (nota 0) vai só com o texto — se alguma outra tiver sinal
+    const algumaRel=inf.some(p=>p.rel>0),semImg=p=>lim.pularSemRel&&algumaRel&&p.rel<=0;
+    inf.forEach(p=>{const ok=sobra>0&&!semImg(p);quota.set(p.n,ok?1:0);if(ok)sobra--;});
     inf.forEach(p=>{if(p.tl&&quota.get(p.n)&&sobra>=p.tl){quota.set(p.n,2);sobra-=p.tl;}});
   }
   for(let n=1;n<=nPag;n++){
     if(lim&&lim.cancelado&&lim.cancelado())throw new Error('leitura cancelada');
     prog(rotArq+'Preparando página '+n+' de '+nPag+(pdf.numPages>nPag?' (o PDF tem '+pdf.numPages+'; leio as '+nPag+' primeiras)':'')+'… '+Math.round((Date.now()-t0)/1000)+'s');
     const pg=await pdf.getPage(n);const vp1=pg.getViewport({scale:1});
-    let texto='';try{const tc=await pg.getTextContent();texto=tc.items.map(i=>i.str).join(' ').replace(/\s+/g,' ').trim().slice(0,6000);}catch(e){}
+    let texto='',_its=[];try{const tc=await pg.getTextContent();texto=tc.items.map(i=>i.str).join(' ').replace(/\s+/g,' ').trim().slice(0,6000);if(lim&&lim.tirarCarimbo)_its=tc.items.map(i=>String(i.str||'').replace(/\s+/g,' ').trim()).filter(Boolean);}catch(e){}
     const W=vp1.width,H=vp1.height,grande=Math.max(W,H)>1300&&!(lim&&lim.partesSoSemTexto&&texto.length>=300);
     const tile=(lim&&lim.tile)||1100;const cols=grande?Math.ceil(W/tile):1,lins=grande?Math.ceil(H/tile):1;
     const imgs=[];
@@ -74829,8 +74835,20 @@ async function _orc2IaPaginas(buf,lim){
         else await desenhar(p);
       }
     }else if(pedacos.length)await desenhar(pedacos[0]);
-    paginas.push({n,texto,imgs,rel:relev.get(n)||0});
+    paginas.push({n,texto,imgs,rel:relev.get(n)||0,_its});
   }
+  // (2026-12-11) carimbo/legenda que se repete em quase todas as pranchas vai só UMA vez (na 1ª página); nas outras sai do texto.
+  // Números soltos (cotas) nunca saem.
+  if(lim&&lim.tirarCarimbo&&paginas.length>=3){try{
+    const nm=x=>x.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();
+    const ct=new Map();paginas.forEach(p=>new Set(p._its.map(nm)).forEach(x=>ct.set(x,(ct.get(x)||0)+1)));
+    const min=Math.max(3,Math.ceil(paginas.length*0.6)),rep=new Set([...ct].filter(([x,c])=>c>=min&&x.length>=3&&!/^[\d.,\s×xX\/-]+$/.test(x)).map(([x])=>x));
+    const tam=[...rep].reduce((t,x)=>t+x.length,0);
+    if(tam>=80)paginas.forEach((p,i)=>{if(i===0||!p._its.length)return;
+      const t=p._its.filter(x=>!rep.has(nm(x))).join(' ').replace(/\s+/g,' ').trim().slice(0,6000);
+      p.texto=(t||'(sem outro texto)')+' [carimbo/legenda igual ao da página '+paginas[0].n+' — omitido]';});
+  }catch(e){console.warn('IA carimbo',e);}}
+  paginas.forEach(p=>{delete p._its;});
   return{paginas,total:pdf.numPages,lidas:nPag,nImg};
 }
 const ORC2_IA_SCHEMA={type:'object',additionalProperties:false,required:['cliente','cidade','uf','resumo','itens'],properties:{
@@ -76513,7 +76531,7 @@ function _orc11Opcoes(){
   const out=[];
   _orc2CatalogoLista().forEach(v=>{const d=_orc11VarDims(v);out.push({ref:'cat:'+v.id,tipo:'catalogo',id:String(v.id),ic:'📚',cod:v.codigo||'',nome:_orc11VarLabel(v),cad:String(v.categoria||'').toUpperCase(),dim:d,preco:Number(v.precoFinal)||0,tab:v.modoPreco==='tabela',
     txt:_orc11Norm([v.categoria,v.tipoProduto,v.nome,v.variacao,v.codigo,v.medida].join(' '))});});
-  try{_orc8Receitas().forEach(r=>out.push({ref:'cfg:'+r.id,tipo:'config',id:r.id,ic:r.categoria==='placa'?'🪧':'🧮',cod:'',nome:r.nome,cad:r.categoria==='placa'?'PLACA (CÁLCULO)':'PRODUTO CONFIGURADO (CÁLCULO)',dim:null,preco:0,
+  try{_orc8Receitas().filter(r=>{try{return _orcGrupoRc(r)!=='cavalete';}catch(e){return true;}}).forEach(r=>out.push({ref:'cfg:'+r.id,tipo:'config',id:r.id,ic:r.categoria==='placa'?'🪧':'🧮',cod:'',nome:r.nome,cad:r.categoria==='placa'?'PLACA (CÁLCULO)':'PRODUTO CONFIGURADO (CÁLCULO)',dim:null,preco:0,
     txt:_orc11Norm(r.nome+' '+(r.descricao||'')+(r.categoria==='placa'?' PLACA':''))}));}catch(e){}
   out.push({ref:'fachada',tipo:'fachada',id:'',ic:'🏢',cod:'',nome:'Fachada / testeira em ACM (cálculo)',cad:'CÁLCULO',txt:'FACHADA TESTEIRA ACM PAINEL REVESTIMENTO'});
   out.push({ref:'letra',tipo:'letra',id:'',ic:'🔠',cod:'',nome:'Letra caixa (cálculo)',cad:'CÁLCULO',txt:'LETRA CAIXA LETREIRO LETRAS VOLUME HALO ACRILICO PVC'});
@@ -76545,7 +76563,7 @@ function _orc11CatalogoPrompt(){
   return Object.keys(g).sort().map(c=>'## CADERNO '+c+'\n'+g[c].sort((a,b)=>String(a.codigo||'').localeCompare(String(b.codigo||''),'pt-BR',{numeric:true}))
     .map(v=>{const d=_orc11VarDims(v);return v.id+' | '+(v.codigo||'-')+' | '+_orc11VarLabel(v)+(d.txt?' | '+d.txt:'');}).join('\n')).join('\n\n');
 }
-function _orc11ConfigPrompt(){try{return _orc8Receitas().map(r=>r.id+' | '+(r.categoria==='placa'?'PLACA':'CONFIGURADO')+' | '+r.nome+(r.descricao?' — '+r.descricao:'')).join('\n');}catch(e){return'';}}
+function _orc11ConfigPrompt(){try{return _orc8Receitas().filter(r=>{try{return _orcGrupoRc(r)!=='cavalete';}catch(e){return true;}}).map(r=>r.id+' | '+(r.categoria==='placa'?'PLACA':'CONFIGURADO')+' | '+r.nome+(r.descricao?' — '+r.descricao:'')).join('\n');}catch(e){return'';}}
 function _orc11VinculosPrompt(){
   const vs=_orc11Vinculos().filter(v=>v.ref!=='manual').reverse(),vis=new Set(),l=[];
   vs.forEach(v=>{const k=_orc11Norm(v.desc)+'|'+v.ref;if(vis.has(k)||l.length>=50)return;vis.add(k);const o=_orc11Opcao(v.ref);if(!o)return;
@@ -76962,7 +76980,7 @@ function _orc2RenderLista(c){
       const sub=[[p.cidade,p.uf].filter(Boolean).join('/'),p.job].filter(Boolean).join(' · ');
       const stTx=st==='pedido'?'🧾 Pedido '+_orcxEsc(x.pedidoGerado.os):st==='aberto'&&x.validadeAte?'Vale até '+_orc8Fd(x.validadeAte):S[0];
       return`<tr onclick="orc2Abrir('${x._fonte}','${x.id}')"><td class="c-nr">${x.numero?_orcxEsc(x.numero):'—'}</td>
-        <td class="c-cl"><div class="cl">${_orcxEsc(p.empresa||'Sem cliente')}</div>${sub||ex?`<div class="sb">${_orcxEsc(sub)}${ex}</div>`:''}</td>
+        <td class="c-cl"><div class="cl">${(()=>{const nm=String(p.empresa||'').trim()||String((x.crm&&((typeof _orc5Card==='function'&&_orc5Card(x.crm.id)||{}).nome||x.crm.nome))||'').trim();return nm?_orcxEsc(nm):'<span style="color:#dc2626">⚠️ Cliente não informado — abra e preencha</span>';})()}</div>${sub||ex?`<div class="sb">${_orcxEsc(sub)}${ex}</div>`:''}</td>
         <td class="c-tp"><span title="${_orcxEsc(t.l)}">${t.ic} ${TPC[x.tipo]||t.l}</span></td>
         <td><span class="orc2-st" style="background:${S[1]};color:${S[2]}">${stTx}</span></td>
         <td class="c-dt">${_orcxEsc(x.dataDisplay||'')}${x.por?`<div class="sb">${_orcxEsc(x.por)}</div>`:''}</td>
@@ -77041,6 +77059,7 @@ function _orc2RenderEditor(c){
   const campos=Object.assign({},d.operacionais.campos||{});
   const pj=d.projeto||{};Object.assign(campos,{'orcx-empresa':pj.empresa||'','orcx-solicitante':pj.solicitante||'','orcx-cidade':pj.cidade||'','orcx-uf':pj.uf||'','orcx-job':pj.job||'','orcx-pedido':pj.pedido||''});
   _orcxRestaurar(campos);
+  try{setTimeout(_orcCidadeVal,0);}catch(e){}
   _orc2SincronizarValorPedido();orcxCalcular();
   // (2026-10-02, a pedido do usuário: "ao puxar um orçamento da fila já pegar os km sozinho pela
   // cidade/UF, sem precisar clicar em Recalcular — senão esquece e dá problema"). Sempre que o
@@ -77064,6 +77083,7 @@ function _orc2HtmlProjeto(){
     ${_orcxCampo('Job / descrição',_orcxInp('orcx-job','Opcional'))}
     ${_orcxCampo('Nº do pedido',_orcxInp('orcx-pedido','Opcional'))}
   </div>
+  <div id="orcx-cid-val" style="margin-top:10px;font-size:.78rem;min-height:1em"></div>
   <div class="orcx-hint" style="margin-top:12px">Esses dados valem pro orçamento todo: aparecem no PDF e a cidade/UF calcula a distância dos operacionais sozinha.</div></div>${_orc8HtmlCapa()}`;
 }
 function orc2SetAba(a){_orc2PuxarOperacionais();orc2.aba=a;['projeto','produtos','operacionais','resumo'].forEach(x=>{const el=document.getElementById('orc2-aba-'+x);if(el)el.style.display=x===a?'':'none';});document.querySelectorAll('#sec-cat-ORCAMENTOS > .dash-tabs .dash-tab').forEach(b=>b.classList.toggle('active',(b.getAttribute('onclick')||'').indexOf("'"+a+"'")>=0));if(a==='resumo')_orc2RenderResumo();_orc2GuardarRascunho();}
@@ -77280,8 +77300,23 @@ function _orc2WatchLista(){
   window._fbOrcWatch(ORC2_DOC,itens=>{orc2.salvos=itens||{};if(currentSection==='cat:ORCAMENTOS'&&orc2.view==='lista')orc2Render();try{_orc10RefreshCardBloco();}catch(e){}});
   window._fbOrcWatch(ORCX_DOC,itens=>{orcxEstado.salvos=itens||{};if(currentSection==='cat:ORCAMENTOS'&&orc2.view==='lista')orc2Render();});
 }
+// (2026-12-11, Clabonde: "não permitir negociações 'Sem cliente' — tem que ter nome certo") orçamento sem cliente não
+// é gravado (nem pelo salvamento automático). Se estiver ligado a um card do CRM, o nome vem do card.
+function _orc2NomeDoCard(d){
+  d=d||orc2.doc;if(!d)return;d.projeto=d.projeto||{};
+  if(String(d.projeto.empresa||'').trim())return;
+  let e=null;try{e=d.crm&&d.crm.id&&_orc5Card(d.crm.id);}catch(x){}
+  const nm=String((e&&e.nome)||(d.crm&&d.crm.nome)||'').trim();if(!nm)return;
+  d.projeto.empresa=nm;const el=document.getElementById('orcx-empresa');if(el&&!String(el.value||'').trim())el.value=nm;
+  if(d.operacionais&&d.operacionais.campos)d.operacionais.campos['orcx-empresa']=nm;
+}
 async function orc2Salvar(){
   const d=orc2.doc;if(!d)return;_orc2PuxarOperacionais();
+  _orc2NomeDoCard(d);
+  if(!String((d.projeto&&d.projeto.empresa)||'').trim()){
+    if(!window._orcAutoEmCurso){toast('Informe o Cliente (aba Projeto) — orçamento sem cliente não é salvo','terr');
+      try{orc2SetAba('projeto');setTimeout(()=>{const el=document.getElementById('orcx-empresa');if(el){el.style.borderColor='#dc2626';el.focus();}},60);}catch(e){}}
+    return;}
   // (2026-11-24, Clabonde) cidade/UF errada NÃO impede mais de salvar — todo orçamento mexido salva sozinho. O aviso
   // fica no Projeto e no status da barra; quem barra cidade errada é a criação do pedido (e o cálculo de distância/frete).
   {const _v=_munValidar(_orcxVal('orcx-cidade'),_orcxVal('orcx-uf'));if(_v.ok===false){const _st=document.getElementById('orcx-dist-status');if(_st)_st.innerHTML=_munErroHtml(_v.msg);}}
@@ -77310,6 +77345,7 @@ function orc2Abrir(fonte,id){
   let d=null;
   if(fonte==='legado'){const x=orcxEstado.salvos[id];if(!x)return;d=_orc2DocDeLegado(x);}
   else{const x=orc2.salvos[id];if(!x)return;d=JSON.parse(JSON.stringify(x));d.produtos=d.produtos||[];d.operacionais=Object.assign({campos:null,resultado:null,instConta:'SIM',freteConta:'SIM',vpAuto:true},d.operacionais||{});}
+  try{_orc2NomeDoCard(d);}catch(e){}
   orc2.doc=d;orc2.aba=d.tipo==='operacionais'?'operacionais':(d.produtos.length?'produtos':'projeto');orc2.letra=null;orc2.letraEditId=null;orc2.fach=null;orc2.fachEditId=null;orc2.prodTipo='letra';orc2.ia=null;orc2.man=null;orcxEstado.ultimaCidadeUF='';orc2.view='editor';orc2Render();
 }
 // (2026-12-01, Clabonde: "aqui ter botão de duplicar o orçamento") a cópia vira um orçamento NOVO: número novo, sem
@@ -77601,7 +77637,11 @@ function _orc2CobrarProjeto(acao){
   const d=orc2.doc;if(!d)return false;try{_orc2PuxarOperacionais();}catch(e){}
   const pj=d.projeto||{};
   const falta=ORC2_PROJ_OBRIG.filter(([id,k])=>{const el=document.getElementById(id);const v=el?el.value:pj[k];return!String(v||'').trim();});
-  if(!falta.length)return true;
+  if(!falta.length){
+    // (2026-12-11, Clabonde) cidade tem que existir no IBGE e estar no estado certo
+    let v={ok:null};try{v=_munValidar(pj.cidade,pj.uf);}catch(e){}
+    if(v.ok===false){toast('Cidade/UF não confere — '+v.msg+' (aba Projeto) — corrija antes de '+acao,'terr');try{orc2SetAba('projeto');}catch(e){}setTimeout(()=>{try{_orcCidadeVal();}catch(e){}},80);return false;}
+    return true;}
   try{orc2SetAba('projeto');}catch(e){}
   setTimeout(()=>{falta.forEach(([id])=>{const el=document.getElementById(id);if(!el)return;el.style.borderColor='#dc2626';el.style.boxShadow='0 0 0 2px rgba(220,38,38,.15)';
     const limpa=()=>{if(String(el.value||'').trim()){el.style.borderColor='';el.style.boxShadow='';}};el.addEventListener('input',limpa);el.addEventListener('change',limpa);});
@@ -77609,6 +77649,40 @@ function _orc2CobrarProjeto(acao){
   toast('Preencha '+falta.map(x=>x[2]).join(', ').replace(/, ([^,]*)$/,' e $1')+' (aba Projeto) antes de '+acao,'terr');
   return false;
 }
+// ── Validação ao vivo de Cidade/UF no orçamento (2026-12-11, Clabonde: "tem como validar o nome da cidade pra saber se
+// existe e confirmar se o estado está certo?") — base IBGE (_munValidar/_munIdx). Mostra ✅ ou ⛔ embaixo dos campos, com
+// correção em 1 clique: trocar o estado (quando a cidade existe em outra UF) ou "você quis dizer…" (nomes parecidos).
+function _orcCidadeSug(cidade,uf){
+  let m;try{m=_munIdx();}catch(e){return[];}
+  const n=_munKey(cidade),u=String(uf||'').toUpperCase(),pre=u+':';if(!n)return[];
+  const lev=(a,b)=>{const r=[];for(let j=0;j<=b.length;j++)r[j]=j;for(let i=1;i<=a.length;i++){let p=r[0];r[0]=i;for(let j=1;j<=b.length;j++){const t=r[j];r[j]=Math.min(r[j]+1,r[j-1]+1,p+(a[i-1]===b[j-1]?0:1));p=t;}}return r[b.length];};
+  const cs=Object.keys(m.idx).filter(k=>k.startsWith(pre)).map(k=>k.slice(3));
+  const lim=Math.max(2,Math.floor(n.length/4));
+  let L=cs.map(c=>({c,d:c.startsWith(n)?0.5:lev(n,c)})).filter(x=>x.d<=lim).sort((a,b)=>a.d-b.d||a.c.length-b.c.length);
+  return[...new Set(L.map(x=>x.c))].slice(0,3);
+}
+function _orcCidadeVal(){
+  const box=document.getElementById('orcx-cid-val');if(!box)return;
+  const c=String((document.getElementById('orcx-cidade')||{}).value||'').trim(),u=String((document.getElementById('orcx-uf')||{}).value||'').trim();
+  if(!c||!u){box.innerHTML='';return;}
+  let v={ok:null};try{v=_munValidar(c,u);}catch(e){}
+  const E=s=>_orcxEsc(s),bt=(txt,cid,uf)=>`<button type="button" onclick="orcCidadeUsar('${E(cid).replace(/'/g,"\\'")}','${uf}')" style="margin:4px 6px 0 0;border:1.5px solid #2563eb;background:#eff6ff;color:#1d4ed8;border-radius:999px;padding:4px 12px;font-size:.74rem;font-weight:800;cursor:pointer;font-family:inherit">${txt}</button>`;
+  if(v.ok===true){box.innerHTML=`<span style="color:#15803d;font-weight:700">✅ ${E(c.toUpperCase())}/${E(u)} — cidade confirmada (IBGE)</span>`;return;}
+  if(v.ok!==false){box.innerHTML='';return;}
+  let extra='';
+  if(v.tipo==='uf'){const m=/existe em ([A-Z, ]+)\./.exec(v.msg||'');const ufs=m?m[1].split(',').map(x=>x.trim()).filter(Boolean):[];extra=ufs.map(x=>bt('Trocar o estado para '+x,c,x)).join('');}
+  else{const sg=_orcCidadeSug(c,u);if(sg.length)extra='<div style="margin-top:2px;color:#475569;font-weight:600">Você quis dizer?</div>'+sg.map(x=>bt(x+'/'+u,x,u)).join('');}
+  box.innerHTML=`<div style="background:#fef2f2;border:1.5px solid #fca5a5;border-radius:10px;padding:8px 12px">${_munErroHtml(v.msg)}${extra?'<div>'+extra+'</div>':''}</div>`;
+}
+window._orcCidadeVal=_orcCidadeVal;
+window.orcCidadeUsar=function(cid,uf){
+  const ci=document.getElementById('orcx-cidade'),ui=document.getElementById('orcx-uf');
+  if(ci){ci.value=cid;ci.style.borderColor='';}if(ui){ui.value=uf;ui.style.borderColor='';}
+  try{orcxAoMudar();}catch(e){}try{orcxAgendarDistancia();}catch(e){}
+  _orcCidadeVal();toast('Cidade corrigida: '+cid+'/'+uf,'tok');
+};
+{let _tmCid=null;const h=ev=>{const id=ev.target&&ev.target.id;if(id!=='orcx-cidade'&&id!=='orcx-uf')return;clearTimeout(_tmCid);_tmCid=setTimeout(_orcCidadeVal,ev.type==='change'?0:450);};
+  document.addEventListener('input',h);document.addEventListener('change',h);}
 async function orc2Pdf(){
   const d=orc2.doc;if(!d)return;_orc2PuxarOperacionais();const t=orc2Totais();
   if(!(t.total>0)){toast('Monte o orçamento antes de gerar o PDF','terr');return;}
@@ -92972,7 +93046,7 @@ const ORC_GRUPOS=[
   {k:'letra',ic:'🔠',l:'Letra caixa',eng:'letra'},
   {k:'fachada',ic:'🏢',l:'Fachada e testeira',eng:'fachada'},
   {k:'placa',ic:'🪧',l:'Placa'},
-  {k:'cavalete',ic:'🏗️',l:'Cavalete'},
+  // {k:'cavalete'} — retirado em 2026-12-11 (Clabonde: "retire esse item da orçamentação, ele não vai mais existir"). Itens antigos continuam calculando.
   {k:'totem',ic:'🗼',l:'Totem'},
   {k:'neon',ic:'💡',l:'Neon LED'},
   {k:'revestimento',ic:'🧱',l:'Revestimento em ACM'},
@@ -93095,7 +93169,7 @@ function E2(s){return _orcxEsc(s);}
     return p.tipo==='config'&&recGrupo(p)===k;
   };
   // categorias oferecidas ao vendedor (na ordem do orçamento) + caderno + outro
-  const NOVOS=[['letra','🔠','Letra caixa'],['fachada','🏢','Fachada e testeira'],['placa','🪧','Placa'],['cavalete','🏗️','Cavalete'],['totem','🗼','Totem'],['neon','💡','Neon LED'],['revestimento','🧱','Revestimento em ACM']];
+  const NOVOS=[['letra','🔠','Letra caixa'],['fachada','🏢','Fachada e testeira'],['placa','🪧','Placa'],['totem','🗼','Totem'],['neon','💡','Neon LED'],['revestimento','🧱','Revestimento em ACM']];
   NOVOS.forEach(([k,ic,l])=>{let d=CRM_ORC_CHECKLIST.find(x=>x.key===k);if(!d){d={key:k};CRM_ORC_CHECKLIST.push(d);}Object.assign(d,{ic,l,match:matchGrupo(k),novo:true});});
   let cad=CRM_ORC_CHECKLIST.find(x=>x.key==='caderno');if(!cad){cad={key:'caderno'};CRM_ORC_CHECKLIST.push(cad);}
   Object.assign(cad,{ic:'📒',l:'Produto pronto de caderno',novo:true,match:(p,it)=>p.tipo==='catalogo'&&(!it||!it.prodId||String(p.produtoId)===String(it.prodId))});
@@ -94431,7 +94505,7 @@ VÁRIOS ARQUIVOS
       if(restPag<=0||(restImg<=0&&!soTexto(f))){cortados.push(f.name);continue;}
       // reserva 1 imagem pra cada próximo arquivo que vai com imagem
       const reservar=files.slice(k+1).reduce((t,x,j)=>t+(soTexto(x)?0:nPags[k+1+j]),0),cabe=restImg-reservar;
-      const lim={img:soTexto(f)?0:Math.max(1,cabe>=nPags[k]?cabe:Math.floor(restImg*nPags[k]/(nPags[k]+reservar))),pag:restPag,rot,todas:!soTexto(f)};
+      const lim={img:soTexto(f)?0:Math.max(1,cabe>=nPags[k]?cabe:Math.floor(restImg*nPags[k]/(nPags[k]+reservar))),pag:restPag,rot,todas:!soTexto(f),pularSemRel:true,tirarCarimbo:true};
       let pg;
       if(_orc2IaEhImagem(f)){_orc2IaProgresso((rot?rot+' — ':'')+'Preparando imagem…');pg=await _orc2IaImagemArq(f,lim.img);}
       else pg=await _orc2IaPaginas(await f.arrayBuffer(),lim);
@@ -94440,7 +94514,7 @@ VÁRIOS ARQUIVOS
       pg.paginas.forEach(p=>{
         if(plImgs.indexOf(f)<0)pgsIa.push({arq:k+1,pag:_orc2IaEhImagem(f)?0:p.n,rel:_orc2IaEhImagem(f)?3:p.rel||0});
         const pre=varios?'Arquivo '+(k+1)+', ':'';
-        if(!_orc2IaEhImagem(f))content.push({type:'text',text:`=== ${pre}PÁGINA ${p.n} de ${pg.total} — texto extraído: ${p.texto||'(sem texto)'}`});
+        if(!_orc2IaEhImagem(f))content.push({type:'text',text:`=== ${pre}PÁGINA ${p.n} de ${pg.total} — texto extraído: ${p.texto||'(sem texto)'}${!p.imgs.length&&!soTexto(f)?' [esta prancha foi só com o texto, sem imagem]':''}`});
         p.imgs.forEach(im=>{const ehI=_orc2IaEhImagem(f);imgsIa.push({data:im.data,arq:k+1,pag:ehI?0:p.n,rot:(varios?f.name+' · ':'')+(ehI?'Imagem':'Página '+p.n)+(im.rot?' — '+im.rot:'')});content.push({type:'text',text:`[IMG ${imgsIa.length}] ${pre}${_orc2IaEhImagem(f)?'Imagem':'Página '+p.n}${im.rot?' — '+im.rot:''}:`});content.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:im.data}});});
       });
       if(pg.total>pg.lidas)content.push({type:'text',text:`(O arquivo ${f.name} tem ${pg.total} páginas; só as ${pg.lidas} primeiras foram enviadas.)`});
@@ -94469,6 +94543,19 @@ VÁRIOS ARQUIVOS
     toast((planilhas.length?'Planilha e projeto lidos: ':'Projeto lido: ')+itens.length+' itens pra conferir'+(cortados.length?' (alguns arquivos ficaram de fora pelo limite)':''),'tok');
   }catch(e){console.error('orc2 IA',e);orc2.ia={status:'erro',arquivo:rotulo,erro:e.message||String(e),itens:[]};_orc2ReRenderProdutos();toast('Não consegui ler o projeto: '+(e.message||e),'terr');}
 };
+
+// (2026-12-11, Clabonde: "não deixar ler a mesma coisa mais de uma vez") — o mesmo projeto (mesmos arquivos, mesmo cliente,
+// mesma lista do vendedor) já lido antes é reaproveitado, sem custo de IA. "Ler de novo mesmo assim" força nova leitura.
+{const _o=orc2IaLerArquivo;orc2IaLerArquivo=async function(inp){
+  const fs=[...((inp&&inp.files)||[])];
+  if(!fs.length||!orc2.doc||typeof window._iaxChaveLeitura!=='function')return _o.apply(this,arguments);
+  const forcar=!!orc2._iaForcar;orc2._iaForcar=false;window._iaxUltArq=fs;window._iaxCacheUsado=null;
+  let chave='';try{chave=await window._iaxChaveLeitura(fs);}catch(e){console.warn('IA: chave da leitura',e);}
+  window._iaxGancho=chave?window._iaxGanchoLeitura(chave,forcar,fs):null;
+  try{return await _o.call(this,{files:fs});}
+  finally{window._iaxGancho=null;
+    try{if(orc2.ia&&orc2.ia.status==='ok'&&window._iaxCacheUsado){orc2.ia.cacheDe=window._iaxCacheUsado;_orc2ReRenderProdutos();}}catch(e){}}
+};}
 
 // ── normalização ──────────────────────────────────────────────────────────────────────────────────
 {const _n=_orc2IaNormItem;_orc2IaNormItem=function(raw){const r=_n(raw);raw=raw||{};
@@ -101774,6 +101861,8 @@ const ORC_CONDS_PAG=['50% ENTRADA + 1 PARCELA 30 DIAS','50% ENTRADA + 2 PARCELAS
   const sem=d=>JSON.stringify(Object.assign({},d,{atualizadoEm:0,atualizadoPor:0,totalCliente:0,totalCusto:0,dataSalvo:0}));
   function status(cls,txt){const s=document.getElementById('orc2-barra-st');if(s){s.className='st '+cls;s.textContent=txt;}}
   function motivo(d){
+    try{_orc2NomeDoCard(d);}catch(e){}
+    if(!String((d.projeto&&d.projeto.empresa)||'').trim())return'Rascunho — informe o Cliente (aba Projeto) pra salvar';
     if(!(d.produtos.length||(d.operacionais&&d.operacionais.resultado&&(d.operacionais.resultado.itens||[]).length)))return'Rascunho — salva sozinho quando tiver produto ou operacional';
     if(!window._fbOrcSalvar)return'Sem conexão — tentando de novo';return'';}
   async function autoSalvar(){
@@ -105876,7 +105965,7 @@ function _gcConfirmaPerigo(mensagem,titulo){
     }catch(e){return'';}
   }
   function modelos(){
-    try{return _orc8Receitas().map(r=>{let gr='outros';try{gr=_orcGrupoRc(r);}catch(e){}return r.id+' | '+gr.toUpperCase()+' | '+r.nome+(r.descricao?' — '+r.descricao:'');}).join('\n');}catch(e){return'';}
+    try{return _orc8Receitas().filter(r=>{try{return _orcGrupoRc(r)!=='cavalete';}catch(e){return true;}}).map(r=>{let gr='outros';try{gr=_orcGrupoRc(r);}catch(e){}return r.id+' | '+gr.toUpperCase()+' | '+r.nome+(r.descricao?' — '+r.descricao:'');}).join('\n');}catch(e){return'';}
   }
   function prompt(e){
     const cli=cadCliente(e);const nome=String((e&&e.nome)||'');const cid=[e&&e.sedeCidade,e&&e.sedeUf].filter(Boolean).join('/');
@@ -105894,7 +105983,7 @@ REGRAS DE LEITURA
 
 COMO LIGAR AO PRODUTO (nesta ordem)
 1) "caderno": o item é um produto cadastrado num CADERNO abaixo. Procure PRIMEIRO no caderno do cliente${cli?` (${cli})`:' (identifique pelo nome do cliente, carimbo ou logo)'}, depois no GRANDA, depois nos outros. Escolha a VARIAÇÃO de medida mais próxima. produto_id = id exato (1ª coluna).
-2) "config": placa, cavalete, totem, neon ou outro produto que a Granda calcula por largura × altura (lista MODELOS DE CÁLCULO). config_id = id exato.
+2) "config": placa, totem, neon ou outro produto que a Granda calcula por largura × altura (lista MODELOS DE CÁLCULO). config_id = id exato.
 3) "letra": letra caixa / letreiro em volume que não está em caderno. modelo_letra: "galv" (sem iluminação), "halo" (LED atrás), "acril" (frente em acrílico iluminada por dentro), "pvc10"/"pvc20" (PVC recortado). largura_m/altura_m do conjunto; profundidade_m = profundidade da caixa (0 se o projeto não disser).
 4) "fachada": testeira/fachada/painel em ACM com estrutura metálica que não está em caderno. profundidade_m = 0 se não tiver.
 5) "outro": só quando nada acima serve (reforma, adesivo solto, item especial). Descreva bem em descricao.
@@ -110470,6 +110559,8 @@ REGRAS
 - Números em metros com vírgula (2,71), centímetros (271) ou milímetros (2710): confira pelo tamanho do desenho e responda em METROS.
 - "números" de cada parte vem do próprio PDF, com a posição (% da esquerda, % do topo); "em pé" = texto girado, normalmente cota vertical. Use para confirmar o que vê.
 - Não use cota de parede, porta, piso, vidro ou terreno como se fosse da peça.
+- Painel modular: confira total ÷ módulo padrão (ex.: 0,90). Se não der número inteiro, procure no desenho a coluna/linha de módulos ESPECIAIS e meça a largura/altura deles (sobra = total − nº inteiro × módulo); diga a conta em "resumo".
+- Revestimento lateral em ACM (faixa estreita que completa a fachada, ex.: 0,20 m): largura = a da faixa; altura = a do painel/fachada ao lado dela.
 - NUNCA use tamanho padrão de catálogo nem de memória: só o que está nesta página.
 - achou=true só se o desenho DESTE item está nesta página. Peça parecida de outra fachada ou com outro texto não vale.
 - imagem: número N da [IMG N] ampliada em que a peça e a medida aparecem melhor; 0 se não aparece.
@@ -110541,13 +110632,13 @@ ${l}`;
     ia.pgs=(ia.pgs&&ia.pgs.length?ia.pgs:ia.imgs.map(g=>({arq:g.arq,pag:g.pag,rel:0}))).filter((p,i,a)=>files[p.arq-1]&&a.findIndex(x=>k(x)===k(p))===i);
     const daPag=ia.itens.map(it=>paginasDoItem(ia,it)),semMed=()=>ia.itens.filter((it,i)=>{if(!falta(it))return false;const m=juntar(resp.get(i)||[]);return!((N(it.largura)>0||m&&m.L)&&(N(it.altura)>0||m&&m.A));}).length;
     let fila=[],feitas=0,total=0;
-    async function rodada(pags){
+    async function rodada(pags,amplo){
       total+=pags.length;const voando=new Set();
       for(const p of pags){
         if(!viva())break;lidas.add(k(p));const f=files[p.arq-1],nomePg=(files.length>1?f.name+' · ':'')+(p.pag?'Página '+p.pag:'Imagem');
         ban(ia,'🔎 Medindo as peças nos desenhos com zoom ('+(feitas+1)+' de '+total+')… já dá para ir conferindo.');
         let ps;try{ps=await partes(f,p.pag,abertos);}catch(e){console.warn('cotas: '+nomePg,e);ruins.push(nomePg);feitas++;continue;}
-        const its=ia.itens.map((it,i)=>i).filter(i=>daPag[i].some(x=>k(x)===k(p))||duvida(ia.itens[i]));if(!its.length){feitas++;continue;}
+        const its=ia.itens.map((it,i)=>i).filter(i=>duvida(ia.itens[i])&&(amplo||!daPag[i].length||daPag[i].some(x=>k(x)===k(p))));if(!its.length){feitas++;continue;}
         const imgs=ps.map(x=>({data:x.data,arq:p.arq,pag:p.pag,rot:nomePg+' — '+x.rot,num:x.num}));
         const t=perguntar(ia,modelo,p,imgs,its).then(rs=>rs.forEach(r=>{const i=(parseInt(r.n)||0)-1;if(its.indexOf(i)<0)return;r._dele=daPag[i].some(x=>k(x)===k(p));r._img=imgs[(parseInt(r.imagem)||0)-1]||(r.achou?imgs[0]:null);if(!resp.has(i))resp.set(i,[]);resp.get(i).push(r);}))
           .catch(e=>{console.warn('cotas: '+nomePg,e);ruins.push(nomePg);}).finally(()=>{feitas++;voando.delete(t);});
@@ -110557,9 +110648,9 @@ ${l}`;
     }
     try{
       const pt=new Map();ia.itens.forEach((it,i)=>daPag[i].forEach(p=>{const x=pt.get(k(p))||{arq:p.arq,pag:p.pag,f:0,d:0,n:0};x.n++;if(duvida(it))x.d++;if(falta(it))x.f++;pt.set(k(p),x);}));
-      fila=[...pt.values()].sort((a,b)=>b.f-a.f||b.d-a.d||b.n-a.n).slice(0,MAX_PAG);
+      fila=[...pt.values()].filter(x=>x.f||x.d).sort((a,b)=>b.f-a.f||b.d-a.d||b.n-a.n).slice(0,MAX_PAG); // (2026-12-11) só páginas com item sem medida ou em dúvida
       await rodada(fila);
-      if(viva()&&semMed()){const ex=ia.pgs.filter(p=>!lidas.has(k(p))&&p.rel>=3).sort((a,b)=>b.rel-a.rel).slice(0,MAX_EXTRA);if(ex.length)await rodada(ex);}
+      if(viva()&&semMed()){const ex=ia.pgs.filter(p=>!lidas.has(k(p))&&p.rel>=3).sort((a,b)=>b.rel-a.rel).slice(0,MAX_EXTRA);if(ex.length)await rodada(ex,true);}
       if(!viva())return;
       if(!lidas.size){ban(ia,'');return;}
       ia.itens.forEach((it,i)=>{const m=juntar(resp.get(i)||[]);const r=m?aplicar(ia,it,m):'';if(r)cont[r]++;
@@ -111405,16 +111496,18 @@ ${l}`;
     const P=d.produtos;
     for(let i=0;i<P.length;i++){
       const x=P[i];if(!x||x.estrAuxDe)continue;
-      const pr=prodDe(x);const nE=estrDoItem(itemOJ(pr));if(!nE)continue;
+      const pr=prodDe(x);const esp=!!(pr&&pr.ojModuloEspecialM2);const nE=esp?24:estrDoItem(itemOJ(pr));if(!nE)continue; // (2026-12-11) módulo especial por m² → estrutura por m² com a medida do módulo
       const q=_orc2Qtd1(x);
       let c=P.find(y=>y&&y.estrAuxDe===x.id);
       if(!c){
         const ep=estrProduto(nE);
         if(!ep){if(!_avisado){_avisado=true;try{toast('⚠️ Não achei no caderno OMODA & JAECOO a estrutura metálica auxiliar (item '+nE+') — adicione a estrutura à mão','twar');}catch(e){}}continue;}
-        const l=nE===24?M(pr.largura):'',a=nE===24?M(pr.altura):'';
+        const l=esp?_orc2Num(x.largura):nE===24?M(pr.largura):'',a=esp?_orc2Num(x.altura):nE===24?M(pr.altura):'';
         c=_orc2ItemCatalogo(ep,q,l>0?l:'',a>0?a:'');c.estrAuxDe=x.id;
         P.splice(i+1,0,c);i++;mudou=true;
-      }else if(_orc2Qtd1(c)!==q){c.qtd=q;mudou=true;}
+      }else{if(_orc2Qtd1(c)!==q){c.qtd=q;mudou=true;}
+        if(esp&&(_orc2Num(c.largura)!==_orc2Num(x.largura)||_orc2Num(c.altura)!==_orc2Num(x.altura))){const L=_orc2Num(x.largura),A=_orc2Num(x.altura);
+          c.largura=L>0?L:'';c.altura=A>0?A:'';if(c.porM2){const ar=L>0&&A>0?Math.round(L*A*10000)/10000:0;c.precoUnit=Math.round((Number(c.precoM2)||0)*ar*100)/100;}mudou=true;}}
     }
     return mudou;
   }
@@ -111856,6 +111949,16 @@ ${l}`;
     #oxl-pag .opg-conf{border:none;border-radius:10px;padding:9px 10px;font-size:.78rem;font-weight:800;cursor:pointer;font-family:inherit;background:#16a34a;color:#fff;box-shadow:0 3px 10px rgba(22,163,74,.25)}
     #oxl-pag .opg-conf.sec{background:#fff;color:#1a2b5e;border:1.5px solid #cbd5e1;box-shadow:none}
     #oxl-pag .opg-conf:hover{filter:brightness(1.05)}
+    /* (2026-12-11, Clabonde: "ficou feio e cortado") — a coluna do lado tem 250 px: nada pode sair pra direita */
+    .oxl-side{overflow-x:hidden}
+    #oxl-pag{min-width:0}
+    #oxl-pag .opg-card{box-sizing:border-box;width:100%;min-width:0;padding:12px;gap:9px}
+    #oxl-pag .opg-h{flex-wrap:wrap;row-gap:4px;align-items:flex-start}
+    #oxl-pag .opg-h b{white-space:normal;flex:1 1 auto;min-width:0;font-size:.82rem;line-height:1.3}
+    #oxl-pag .opg-st{flex:0 0 auto}
+    #oxl-pag .opg-res{min-width:0}
+    #oxl-pag .opg-res b{font-size:.78rem;overflow-wrap:anywhere}
+    #oxl-pag .opg-conf{width:100%;box-sizing:border-box;white-space:normal;line-height:1.3;font-size:.76rem}
     #opm-ov{display:none;position:fixed;inset:0;z-index:9600;background:rgba(15,23,42,.55);align-items:flex-start;justify-content:center;padding:4vh 16px;font-family:inherit}
     #opm-ov.ab{display:flex}
     #opm-ov .opm-box{background:#fff;border-radius:16px;width:min(760px,100%);max-height:92vh;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(15,23,42,.3);overflow:hidden}
@@ -113031,6 +113134,351 @@ ${l}`;
       return m;
     }catch(e){console.warn('e-mail de finalização (limite de fotos)',e);return r;}
   };
+})();
+</script>
+<script>
+// ══ IA: GASTAR MENOS E NÃO LER A MESMA COISA DUAS VEZES (2026-12-11, Clabonde: "tornar o sistema inteligente pra identificar
+// gaps e não deixar ler a mesma coisa mais de uma vez") ══
+// • Leitura de projeto: guardada no banco (iaCache) pela impressão digital (SHA-256) dos arquivos + cliente + lista do vendedor.
+//   Mesmo projeto de novo = reaproveita, sem custo. Na conferência aparece "Ler de novo mesmo assim".
+// • 2ª leitura (medidas com zoom): cada pergunta igual a uma já feita é reaproveitada; e só vai nas páginas com item em dúvida.
+// • Antes de uma leitura grande (≥ US$ 1,00 estimado), pergunta se quer seguir.
+// • Toda chamada à API fica registrada em iaUso/AAAA-MM (quem, o quê, tokens, US$ estimado) → painel em ⚙️ IA.
+// • Catálogo enxuto: caderno do cliente e GRANDA completos; os outros cadernos em formato curto (mesmos ids, sem repetir nome).
+(function(){
+  'use strict';
+  const VER='L1',AVISO_USD=1;
+  // US$ por milhão de tokens (tabela da Anthropic): entrada, gravação de cache, leitura de cache, saída
+  const PRECO={'claude-opus-5-5':{i:4,w:5,r:0.2,o:20,nome:'Opus 5.5'},'claude-sonnet-5-5':{i:2,w:2.5,r:0.1,o:10,nome:'Sonnet 5.5'}};
+  const pr=m=>{const k=Object.keys(PRECO).find(x=>String(m||'').indexOf(x)===0);return PRECO[k||'claude-opus-5-5'];};
+  const custo=(m,u)=>{const p=pr(m);u=u||{};return((u.input_tokens||0)*p.i+(u.cache_creation_input_tokens||0)*p.w+(u.cache_read_input_tokens||0)*p.r+(u.output_tokens||0)*p.o)/1e6;};
+  window._iaCusto=custo;
+  const TIPOS=[['medidas','levantando as MEDIDAS','Medidas nos desenhos (2ª leitura)'],['mob','orçamentista da GRANDA MOB','Granda Mob'],
+    ['projeto','Você é orçamentista da GRANDA Comunicação','Leitura de projeto (orçamento)'],['vendedor','ajuda o VENDEDOR da GRANDA','O que orçar (vendedor)'],
+    ['prosp','pesquisador de prospecção','Prospecção'],['comercial','diretor comercial da GRANDA','Análise comercial'],['prazos','analista de prazos','Radar de prazos'],['fp','projetista da OS','Ficha de produção']];
+  const tipoNome=k=>(TIPOS.find(t=>t[0]===k)||[0,0,'Outras'])[2];
+  const tipoDe=b=>{for(const t of TIPOS)if(b.indexOf(t[1])>=0)return t[0];return'outras';};
+  const E=v=>typeof _orcxEsc==='function'?_orcxEsc(v):String(v==null?'':v).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const quem=()=>{try{return(usuarioLogado&&usuarioLogado.nomeExibicao)||'—';}catch(e){return'—';}};
+  const mesDe=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
+  const usd=v=>'US$ '+(Number(v)||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
+  const sha=async x=>hex(await crypto.subtle.digest('SHA-256',typeof x==='string'?new TextEncoder().encode(x):x));
+  const hashArq=new WeakMap();
+  async function hashDe(f){if(hashArq.has(f))return hashArq.get(f);const h=await sha(await f.arrayBuffer());hashArq.set(f,h);return h;}
+  const resp=js=>new Response(JSON.stringify(js),{status:200,headers:{'content-type':'application/json','x-gcore-cache':'1'}});
+  const textoDe=js=>((js&&js.content)||[]).filter(b=>b.type==='text').map(b=>b.text).join('');
+  async function ler(id){
+    if(typeof window._fbIaCacheGet!=='function')return null;
+    try{return await Promise.race([window._fbIaCacheGet(id),new Promise(r=>setTimeout(()=>r(null),8000))]);}catch(e){console.warn('IA cache ler',e);return null;}
+  }
+  function gravar(id,d){try{if(window._fbSetDocCol)window._fbSetDocCol('iaCache',id,d).catch(e=>console.warn('IA cache gravar',e));}catch(e){}}
+  function registrar(x){
+    try{if(typeof window._fbIaUsoAdd!=='function')return;
+      const agora=new Date(),reg={em:agora.toISOString(),por:quem(),tipo:x.tipo,modelo:x.modelo||''};
+      if(x.cache){reg.cache=1;reg.usd=0;reg.evit=+(Number(x.evitado)||0).toFixed(4);}
+      else{const u=x.u||{};reg.i=u.input_tokens||0;reg.o=u.output_tokens||0;reg.cw=u.cache_creation_input_tokens||0;reg.cr=u.cache_read_input_tokens||0;reg.usd=+custo(reg.modelo,u).toFixed(4);}
+      window._fbIaUsoAdd(mesDe(agora),reg).catch(e=>console.warn('IA uso',e));
+    }catch(e){console.warn('IA uso',e);}
+  }
+  // ── estimativa antes de mandar ──────────────────────────────────────────────────────────────────────
+  function estimar(b){
+    let img=0,txt=0;
+    ((b&&b.messages)||[]).forEach(m=>(Array.isArray(m.content)?m.content:[{type:'text',text:String(m.content||'')}]).forEach(x=>{if(x.type==='image')img++;else if(x.type==='text')txt+=String(x.text||'').length;}));
+    const tin=img*2300+Math.ceil(txt/3.2);
+    return{img,tin,usd:custo(b&&b.model,{input_tokens:tin,output_tokens:6000})};
+  }
+  const st=document.createElement('style');st.textContent=`
+  .iax-ov{position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:100000;display:flex;align-items:center;justify-content:center;padding:16px}
+  .iax-md{background:#fff;border-radius:14px;max-width:460px;width:100%;padding:20px 22px;box-shadow:0 24px 60px rgba(15,23,42,.35);font-size:.86rem;color:#1e293b;line-height:1.5}
+  .iax-md h3{margin:0 0 8px;font-size:1rem;color:#0f172a}.iax-md .v{font-size:1.5rem;font-weight:800;color:#b45309;margin:6px 0}
+  .iax-md .b{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
+  .iax-md button{border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:9px 16px;font:700 .8rem inherit;font-family:inherit;cursor:pointer}
+  .iax-md button.ok{background:#1e2a5e;border-color:#1e2a5e;color:#fff}
+  .iax-reuso{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:9px 12px;margin:0 0 10px;font-size:.8rem;color:#065f46}
+  .iax-reuso span{flex:1;min-width:200px}.iax-reuso button{border:1px solid #6ee7b7;background:#fff;color:#065f46;border-radius:8px;padding:6px 12px;font:700 .75rem inherit;font-family:inherit;cursor:pointer;white-space:nowrap}
+  .iag-t{width:100%;border-collapse:collapse;font-size:.8rem;margin-top:6px}.iag-t th{text-align:left;font-size:.7rem;color:#64748b;font-weight:700;border-bottom:1px solid #e2e8f0;padding:6px 8px}
+  .iag-t td{padding:6px 8px;border-bottom:1px solid #f1f5f9}.iag-t td.n,.iag-t th.n{text-align:right;white-space:nowrap}.iag-t tr.tot td{font-weight:800;border-top:2px solid #e2e8f0}
+  .iag-kpis{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 4px}.iag-k{flex:1;min-width:150px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px}
+  .iag-k b{display:block;font-size:1.15rem;color:#0f172a}.iag-k small{font-size:.7rem;color:#64748b}
+  .iag-nav{display:flex;align-items:center;gap:8px}.iag-nav button{border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:4px 10px;cursor:pointer;font-family:inherit}`;
+  document.head.appendChild(st);
+  function perguntarCusto(est,fs){
+    return new Promise(res=>{
+      const ov=document.createElement('div');ov.className='iax-ov';
+      ov.innerHTML=`<div class="iax-md"><h3>💸 Leitura grande</h3>
+        <div>Vou mandar <b>${est.img} ${est.img===1?'imagem':'imagens'}</b> de ${fs.length===1?'1 arquivo':fs.length+' arquivos'} pra IA. A 1ª leitura deve custar cerca de:</div>
+        <div class="v">${usd(est.usd)}</div>
+        <div style="font-size:.76rem;color:#64748b">Estimativa pela tabela de preços da API. Se faltar medida, a conferência com zoom soma mais um pouco.</div>
+        <div class="b"><button type="button" data-r="0">Cancelar</button><button type="button" class="ok" data-r="1">Ler assim mesmo</button></div></div>`;
+      ov.addEventListener('click',e=>{const b=e.target.closest('button[data-r]');if(!b)return;ov.remove();res(b.dataset.r==='1');});
+      document.body.appendChild(ov);
+    });
+  }
+  // ── 1ª leitura: chave e gancho ──────────────────────────────────────────────────────────────────────
+  window._iaxChaveLeitura=async function(fs){
+    const hs=[];for(const f of fs)hs.push(await hashDe(f));
+    // parte do pedido que muda o resultado: cliente, padrão da marca e lista do vendedor (o catálogo e o histórico de vínculos ficam de fora)
+    let p='';try{p=String(_orc2IaPrompt());const vp=String(_orc11VinculosPrompt()||'');const i=vp?p.lastIndexOf(vp):-1;if(i>=0)p=p.slice(i+vp.length);}catch(e){}
+    let cli='',cad='';try{cli=_orc12Cliente();cad=_orc12CadCliente();}catch(e){}
+    const modelo=(orc2.iaCfg&&orc2.iaCfg.modelo)||ORC2_IA_MODELOS[0][0];
+    return sha([VER,modelo,orc2._iaManual?'M':'',cli,cad,hs.join(','),p].join('|'));
+  };
+  window._iaxGanchoLeitura=(chave,forcar,fs)=>async(url,opt,f)=>{
+    const id='p_'+chave;let body=null;try{body=JSON.parse(opt.body);}catch(e){}
+    if(!forcar){const c=await ler(id);
+      if(c&&c.txt){window._iaxCacheUsado={em:c.em||'',por:c.por||'',usd:c.usd||0};registrar({tipo:'projeto',modelo:c.modelo,cache:1,evitado:c.usd});
+        return resp({content:[{type:'text',text:c.txt}],usage:{input_tokens:0,output_tokens:0},stop_reason:c.stop||'end_turn',model:c.modelo||''});}}
+    const est=estimar(body);
+    if(est.usd>=AVISO_USD&&!(await perguntarCusto(est,fs)))throw new Error('leitura cancelada por você (nada foi cobrado)');
+    const r=await f(url,opt);
+    if(r.ok)r.clone().json().then(js=>{const txt=textoDe(js);if(!txt||js.stop_reason==='max_tokens')return;try{JSON.parse(txt);}catch(e){return;}
+      gravar(id,{tipo:'projeto',txt,stop:js.stop_reason||'',em:new Date().toISOString(),por:quem(),arquivo:fs.map(x=>x.name).join(', ').slice(0,300),modelo:(body&&body.model)||'',usd:+custo(body&&body.model,js.usage).toFixed(4)});}).catch(()=>{});
+    return r;
+  };
+  // ── 2ª leitura (medidas): pergunta idêntica = resposta guardada ─────────────────────────────────────
+  async function medidas(url,opt,f,modelo){
+    let id='';try{id='c_'+await sha(VER+'|'+opt.body);}catch(e){}
+    if(id){const c=await ler(id);if(c&&c.txt){registrar({tipo:'medidas',modelo,cache:1,evitado:c.usd});return resp({content:[{type:'text',text:c.txt}],usage:{input_tokens:0,output_tokens:0},stop_reason:'end_turn',model:modelo});}}
+    const r=await f(url,opt);
+    if(r.ok&&id)r.clone().json().then(js=>{const txt=textoDe(js);if(!txt||js.stop_reason==='max_tokens')return;try{JSON.parse(txt);}catch(e){return;}
+      gravar(id,{tipo:'medidas',txt,em:new Date().toISOString(),por:quem(),modelo,usd:+custo(modelo,js.usage).toFixed(4)});}).catch(()=>{});
+    return r;
+  }
+  // ── toda chamada à API passa por aqui ───────────────────────────────────────────────────────────────
+  const _f=window.fetch;
+  window.fetch=async function(url,opt){
+    const u=typeof url==='string'?url:(url&&url.url)||'';
+    if(u.indexOf('api.anthropic.com/v1/messages')<0||!opt||typeof opt.body!=='string')return _f.apply(this,arguments);
+    const tipo=tipoDe(opt.body);const modelo=(/"model"\s*:\s*"([^"]+)"/.exec(opt.body.slice(0,400))||[])[1]||'';
+    let r;const g=window._iaxGancho;
+    if(g&&tipo==='projeto'){window._iaxGancho=null;r=await g(url,opt,(a,b)=>_f.call(window,a,b));}
+    else if(tipo==='medidas')r=await medidas(url,opt,(a,b)=>_f.call(window,a,b),modelo);
+    else r=await _f.call(window,url,opt);
+    try{if(r&&r.ok&&!r.headers.get('x-gcore-cache'))r.clone().json().then(js=>{if(js&&js.usage)registrar({tipo,modelo:js.model||modelo,u:js.usage});}).catch(()=>{});}catch(e){}
+    return r;
+  };
+  // ── aviso na conferência + "ler de novo" ───────────────────────────────────────────────────────────
+  window.iaxLerDeNovo=function(){
+    const fs=window._iaxUltArq;if(!fs||!fs.length){toast('Suba os arquivos do projeto de novo','terr');return;}
+    orc2._iaForcar=true;orc2IaLerArquivo({files:fs});
+  };
+  if(typeof _orc2IaHtmlBox==='function'){const _hb=_orc2IaHtmlBox;_orc2IaHtmlBox=function(){
+    let h=_hb.apply(this,arguments);
+    try{const ia=orc2.ia;if(ia&&ia.status==='ok'&&ia.cacheDe){const c=ia.cacheDe;
+      h=`<div class="iax-reuso">♻️ <span><b>Este projeto já tinha sido lido</b>${c.em?' em '+new Date(c.em).toLocaleDateString('pt-BR'):''}${c.por?' por '+E(c.por):''}. Reaproveitei a leitura, <b>sem custo de IA</b>${c.usd?' (economia de '+usd(c.usd)+')':''}.</span><button type="button" onclick="iaxLerDeNovo()">🔄 Ler de novo mesmo assim</button></div>`+h;}}catch(e){}
+    return h;
+  };}
+  // ── catálogo enxuto ─────────────────────────────────────────────────────────────────────────────────
+  try{if(typeof _orc11CatalogoPrompt==='function'&&typeof CAD_MODELO==='string'){const _cp=_orc11CatalogoPrompt;_orc11CatalogoPrompt=function(){
+    let cli='';try{cli=_orc12CadCliente();}catch(e){}
+    if(!cli)return _cp.apply(this,arguments); // cliente sem caderno: vai tudo completo
+    const g={};_orc2CatalogoLista().forEach(v=>{const c=String(v.categoria||'SEM CADERNO').toUpperCase();(g[c]=g[c]||[]).push(v);});
+    const cmp=(a,b)=>String(a.codigo||'').localeCompare(String(b.codigo||''),'pt-BR',{numeric:true});
+    const cheio=c=>'## CADERNO '+c+(c===cli?' (CADERNO DO CLIENTE DESTE ORÇAMENTO)':' (MODELOS PADRÃO DA GRANDA — servem para qualquer cliente)')+'\n'+g[c].sort(cmp).map(v=>{const d=_orc11VarDims(v);return v.id+' | '+(v.codigo||'-')+' | '+_orc11VarLabel(v)+(d.txt?' | '+d.txt:'');}).join('\n');
+    const curto=c=>{const ps=new Map();g[c].sort(cmp).forEach(v=>{const n=_orc11ProdNome(v);if(!ps.has(n))ps.set(n,[]);ps.get(n).push(v);});
+      return'## CADERNO '+c+' (outro cliente — formato curto: "produto: id código variação medidas · id …")\n'+[...ps].map(([n,vs])=>n+': '+vs.map(v=>{const d=_orc11VarDims(v);let vn='';try{vn=_orc2CatVarNome(v);}catch(e){}
+        return[v.id,v.codigo||'',vn&&_orc11Norm(vn)!==_orc11Norm(n)?vn:'',d.txt||''].filter(Boolean).join(' ');}).join(' · ')).join('\n');};
+    const ordem=Object.keys(g).sort((a,b)=>{const r=x=>x===cli?0:x===CAD_MODELO?1:2;return r(a)-r(b)||a.localeCompare(b,'pt-BR');});
+    return ordem.map(c=>c===cli||c===CAD_MODELO?cheio(c):curto(c)).join('\n\n');
+  };}}catch(e){console.warn('IA catálogo enxuto',e);}
+  // ── painel de gasto em ⚙️ IA ────────────────────────────────────────────────────────────────────────
+  let mesVer=mesDe(new Date());
+  window.iagMes=function(d){const [y,m]=mesVer.split('-').map(Number);mesVer=mesDe(new Date(y,m-1+d,1));iagCarregar();};
+  async function iagCarregar(){
+    const el=document.getElementById('iag-corpo'),tt=document.getElementById('iag-mes');if(!el)return;
+    const [y,m]=mesVer.split('-').map(Number);if(tt)tt.textContent=new Date(y,m-1,1).toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
+    el.innerHTML='<div style="font-size:.8rem;color:#64748b;padding:8px 0">Carregando…</div>';
+    const pedido=mesVer;
+    let regs=[];try{const d=await window._fbIaUsoGet(mesVer);regs=Array.isArray(d&&d.regs)?d.regs:[];}catch(e){el.innerHTML='<div style="color:#b91c1c;font-size:.8rem">Não consegui carregar o gasto: '+E(e.message||e)+'</div>';return;}
+    if(pedido!==mesVer||!document.getElementById('iag-corpo'))return;
+    if(!regs.length){el.innerHTML='<div style="font-size:.8rem;color:#64748b;padding:8px 0">Nenhuma chamada à IA registrada neste mês. (O registro começou em 11/12/2026.)</div>';return;}
+    const pago=regs.filter(r=>!r.cache),reus=regs.filter(r=>r.cache),soma=(l,k)=>l.reduce((t,r)=>t+(Number(r[k])||0),0);
+    const total=soma(pago,'usd'),evit=soma(reus,'evit');
+    const agrupa=(l,k)=>{const g=new Map();l.forEach(r=>{const x=g.get(r[k])||{n:0,usd:0,re:0,ev:0};if(r.cache){x.re++;x.ev+=Number(r.evit)||0;}else{x.n++;x.usd+=Number(r.usd)||0;}g.set(r[k],x);});return[...g].sort((a,b)=>b[1].usd-a[1].usd);};
+    const tab=(tit,l,nome)=>`<table class="iag-t"><tr><th>${tit}</th><th class="n">Chamadas</th><th class="n">Reaproveitadas</th><th class="n">Gasto estimado</th></tr>
+      ${l.map(([k,x])=>`<tr><td>${E(nome(k))}</td><td class="n">${x.n}</td><td class="n">${x.re||'—'}</td><td class="n">${usd(x.usd)}</td></tr>`).join('')}
+      <tr class="tot"><td>Total</td><td class="n">${pago.length}</td><td class="n">${reus.length||'—'}</td><td class="n">${usd(total)}</td></tr></table>`;
+    el.innerHTML=`<div class="iag-kpis"><div class="iag-k"><small>Gasto estimado no mês</small><b>${usd(total)}</b><small>${pago.length} ${pago.length===1?'chamada':'chamadas'} à IA</small></div>
+      <div class="iag-k"><small>Economizado reaproveitando leituras</small><b style="color:#047857">${usd(evit)}</b><small>${reus.length} ${reus.length===1?'leitura reaproveitada':'leituras reaproveitadas'}</small></div></div>
+      <div style="margin-top:10px;font-weight:700;font-size:.8rem">Por tipo de leitura</div>${tab('Tipo',agrupa(regs,'tipo'),tipoNome)}
+      <div style="margin-top:12px;font-weight:700;font-size:.8rem">Por usuário</div>${tab('Usuário',agrupa(regs,'por'),k=>k||'—')}`;
+  }
+  window.iagCarregar=iagCarregar;
+  // filtro de mês no padrão do sistema ([MÊS ▾][ANO ▾])
+  try{if(typeof _MESX_NAV!=='undefined')_MESX_NAV.push({fn:'iagMes',hide:['iagMes'],lbl:'iag-mes',tipo:'ym',todos:false,
+    get:()=>{const [y,m]=mesVer.split('-').map(Number);return{y,m};},set:(y,m)=>{if(!m)return;mesVer=y+'-'+String(m).padStart(2,'0');iagCarregar();}});}catch(e){}
+  if(typeof _orc2IaHtmlConfig==='function'){const _hc=_orc2IaHtmlConfig;_orc2IaHtmlConfig=function(){
+    let h=_hc.apply(this,arguments);
+    try{if(!_getUserCat().isAdm)return h;
+      h+=`<div class="dash-card" style="margin-top:14px"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div class="dash-sec-title" style="flex:1;margin:0">💸 Gasto com a IA</div>
+        <div class="iag-nav"><button type="button" onclick="iagMes(-1)">‹</button><b id="iag-mes" style="font-size:.82rem;text-transform:capitalize;min-width:120px;text-align:center"></b><button type="button" onclick="iagMes(1)">›</button></div></div>
+        <div id="iag-corpo"></div>
+        <div class="orcx-hint" style="margin-top:8px">Valores estimados pela tabela de preços da API (US$ por milhão de tokens — Opus 5.5: 4 entrada / 20 saída; Sonnet 5.5: 2 / 10). O valor cobrado de verdade está em console.anthropic.com.</div></div>`;
+      setTimeout(iagCarregar,0);
+    }catch(e){}
+    return h;
+  };}
+})();
+</script>
+<script>
+// ══ PAINEL MODULAR: conferir se a medida fecha com o módulo padrão (2026-12-11, Clabonde, projeto OMODA/JAECOO: "a medida tem
+// 7,84 m e não é múltiplo de 0,90 m… o sistema tinha que dividir por 0,90 pra ver se batia e, não batendo, investigar por quê
+// … 8 módulos de 0,90 = 7,20 → os módulos especiais têm 0,64 de largura e 0,90 de altura") ══
+// • Regra nova no prompt da 1ª leitura e da 2ª (medidas): painel modular → total ÷ módulo; não fechando, achar no desenho a
+//   coluna/linha de módulos ESPECIAIS, calcular a medida deles e listar como item separado.
+// • Conferência local depois da leitura: item de painel modular com a medida TOTAL que não é múltiplo do módulo do caderno
+//   ganha o aviso com a conta (ex.: 7,84 ÷ 0,90 = 8,71 → 8 × 0,90 = 7,20; sobram 0,64) e fica amarelo pra conferir.
+(function(){
+  'use strict';
+  const REGRA=`
+
+PAINEL MODULAR (fachada/painel feito de módulos de tamanho padrão, ex.: módulos de 0,90 × 0,90 m)
+- Faça SEMPRE a conta: largura total ÷ largura do módulo e altura total ÷ altura do módulo (o tamanho do módulo vem da cota de um módulo no desenho ou do caderno).
+- Se a conta der número inteiro: quantidade = colunas × linhas (descontando o espaço do módulo central/letreiro, se houver).
+- Se NÃO der número inteiro, há módulos ESPECIAIS (cortados, fora do padrão). Investigue no desenho, com zoom, onde estão (normalmente uma coluna ou linha de largura/altura diferente, no meio ou na ponta). Calcule a medida deles: sobra = total − (nº inteiro de módulos × módulo). Ex.: 7,84 m ÷ 0,90 = 8,71 → 8 módulos de 0,90 = 7,20 m; sobram 0,64 m → coluna de módulos especiais de 0,64 × 0,90 m.
+- Liste os módulos especiais como um ITEM SEPARADO ("Painel modular — módulo especial 0,64 × 0,90 m"), ligado ao produto "MÓDULO ESPECIAL · POR M²" do caderno do cliente (se não houver, ao mesmo produto do módulo padrão), com largura_m e altura_m = medida de UM módulo especial, com a quantidade deles e a medida real, confianca "media", e explique a conta em observacao. Os módulos padrão ficam no item deles, só com a quantidade padrão.
+
+REVESTIMENTO LATERAL EM ACM (faixa que completa a fachada)
+- Faixa estreita de ACM nas pontas/laterais do painel ou da fachada, que completa a medida (ex.: cota de 0,20 m ao lado dos módulos, na altura do painel) é REVESTIMENTO EM ACM — não é módulo nem parte do painel modular.
+- Liste como item próprio, ligado ao produto de REVESTIMENTO EM ACM do caderno do cliente na COR do desenho (ex.: caderno OMODA & JAECOO → REVESTIMENTO EM ACM 4MM, variação "COMPLEMENTO FACHADA · AZUL 282C (POR M²)" — é para isso que ela existe; não use forro nem cobertura), que é vendido por m²: largura_m = largura da faixa (ex.: 0,20), altura_m = altura da faixa/painel (ex.: 2,78), quantidade = número de faixas iguais (confira os dois lados e todas as vistas). Diga a conta em observacao.
+- A conta dos módulos usa a medida do painel SEM essas faixas.`;
+  if(typeof _orc2IaPrompt==='function'){const _p=_orc2IaPrompt;_orc2IaPrompt=function(){return _p.apply(this,arguments)+REGRA;};}
+  const N=v=>{try{return _orc2Num(v);}catch(e){return Number(String(v||'').replace(',','.'))||0;}};
+  const f2=v=>(Math.round(v*100)/100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const norm=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase();
+  const ehModular=t=>/PAINEL MODULAR|\bMODULO(S)?\b/.test(t)&&!/\bLED\b|ESTRUTURA|CENTRAL/.test(t);
+  // conta de um lado: total ÷ módulo; devolve o aviso se não fecha
+  function lado(nome,tot,m){
+    if(!(tot>0&&m>0)||tot<m*1.5)return'';
+    const n=tot/m,k=Math.floor(n+1e-9),sobra=tot-k*m;
+    if(sobra<=0.02||m-sobra<=0.02)return'';
+    return nome+' '+f2(tot)+' ÷ '+f2(m)+' = '+(Math.round(n*100)/100).toLocaleString('pt-BR')+' (não fecha): '+k+' × '+f2(m)+' = '+f2(k*m)+' m; sobram '+f2(sobra)+' m → deve ter módulo especial de '+f2(sobra)+' m';
+  }
+  window._iaxConferirModulos=function(ia){
+    if(!ia||!Array.isArray(ia.itens))return 0;let n=0;
+    ia.itens.forEach(it=>{
+      try{
+        if(!it||it._modConf)return;
+        let o=null;try{o=_orc11Opcao(_orc11RefDoItem(it));}catch(e){}
+        const txt=norm([it.descricao,o&&o.nome].join(' '));if(!ehModular(txt))return;
+        const d=o&&o.dim;const ml=d&&d.l>0?d.l:0.9,ma=d&&d.a>0?d.a:0.9;
+        const L=N(it.prL)||N(it.largura),A=N(it.prA)||N(it.altura);
+        const av=[lado('Largura',L,ml),lado('Altura',A,ma)].filter(Boolean);
+        if(!av.length)return;
+        it._modConf=true;n++;
+        it.obs=(it.obs?it.obs+' · ':'')+'⚠️ Conta dos módulos — '+av.join('; ')+'. Confira no desenho e lance os módulos especiais como item separado (produto "Módulo especial por m²", com a largura e a altura de um módulo).';
+        if(it.conf!=='baixa')it.conf='media';
+      }catch(e){console.warn('conferir módulos',e);}
+    });
+    return n;
+  };
+  if(typeof orc2IaLerArquivo==='function'){const _o=orc2IaLerArquivo;orc2IaLerArquivo=async function(){
+    const r=await _o.apply(this,arguments);
+    try{const ia=orc2.ia;if(ia&&ia.status==='ok'&&window._iaxConferirModulos(ia)){
+      _orc2ReRenderProdutos();toast('⚠️ Painel modular com medida que não fecha com o módulo padrão — confira os módulos especiais','twar');}}catch(e){console.warn('conferir módulos',e);}
+    return r;
+  };}
+})();
+</script>
+<script>
+// ══ OMODA & JAECOO: MÓDULO ESPECIAL POR M² (2026-12-11, Clabonde: "criar um novo produto no caderno da Omoda que é uma variação
+// do MÓDULO 90×90 cm mas por metro quadrado; valor = preço do módulo 90×90 ÷ (0,90 × 0,90 m)… nos casos que tem módulo
+// especial selecionar esse módulo por m² e já colocar largura e altura do módulo") ══
+// • Migração única (flag ojModuloEspecialM2_20261211), navegador de Projetos/admin: copia o painel modular 0,90 × 0,90 (item 14
+//   da homologação) como variação "MÓDULO ESPECIAL · POR M²", vendida por m², preço = preço do item 14 ÷ 0,81 (2 casas).
+// • Se o preço do módulo 0,90 × 0,90 mudar depois (reajuste), o do m² acompanha sozinho (com histórico).
+// • Módulo especial também leva a estrutura auxiliar por m² (item 24), com a MESMA medida e quantidade do módulo.
+// • Leitura de projeto: módulo especial vai ligado a este produto, com a medida real.
+(function(){
+  'use strict';
+  const FLAG='ojModuloEspecialM2_20261211',CAD='OMODA & JAECOO',AREA=0.81;
+  const norm=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().replace(/\s+/g,' ').trim();
+  const itemOJ=p=>{if(!p||norm(p.categoria)!==CAD)return 0;const m=/HOMOLOGA[ÇC][ÃA]O OMODA & JAECOO 2026 · ITEM (\d+)$/i.exec(String(p.origemCarga||''));return m?+m[1]:0;};
+  const quem=()=>(typeof usuarioLogado!=='undefined'&&usuarioLogado&&(usuarioLogado.nomeExibicao||usuarioLogado.email))||'—';
+  const R=v=>{try{return fmtR(v);}catch(e){return'R$ '+(Number(v)||0).toFixed(2);}};
+  const precoM2=p14=>Math.round((Number(p14.precoFinal)||0)/AREA*100)/100;
+  const base=()=>((cfg&&cfg.produtos)||[]).find(p=>p&&!p.inativo&&!p.ojModuloEspecialM2&&itemOJ(p)===14&&Number(p.precoFinal)>0)||null;
+  const especial=()=>((cfg&&cfg.produtos)||[]).find(p=>p&&p.ojModuloEspecialM2)||null;
+  window._ojModuloEspecialM2=especial;
+  function salvar(){if(window._fbSaveCfg)window._fbSaveCfg(cfg);try{localStorage.setItem('gcore_cfg',JSON.stringify(cfg));}catch(e){}try{renderComercialProdutos();}catch(e){}}
+  function criar(){
+    const p14=base();if(!p14)return false;
+    const agora=new Date().toISOString(),q=quem();
+    const n=JSON.parse(JSON.stringify(p14));
+    ['codigo','hist','historico','precoTabelaEm','precoTabelaPor','m2MedidaPadrao','codigoCliente'].forEach(k=>delete n[k]);
+    Object.assign(n,{id:uid(),variacao:'MÓDULO ESPECIAL · POR M²',vendaPor:'m2',largura:null,altura:null,profundidade:null,medida:'',
+      precoFinal:precoM2(p14),modoPreco:'tabela',precoTabelaEm:agora,precoTabelaPor:q,criadoEm:agora,criadoPor:q,
+      origemCarga:'Homologação OMODA & JAECOO 2026 · item 14 · módulo especial por m²',ojModuloEspecialM2:true,ojBaseId:p14.id});
+    try{n.nome=_prodNomeAuto(n.tipoProduto,n.variacao);}catch(e){n.nome=(p14.tipoProduto||'PAINEL MODULAR')+' — '+n.variacao;}
+    cfg.produtos.push(n);try{_prodGerarCodigo(n);}catch(e){}
+    cfg[FLAG]={em:agora,por:q,id:n.id,preco:n.precoFinal,base:p14.precoFinal};
+    salvar();
+    try{_prodHist(n.id,'Produto criado','Variação do painel modular 0,90 × 0,90 m ('+(p14.codigo||'')+') vendida por m²: '+R(p14.precoFinal)+' ÷ 0,81 m² = '+R(n.precoFinal)+'/m² · pedido do Clabonde');}catch(e){}
+    try{toast('📐 Caderno OMODA & JAECOO: criado "Módulo especial por m²" — '+R(n.precoFinal)+'/m²','tok');}catch(e){}
+    return true;
+  }
+  // reajuste do módulo 0,90 × 0,90 → o m² acompanha
+  function acompanhar(){
+    const n=especial(),p14=n&&(((cfg&&cfg.produtos)||[]).find(p=>p&&String(p.id)===String(n.ojBaseId))||base());if(!n||!p14)return;
+    const v=precoM2(p14);if(!(v>0)||Math.abs(v-(Number(n.precoFinal)||0))<0.005)return;
+    const antes=Number(n.precoFinal)||0;n.precoFinal=v;n.precoTabelaEm=new Date().toISOString();n.precoTabelaPor=quem();salvar();
+    try{_prodHist(n.id,'Preço atualizado','Acompanhou o painel modular 0,90 × 0,90 m ('+R(p14.precoFinal)+' ÷ 0,81): '+R(antes)+' → '+R(v)+'/m²');}catch(e){}
+  }
+  let t=0;const tm=setInterval(()=>{t++;
+    try{if(typeof usuarioLogado!=='undefined'&&usuarioLogado&&window._fbSaveCfg&&typeof cfg!=='undefined'&&cfg&&(cfg.produtos||[]).length>0&&typeof _prodPodeEditar==='function'&&_prodPodeEditar()&&typeof _prodPorM2==='function'){
+      if(t>=16&&cfg.prodM2Cadernos20261210&&cfg.ojMedidasPlanilha_20261210){clearInterval(tm);if(!cfg[FLAG]&&!especial())criar();else acompanhar();}}}catch(e){console.warn('módulo especial m²',e);}
+    if(t>300)clearInterval(tm);},2000);
+  window._ojModEspCriarTeste=criar;window._ojModEspAcompanharTeste=acompanhar;
+})();
+</script>
+<script>
+// ══ OMODA & JAECOO: REVESTIMENTO AZUL COMPLEMENTO FACHADA (2026-12-11, Clabonde: "cadastre nesse item [OJ-0014 Revestimento em
+// ACM 4mm] o REVESTIMENTO AZUL COMPLEMENTO FACHADA… o preço é o mesmo dos demais, e é ACM azul 4mm também igual do forro") ══
+// • Migração única (flag ojRevComplemento_20261211), navegador de Projetos/admin: copia a variação FORRO EXTERNO · AZUL 282C
+//   (POR M²) como "COMPLEMENTO FACHADA · AZUL 282C (POR M²)" — mesmo produto (vira OJ-0014-04), mesmo preço por m², mesma
+//   descrição/material (ACM 4 mm azul 282C).
+// • Preço acompanha o do forro azul (se reajustar um, o outro segue), com histórico.
+// • Leitura de projeto: faixa lateral de ACM que completa a fachada vai ligada a esta variação.
+(function(){
+  'use strict';
+  const FLAG='ojRevComplemento_20261211',CAD='OMODA & JAECOO',VAR='COMPLEMENTO FACHADA · AZUL 282C (POR M²)';
+  const norm=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().replace(/\s+/g,' ').trim();
+  const itemOJ=p=>{if(!p||norm(p.categoria)!==CAD)return 0;const m=/HOMOLOGA[ÇC][ÃA]O OMODA & JAECOO 2026 · ITEM (\d+)$/i.exec(String(p.origemCarga||''));return m?+m[1]:0;};
+  const quem=()=>(typeof usuarioLogado!=='undefined'&&usuarioLogado&&(usuarioLogado.nomeExibicao||usuarioLogado.email))||'—';
+  const R=v=>{try{return fmtR(v);}catch(e){return'R$ '+(Number(v)||0).toFixed(2);}};
+  const L=()=>((cfg&&cfg.produtos)||[]).filter(p=>p&&!p.inativo);
+  const base=()=>L().find(p=>norm(p.categoria)===CAD&&!p.ojRevComplemento&&/REVESTIMENTO/.test(norm(p.tipoProduto||p.nome))&&/FORRO EXTERNO/.test(norm(p.variacao))&&/AZUL/.test(norm(p.variacao))&&Number(p.precoFinal)>0)
+    ||L().find(p=>itemOJ(p)===35&&Number(p.precoFinal)>0)||null;
+  const novo=()=>((cfg&&cfg.produtos)||[]).find(p=>p&&p.ojRevComplemento)||null;
+  window._ojRevComplemento=novo;
+  function salvar(){if(window._fbSaveCfg)window._fbSaveCfg(cfg);try{localStorage.setItem('gcore_cfg',JSON.stringify(cfg));}catch(e){}try{renderComercialProdutos();}catch(e){}}
+  function criar(){
+    const b=base();if(!b)return false;
+    const agora=new Date().toISOString(),q=quem(),n=JSON.parse(JSON.stringify(b));
+    ['codigo','hist','historico','codigoCliente','m2MedidaPadrao'].forEach(k=>delete n[k]);
+    Object.assign(n,{id:uid(),variacao:VAR,vendaPor:'m2',largura:null,altura:null,profundidade:null,medida:'',precoFinal:Number(b.precoFinal)||0,modoPreco:'tabela',
+      precoTabelaEm:agora,precoTabelaPor:q,criadoEm:agora,criadoPor:q,origemCarga:'Homologação OMODA & JAECOO 2026 · revestimento azul complemento de fachada',
+      ojRevComplemento:true,ojBaseId:b.id});
+    try{n.nome=_prodNomeAuto(n.tipoProduto,n.variacao);}catch(e){n.nome=(b.tipoProduto||'REVESTIMENTO EM ACM 4MM')+' - '+VAR;}
+    cfg.produtos.push(n);try{_prodGerarCodigo(n);}catch(e){}
+    cfg[FLAG]={em:agora,por:q,id:n.id,preco:n.precoFinal,base:b.codigo||b.id};
+    salvar();
+    try{_prodHist(n.id,'Produto criado','Variação do revestimento em ACM 4 mm azul 282C para complemento de fachada (faixa lateral), mesmo preço do '+(b.codigo||'forro externo azul')+': '+R(n.precoFinal)+'/m² · pedido do Clabonde');}catch(e){}
+    try{toast('🧱 Caderno OMODA & JAECOO: criado "'+VAR+'" — '+R(n.precoFinal)+'/m²','tok');}catch(e){}
+    return true;
+  }
+  function acompanhar(){
+    const n=novo(),b=n&&(((cfg&&cfg.produtos)||[]).find(p=>p&&String(p.id)===String(n.ojBaseId))||base());if(!n||!b)return;
+    const v=Number(b.precoFinal)||0;if(!(v>0)||Math.abs(v-(Number(n.precoFinal)||0))<0.005)return;
+    const antes=Number(n.precoFinal)||0;n.precoFinal=v;n.precoTabelaEm=new Date().toISOString();n.precoTabelaPor=quem();salvar();
+    try{_prodHist(n.id,'Preço atualizado','Acompanhou o '+(b.codigo||'forro externo azul')+': '+R(antes)+' → '+R(v)+'/m²');}catch(e){}
+  }
+  let t=0;const tm=setInterval(()=>{t++;
+    try{if(typeof usuarioLogado!=='undefined'&&usuarioLogado&&window._fbSaveCfg&&typeof cfg!=='undefined'&&cfg&&(cfg.produtos||[]).length>0&&typeof _prodPodeEditar==='function'&&_prodPodeEditar()&&typeof _prodPorM2==='function'){
+      if(t>=18&&cfg.prodM2Cadernos20261210){clearInterval(tm);if(!cfg[FLAG]&&!novo())criar();else acompanhar();}}}catch(e){console.warn('revestimento complemento',e);}
+    if(t>300)clearInterval(tm);},2000);
+  window._ojRevCriarTeste=criar;window._ojRevAcompanharTeste=acompanhar;
 })();
 </script>
 </body>
