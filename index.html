@@ -34,7 +34,7 @@
      arquivo de propósito — ver _checarNovaVersaoSistema() mais abaixo, que lê só os
      primeiros KB do HTML publicado (sem baixar o arquivo de 2MB+ inteiro) pra comparar com
      este valor e avisar quem estiver com o navegador aberto que tem versão nova. -->
-<script>const APP_BUILD_VERSION='2026-12-09.8';</script>
+<script>const APP_BUILD_VERSION='2026-12-11.9';</script>
 <script>
 // ══ Memória do navegador cheia ("exceeded the quota") nunca mais derruba uma ação (2026-12-10, Clabonde: "não deu certo
 // de abrir o chamado... deu um erro de quota exceeded") ══
@@ -17285,6 +17285,7 @@ async function submit(){
   else if(ed.conselhoEscopo!=='Sim')erros.push({msg:'A reunião de escopo com o cliente precisa ter sido feita (resposta "Sim") antes de emitir este pedido',aba:idxConselho,label:'Conselho'});
   if(!ed.conselhoAssin)erros.push({msg:'Informe se o pedido necessita de assinatura (contrato)',aba:idxConselho,label:'Conselho'});
   if(!ed.conselhoGrupoWpp)erros.push({msg:'Informe se foi criado grupo de WhatsApp com o cliente',aba:idxConselho,label:'Conselho'});
+  {const _apF=typeof window._emAprovFalta==='function'?window._emAprovFalta():'';if(_apF)erros.push({msg:_apF,aba:idxConselho,label:'Conselho'});}
   // Pendências do Conselho (2026-08-08) — ANTES bloqueava a emissão enquanto tivesse pendência
   // aberta; removido a pedido do usuário ("mesmo tendo pendencias ele pode emitir") — agora dá
   // pra emitir com pendência aberta, e ela continua visível/cobrando depois de emitido (ver
@@ -73504,6 +73505,11 @@ function _orcxCaminhaoRot(t){return ORCX_CAMINHAO_ROTULO[t]||t;}
 // sempre junto: dias de instalação + 1 de folga × diária média. Regra nova só vale pra orçamento novo
 // (orcx-mob-v=2); orçamento salvo antes continua com a conta antiga (não muda valor só por abrir).
 const ORCX_KM_AEREO=2000,ORCX_AEREO_ANTECEDENCIA_DIAS=45,ORCX_AEREO_INSTALADORES_PADRAO=2;
+// (2026-12-11, Clabonde) "a cotação tem que se dar como se o usuário fosse comprar as passagens uma semana antes de iniciar a obra":
+// 45 dias é o prazo padrão até o FIM da instalação. Início da instalação (= ida) = 45 − dias de instalação; a compra é 7 dias antes
+// da ida (ex.: 7 dias de instalação → ida em 38 dias, compra em 31). A IA cota o preço de quem compra 7 dias antes do embarque,
+// não o de hoje. E sempre 2 pessoas (2 passagens ida e volta) — o campo de instaladores saiu da tela.
+const ORCX_AEREO_COMPRA_ANTES_DIAS=7;
 // (2026-12-08, Clabonde: "não seja o valor cheio pois vamos pagar impostos etc, acrescente 30% em cima do que for cotado")
 // +30% sobre as passagens cotadas e o carro alugado. Fora: km aeroporto → obra (já é o R$ 2/km da mobilização normal) e o
 // valor padrão de R$ 7.000 enquanto a passagem não foi cotada. Orçamento salvo só muda quando os operacionais forem recalculados.
@@ -73579,7 +73585,7 @@ function _orcxContas(){
     add('🚐','Mobilização de equipe de instalação',distanciaKm+'km × '+_orcxBRL(ORCX_VALOR_KM_MOBILIZACAO)+'/km × 2 (ida e volta)',mobRod,'mobilizacao');
   }else{
     if(_orcxMobV2()){
-      const pessoas=Math.max(1,Math.round(_orcxNum('orcx-aereo-pessoas')||ORCX_AEREO_INSTALADORES_PADRAO));
+      const pessoas=ORCX_AEREO_INSTALADORES_PADRAO;   // (2026-12-11, Clabonde) sempre 2 pessoas
       const pass=_orcxMoney('orcx-aereo-pass');
       const vPass=pass>0?pass*pessoas:ORCX_PASSAGEM_AEREA_BASE;
       const diasCarro=dias>0?Math.ceil(dias)+1:0,vCarro=diasCarro*ORCX_ALUGUEL_CARRO_DIARIA,vKm=kmAero*2*ORCX_VALOR_KM_MOBILIZACAO;
@@ -73706,12 +73712,17 @@ function _orcxAereoAuto(){
 document.addEventListener('change',ev=>{try{
   if(!ev.target||ev.target.id!=='orcx-dias'||!_orcxMobV2()||!_orcxSim('orcx-aereo'))return;
   const c=document.getElementById('orcx-aereo-cot'),p=document.getElementById('orcx-aereo-pass');if(!c||!p||!c.value)return;
-  const dias=Math.max(1,Math.ceil(_orcxNum('orcx-dias'))||1),volta=_orcxIsoMaisDias(ORCX_AEREO_ANTECEDENCIA_DIAS+dias+1).split('-').reverse().join('/');
-  if(c.value.indexOf('volta '+volta)>=0)return;
+  const D=_orcxAereoDatas(_orcxNum('orcx-dias')),br=iso=>iso.split('-').reverse().join('/');
+  if(c.value.indexOf('ida '+br(D.ida)+' e volta '+br(D.volta))>=0)return;
   p.value='';c.value='';orcxCotarPassagem();
 }catch(e){console.warn('recotar passagem',e);}},true);
 function _orcxCotarSeFaltar(){if(_orcxMobV2()&&_orcxSim('orcx-aereo')&&!_orcxMoney('orcx-aereo-pass')&&!orcxEstado.cotando)orcxCotarPassagem();}
 function _orcxIsoMaisDias(n){const d=new Date();d.setHours(12,0,0,0);d.setDate(d.getDate()+n);return _isoLocal(d);}
+function _orcxAereoDatas(dias){
+  dias=Math.max(1,Math.ceil(Number(dias)||0)||1);
+  const nIda=Math.max(ORCX_AEREO_COMPRA_ANTES_DIAS+1,ORCX_AEREO_ANTECEDENCIA_DIAS-dias);
+  return{dias,ida:_orcxIsoMaisDias(nIda),volta:_orcxIsoMaisDias(nIda+dias+1),compra:_orcxIsoMaisDias(nIda-ORCX_AEREO_COMPRA_ANTES_DIAS)};
+}
 async function orcxCotarPassagem(){
   const setSt=h=>{orcxEstado.cotStatus=h;const st=document.getElementById('orcx-aereo-status');if(st)st.innerHTML=h||'';};
   if(orcxEstado.cotando)return;
@@ -73720,13 +73731,12 @@ async function orcxCotarPassagem(){
   try{_orc2IaWatch();}catch(e){}
   if(!_piaChave()){await new Promise(r=>setTimeout(r,1500));}
   if(!_piaChave()){setSt('<b style="color:#b45309">A IA não está configurada (Orçamentos → ⚙️). Digite o valor da passagem.</b>');return;}
-  const dias=Math.max(1,Math.ceil(_orcxNum('orcx-dias'))||1);
-  const ida=_orcxIsoMaisDias(ORCX_AEREO_ANTECEDENCIA_DIAS),volta=_orcxIsoMaisDias(ORCX_AEREO_ANTECEDENCIA_DIAS+dias+1);
+  const D=_orcxAereoDatas(_orcxNum('orcx-dias')),dias=D.dias,ida=D.ida,volta=D.volta,compra=D.compra;
   const br=iso=>iso.split('-').reverse().join('/');
-  orcxEstado.cotando=true;setSt('🔄 Cotando passagem pra '+_orcxEsc(cidade)+'/'+uf+' (ida '+br(ida)+', volta '+br(volta)+')...');
+  orcxEstado.cotando=true;setSt('🔄 Cotando passagem pra '+_orcxEsc(cidade)+'/'+uf+' (compra em '+br(compra)+', ida '+br(ida)+', volta '+br(volta)+')...');
   // (2026-12-08, Clabonde) "não quero a passagem mais barata que existe, achar uma normal com preço normal para daqui 45 dias, companhia confiável"
-  const sistema='Você cota passagens aéreas nacionais para a equipe de instalação da Granda Comunicação Visual, que mora em São Paulo/SP e embarca em Congonhas (CGH) — só use Guarulhos (GRU) se não houver voo bom saindo de Congonhas. Nunca cote saindo de Curitiba ou Ponta Grossa. Pesquise na internet o preço real de hoje (Google Flights, Kayak, Decolar, Skyscanner, Momondo ou os sites da LATAM, GOL e Azul) para as datas pedidas. Use o aeroporto comercial mais próximo da cidade da obra. O valor vai para um orçamento, então quero um PREÇO NORMAL, que dê para comprar com segurança quando o pedido fechar, e NÃO a passagem mais barata. Regras: só LATAM, GOL ou Azul; classe econômica com 1 mala despachada de 23 kg; voo direto ou com no máximo 1 conexão curta, em horário comum (evite madrugada); nada de promoção, milhas, "a partir de", agência desconhecida ou preço de outra data ou de baixa temporada. Compare pelo menos 2 companhias e dê o preço típico (o do meio, nunca o menor). Leve em conta férias, feriados e alta temporada. Procure também o preço MÉDIO de ida e volta dessa rota no mês da viagem (Kayak e Momondo publicam); se não achar, devolva 0, sem inventar. Responda SOMENTE com um JSON.';
-  const pedido='Cidade da obra: '+cidade+'/'+uf+'.\nIda: '+br(ida)+'. Volta: '+br(volta)+'.\nQuero o preço POR PESSOA, ida e volta somadas, em reais.\nFormato:\n{"aeroportoOrigem":"CGH ou GRU","aeroportoDestino":"sigla – cidade","kmAeroportoAteObra":número (km de estrada do aeroporto de destino até a cidade da obra; 0 se for na mesma cidade),"precoIdaVoltaPorPessoa":número (preço normal, já com a mala despachada),"precoMedioRotaNoMes":número (média publicada da rota no mês da viagem; 0 se não achou),"companhia":"LATAM, GOL ou Azul","observacao":"curta"}';
+  const sistema='Você cota passagens aéreas nacionais para a equipe de instalação da Granda Comunicação Visual, que mora em São Paulo/SP e embarca em Congonhas (CGH) — só use Guarulhos (GRU) se não houver voo bom saindo de Congonhas. Nunca cote saindo de Curitiba ou Ponta Grossa. Pesquise na internet o preço real de hoje (Google Flights, Kayak, Decolar, Skyscanner, Momondo ou os sites da LATAM, GOL e Azul) para as datas pedidas. Use o aeroporto comercial mais próximo da cidade da obra. O valor vai para um orçamento, então quero um PREÇO NORMAL, que dê para comprar com segurança quando o pedido fechar, e NÃO a passagem mais barata. Regras: só LATAM, GOL ou Azul; classe econômica com 1 mala despachada de 23 kg; voo direto ou com no máximo 1 conexão curta, em horário comum (evite madrugada); nada de promoção, milhas, "a partir de", agência desconhecida ou preço de outra data ou de baixa temporada. Compare pelo menos 2 companhias e dê o preço típico (o do meio, nunca o menor). Leve em conta férias, feriados e alta temporada. IMPORTANTE: a passagem NÃO é comprada hoje — ela será comprada 7 dias antes do embarque (a data de compra vem no pedido). Quero o preço de quem compra com 7 dias de antecedência, que costuma ser mais caro que o de quem compra com muita antecedência. Como não dá para ver hoje o preço daquela data de compra, use como referência o preço de hoje desta mesma rota para voos que saem daqui a cerca de 7 dias (mesmo dia da semana e mesma duração de viagem), ajustado pela temporada das datas da viagem. Procure também o preço MÉDIO de ida e volta dessa rota no mês da viagem (Kayak e Momondo publicam); se não achar, devolva 0, sem inventar. Responda SOMENTE com um JSON.';
+  const pedido='Cidade da obra: '+cidade+'/'+uf+'.\nIda: '+br(ida)+'. Volta: '+br(volta)+'.\nData da compra: '+br(compra)+' (7 dias antes da ida — NÃO é hoje).\nViajam 2 pessoas, mas quero o preço POR PESSOA, ida e volta somadas, em reais, comprando 7 dias antes do embarque.\nFormato:\n{"aeroportoOrigem":"CGH ou GRU","aeroportoDestino":"sigla – cidade","kmAeroportoAteObra":número (km de estrada do aeroporto de destino até a cidade da obra; 0 se for na mesma cidade),"precoIdaVoltaPorPessoa":número (preço normal comprando 7 dias antes do embarque, já com a mala despachada),"precoMedioRotaNoMes":número (média publicada da rota no mês da viagem; 0 se não achou),"companhia":"LATAM, GOL ou Azul","observacao":"curta"}';
   try{
     const {out,fontes}=await _piaChamar(sistema,pedido,6,{},null);
     const nPreco=v=>Number(String(v!=null?v:'').replace(/[^\d.,]/g,'').replace(/\.(?=\d{3}(\D|$))/g,'').replace(',','.'));
@@ -73746,7 +73756,7 @@ async function orcxCotarPassagem(){
     const nrm=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
     const sig=(String(out.aeroportoDestino||'').match(/\b[A-Z]{3}\b/)||[''])[0].toLowerCase();
     const fonteOk=(fontes||[]).find(f=>{const t=nrm((f.titulo||'')+' '+(f.url||''));return t.includes(nrm(cidade))||(sig&&new RegExp('\\b'+sig+'\\b').test(t));});
-    if(c)c.value='Cotada em '+hoje+': '+((String(out.aeroportoOrigem||'').match(/\b(CGH|GRU)\b/)||['CGH'])[0])+' → '+(out.aeroportoDestino||cidade)+', ida '+br(ida)+' e volta '+br(volta)+' ('+dias+(dias===1?' dia':' dias')+' de instalação)'+(out.companhia?' ('+String(out.companhia).slice(0,40)+')':'')+(pelaMedia?' — preço médio da rota no mês':' — preço normal, com mala despachada')+(fonteOk?' — fonte: '+String(fonteOk.titulo||fonteOk.url).slice(0,60):'');
+    if(c)c.value='Cotada em '+hoje+' para compra em '+br(compra)+' (7 dias antes do início da instalação): '+((String(out.aeroportoOrigem||'').match(/\b(CGH|GRU)\b/)||['CGH'])[0])+' → '+(out.aeroportoDestino||cidade)+', ida '+br(ida)+' e volta '+br(volta)+' ('+dias+(dias===1?' dia':' dias')+' de instalação)'+(out.companhia?' ('+String(out.companhia).slice(0,40)+')':'')+(pelaMedia?' — preço médio da rota no mês':' — preço de compra 7 dias antes, com mala despachada')+' — 2 pessoas'+(fonteOk?' — fonte: '+String(fonteOk.titulo||fonteOk.url).slice(0,60):'');
     orcxEstado.cotStatus='';
     orcxAoMudar();
   }catch(e){
@@ -73893,9 +73903,9 @@ function _orcxHtmlOperacionais(){
 function orcxAtualizarVisibilidade(){
   const vis=(id,on)=>{const el=document.getElementById(id);if(el)el.style.display=on?'':'none';};
   vis('orcx-w-frac',_orcxVal('orcx-caminhao')==='FRACIONADO');
-  const aer=_orcxSim('orcx-aereo'),v2=_orcxMobV2();vis('orcx-w-carro',aer&&!v2);vis('orcx-w-aero',aer);vis('orcx-w-pessoas',aer&&v2);vis('orcx-w-pass',aer&&v2);vis('orcx-aereo-regra',v2);
+  const aer=_orcxSim('orcx-aereo'),v2=_orcxMobV2();vis('orcx-w-carro',aer&&!v2);vis('orcx-w-aero',aer);vis('orcx-w-pessoas',false);{const pe=document.getElementById('orcx-aereo-pessoas');if(pe&&v2&&pe.value!==String(ORCX_AEREO_INSTALADORES_PADRAO))pe.value=String(ORCX_AEREO_INSTALADORES_PADRAO);}vis('orcx-w-pass',aer&&v2);vis('orcx-aereo-regra',v2);
   {const ch=document.getElementById('orcx-carro-hint');if(ch){const dd=Math.ceil(_orcxNum('orcx-dias'));ch.innerHTML=(aer&&v2)?(dd>0?'🚗 Carro alugado: '+(dd+1)+' diárias ('+dd+' + 1 de folga) × '+_orcxBRL(ORCX_ALUGUEL_CARRO_DIARIA):'<b style="color:#b45309">Informe os dias — o carro alugado conta dias + 1 de folga</b>'):'';}}
-  {const st=document.getElementById('orcx-aereo-status');if(st)st.innerHTML=orcxEstado.cotStatus||(_orcxVal('orcx-aereo-cot')?'✅ '+_orcxEsc(_orcxVal('orcx-aereo-cot'))+'.':'Cotada sozinha pela IA pra daqui '+ORCX_AEREO_ANTECEDENCIA_DIAS+' dias.');}
+  {const st=document.getElementById('orcx-aereo-status');if(st)st.innerHTML=orcxEstado.cotStatus||(_orcxVal('orcx-aereo-cot')?'✅ '+_orcxEsc(_orcxVal('orcx-aereo-cot'))+'.':'Cotada sozinha pela IA para 2 pessoas, com a compra 7 dias antes do início da instalação.');}
   [1,2,3].forEach(n=>vis('orcx-w-pta-'+n,_orcxVal('orcx-el-tipo-'+n)==='PTA'));
   [1,2,3].forEach(n=>{const t=_orcxVal('orcx-el-tipo-'+n);vis('orcx-w-dias-'+n,!!t&&t!=='NENHUM'&&t!=='PTA');});
   // chaves e botões de opção refletem o valor dos campos escondidos
@@ -77406,7 +77416,7 @@ function _orc6Outros(d,t){
   let dI=Math.round(nn(cp['orcx-dias']));if(!(dI>0)){[1,2,3].forEach(n=>{const tp=cp['orcx-el-tipo-'+n];if(tp&&tp!=='NENHUM')dI=Math.max(dI,Math.round(nn(cp['orcx-el-dias-'+n]))||1);});}if(!(dI>0))dI=1;
   if(vInst>0)L.push({t:'Serviço de instalação — estimativa de '+dI+(dI===1?' dia':' dias')+' de obra',v:vInst,on:inst});
   const vMob=soma(i=>i.categoria==='mobilizacao');
-  if(vMob>0)L.push({t:it.some(i=>i.categoria==='mobilizacao'&&/aérea/i.test(i.nome))?'Mobilização de equipe (aérea)':'Mobilização de equipe',v:vMob,on:inst});
+  if(vMob>0)L.push({t:'Mobilização de equipe',v:vMob,on:inst});   // (2026-12-11, Clabonde) o PDF não diz se é aérea
   it.filter(i=>i.categoria==='extras').forEach(i=>{let n=_orc4Txt(i.nome);if(/^ART$/i.test(n))n='ART (Anotação de Responsabilidade Técnica)';L.push({t:n,v:i.valor,on:inst});});
   it.filter(i=>i.categoria==='frete').forEach(i=>{let n=_orc4Txt(i.nome).replace(/^Frete — /,'Frete caminhão ');
     const fracio=/fracionado/i.test(i.nome||''),dF=fracio?r.prazoFracionado:r.prazoDedicado,org=(typeof ORCX_ORIGEM!=='undefined'?ORCX_ORIGEM.cidade+'/'+ORCX_ORIGEM.uf:'Ponta Grossa/PR');
@@ -110787,6 +110797,11 @@ ${l}`;
   const ped=id=>(typeof pedidos!=='undefined'?pedidos:[]).find(x=>String(x.id)===String(id));
   const lista=(p,k)=>((p&&p.nfOperacionais&&p.nfOperacionais[k])||[]).filter(a=>a&&a.url);
   const precisa=(p,k)=>num(((p&&p.fornGestao)||{})[K[k].fech])>0.005;
+  // (2026-12-11, Clabonde) "tem que ter um campo SEM NF: ele marca a caixa e é obrigatório escrever o motivo; aí não precisa anexar"
+  // → p.nfOperacionaisSemNf[k] = {motivo,em,por}. Conta como resolvido só com o motivo preenchido.
+  const semNf=(p,k)=>((p&&p.nfOperacionaisSemNf)||{})[k]||null;
+  const semNfOk=(p,k)=>{const x=semNf(p,k);return!!(x&&String(x.motivo||'').trim());};
+  const resolvido=(p,k)=>lista(p,k).length>0||semNfOk(p,k);
   const chip=(a,rm)=>`<span style="display:inline-flex;align-items:center;gap:5px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:3px 4px 3px 8px;font-size:.72rem;max-width:260px"><a href="${esc(a.url)}" download="${esc(a.nome||'nota-fiscal')}" target="_blank" style="color:#1d4ed8;font-weight:700;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="Abrir ${esc(a.nome||'')}">${a.img?'🖼️':'📄'} ${esc(a.nome||'nota fiscal')}</a>${rm?`<button type="button" onclick="${rm}" title="Tirar este arquivo" style="border:none;background:none;color:#dc2626;cursor:pointer;font-size:.75rem;padding:0 3px">✕</button>`:''}</span>`;
   async function subir(files,pasta){
     if(!(cfg.cld_cloud&&cfg.cld_preset))throw new Error('o envio de arquivos não está configurado (Cloudinary)');
@@ -110806,11 +110821,20 @@ ${l}`;
     i.onchange=()=>{const fs=[...(i.files||[])];i.remove();if(fs.length)cb(fs);};document.body.appendChild(i);i.click();}
   // ── bloco de notas de um operacional ──
   function blocoInner(p,k,edita){
-    const L=lista(p,k),obr=precisa(p,k);
-    const falta=obr&&!L.length;
+    const L=lista(p,k),obr=precisa(p,k),sn=!L.length&&semNf(p,k),pid=esc(String(p.id));
+    const falta=obr&&!resolvido(p,k);
+    if(sn){const mot=String(sn.motivo||'');
+      return`<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+      <span style="font-size:.72rem;font-weight:800;color:${falta?'#b91c1c':'#334155'}">📎 Nota fiscal de ${esc(K[k].l)}${obr?' *':''}</span>
+      <label style="display:inline-flex;align-items:center;gap:5px;font-size:.72rem;font-weight:800;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:3px 9px;cursor:${edita?'pointer':'default'}"><input type="checkbox" checked ${edita?`onchange="_nfopSemNf('${pid}','${k}',this.checked)"`:'disabled'} style="margin:0">SEM NF</label>
+      ${mot.trim()?'':`<span style="font-size:.68rem;color:#b91c1c">escreva o motivo — obrigatório</span>`}</div>
+      ${edita?`<input type="text" class="fc no-upper" maxlength="300" value="${esc(mot)}" placeholder="Por que este serviço não tem nota fiscal?" onchange="_nfopSemNfMotivo('${pid}','${k}',this.value)" style="margin-top:6px;width:100%;box-sizing:border-box;padding:7px 10px;border-radius:8px;border:1.5px solid ${mot.trim()?'#e2e8f0':'#f87171'};font-size:.76rem;font-family:inherit">`
+        :`<div style="font-size:.72rem;color:#475569;margin-top:4px">Motivo: ${mot.trim()?esc(mot):'—'}</div>`}
+      ${mot.trim()?`<div style="font-size:.66rem;color:#94a3b8;margin-top:3px">marcado por ${esc(sn.por||'—')}</div>`:''}`;}
     return`<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
       <span style="font-size:.72rem;font-weight:800;color:${falta?'#b91c1c':'#334155'}">📎 Nota fiscal de ${esc(K[k].l)}${obr?' *':''}</span>
       ${L.map((a,i)=>chip(a,edita?`_nfopTirar('${esc(String(p.id))}','${k}',${i})`:'')).join('')}
+      ${edita&&!L.length?`<label style="display:inline-flex;align-items:center;gap:5px;font-size:.72rem;font-weight:700;color:#475569;border:1px solid #e2e8f0;background:#fff;border-radius:8px;padding:3px 9px;cursor:pointer"><input type="checkbox" onchange="_nfopSemNf('${pid}','${k}',this.checked)" style="margin:0">SEM NF</label>`:''}
       ${edita?`<button type="button" onclick="_nfopAnexar('${esc(String(p.id))}','${k}',this)" style="border:1.5px dashed ${falta?'#f87171':'#94a3b8'};background:#fff;color:${falta?'#b91c1c':'#334155'};border-radius:8px;padding:4px 10px;font-size:.72rem;font-weight:700;cursor:pointer;font-family:inherit">+ Anexar (PDF ou JPG)</button>`:''}
       ${falta?'<span style="font-size:.68rem;color:#b91c1c">obrigatória para finalizar a obra</span>':(!L.length?'<span style="font-size:.68rem;color:#94a3b8">anexe quando tiver a nota</span>':'')}
     </div>`;
@@ -110826,6 +110850,21 @@ ${l}`;
         await savePedidoFS(p);redesenhar(p,k);toast(novos.length>1?novos.length+' notas anexadas ✔':'Nota fiscal anexada ✔','tok');}
       catch(e){toast('Não consegui anexar: '+(e.message||e),'terr');if(btn){btn.disabled=false;btn.textContent=t0;}}
     });
+  };
+  window._nfopSemNf=async function(pid,k,on){
+    const p=ped(pid);if(!p)return;
+    p.nfOperacionaisSemNf=p.nfOperacionaisSemNf||{};
+    if(on)p.nfOperacionaisSemNf[k]={motivo:'',em:new Date().toISOString(),por:quem()};
+    else delete p.nfOperacionaisSemNf[k];
+    redesenhar(p,k);
+    if(on){try{const el=document.querySelector(`[data-nfblk="${CSS.escape(String(p.id)+'|'+k)}"] input[type=text]`);if(el)el.focus();}catch(e){}}
+    try{await savePedidoFS(p);}catch(e){toast('Não consegui salvar: '+(e.message||e),'terr');}
+  };
+  window._nfopSemNfMotivo=async function(pid,k,v){
+    const p=ped(pid);if(!p)return;const x=semNf(p,k);if(!x)return;
+    x.motivo=String(v||'').trim().slice(0,300);x.em=new Date().toISOString();x.por=quem();
+    redesenhar(p,k);
+    try{await savePedidoFS(p);if(x.motivo)toast('Motivo salvo ✔','tok');}catch(e){toast('Não consegui salvar: '+(e.message||e),'terr');}
   };
   window._nfopTirar=async function(pid,k,i){
     const p=ped(pid);if(!p)return;const L=(p.nfOperacionais&&p.nfOperacionais[k])||[];const a=L[i];if(!a)return;
@@ -110899,13 +110938,13 @@ ${l}`;
   // ── trava da finalização ──
   if(typeof _plRealizadoPendente==='function'){const _o=_plRealizadoPendente;_plRealizadoPendente=function(p){
     const r=_o.apply(this,arguments)||[];
-    try{if(p&&!p.isChumbador)Object.keys(K).forEach(k=>{if(precisa(p,k)&&!lista(p,k).length)r.push({k:'nf_'+k,l:'📎 Nota fiscal de '+K[k].l+' (PDF ou JPG)'});});}catch(e){}
+    try{if(p&&!p.isChumbador)Object.keys(K).forEach(k=>{if(precisa(p,k)&&!resolvido(p,k))r.push({k:'nf_'+k,l:semNf(p,k)?'📎 Motivo do SEM NF de '+K[k].l:'📎 Nota fiscal de '+K[k].l+' (PDF ou JPG) — ou marque SEM NF e escreva o motivo'});});}catch(e){}
     return r;};}
   if(typeof _plAvisoRealizadoPendente==='function'){const _o=_plAvisoRealizadoPendente;_plAvisoRealizadoPendente=function(p,falta){
     const r=_o.apply(this,arguments);
     try{if((falta||[]).some(f=>String(f.k).startsWith('nf_'))){const m=document.getElementById('pl-real-pend-modal');if(m){
       const t=m.querySelector('div[style*="font-size:1rem"]');if(t)t.textContent='Falta informar o realizado e as notas fiscais';
-      const d=m.querySelector('div[style*="margin:6px 0 12px"]');if(d)d.innerHTML=d.innerHTML.replace('informe quem fez e quanto custou cada serviço abaixo:','informe quem fez e quanto custou cada serviço e anexe a nota fiscal de cada operacional com valor (em 💰 Lançar Fornecedores ou na ficha da obra):');}}}catch(e){}
+      const d=m.querySelector('div[style*="margin:6px 0 12px"]');if(d)d.innerHTML=d.innerHTML.replace('informe quem fez e quanto custou cada serviço abaixo:','informe quem fez e quanto custou cada serviço e anexe a nota fiscal de cada operacional com valor — ou marque SEM NF e escreva o motivo (em 💰 Lançar Fornecedores ou na ficha da obra):');}}}catch(e){}
     return r;};}
   // ── Histórico de Pedidos ──
   let _exp=false;
@@ -110918,6 +110957,8 @@ ${l}`;
       const qd=s=>{try{return _histFmtQuando(s);}catch(e){return s||'';}};
       Object.keys(K).forEach(k=>{const L=lista(p,k);if(!L.length)return;const ult=L.map(a=>a.em||'').sort().pop()||'';
         ev.push({icone:'📎',titulo:'Nota fiscal de '+K[k].l+(L.length>1?' ('+L.length+' arquivos)':''),quandoTxt:qd(ult),detalhe:links(L)+(_exp?'':` <span style="font-size:.7rem;color:#94a3b8">· anexada por ${esc([...new Set(L.map(a=>a.por).filter(Boolean))].join(', ')||'—')}</span>`),cor:'#1d4ed8',ts:ts(ult)});});
+      Object.keys(K).forEach(k=>{if(lista(p,k).length||!semNfOk(p,k))return;const x=semNf(p,k);
+        ev.push({icone:'🚫',titulo:'Sem nota fiscal de '+K[k].l,quandoTxt:qd(x.em||''),detalhe:(_exp?'Motivo: '+x.motivo:'Motivo: '+esc(x.motivo)+` <span style="font-size:.7rem;color:#94a3b8">· marcado por ${esc(x.por||'—')}</span>`),cor:'#92400e',ts:ts(x.em||'')});});
       (((p&&p.fornGestao)||{}).gastosExtras||[]).forEach(e=>{const L=(e&&e.nf||[]).filter(a=>a&&a.url);if(!L.length)return;const ult=L.map(a=>a.em||'').sort().pop()||'';
         ev.push({icone:'📎',titulo:'Nota fiscal do gasto extra'+(e.motivo?' — '+e.motivo:''),quandoTxt:qd(ult),detalhe:(e.valor?(_exp?e.valor+' · ':esc(e.valor)+' · '):'')+links(L),cor:'#1d4ed8',ts:ts(ult)});});
       ev.sort((a,b)=>(a.ts||0)-(b.ts||0));
@@ -111165,82 +111206,136 @@ ${l}`;
 //   ao clicar em Proposta PDF a janela abre sozinha e, confirmando, o PDF continua.
 // • Gravado em doc.proposta.pag = {ent:{tem,pct,quando},parc:[{pct,quando}],ok,em,por} e o texto vai pra
 //   doc.proposta.pagamento (o mesmo que o PDF já usa em "Condições").
+// (2026-12-11, Clabonde) "igual é na emissão de pedido: o usuário escolhe a forma de pagamento da entrada, quantos dias para
+// pagar a entrada e o valor ou porcentagem; depois as parcelas em quantas vezes, forma de pagamento das parcelas e datas".
+// • Forma de pagamento separada: uma da entrada e uma das parcelas (antes era uma lista única de formas).
+// • Informar em % ou em R$ (o R$ usa o total da proposta; mostra o equivalente ao lado). Em R$ a soma tem que fechar o total;
+//   se o total mudar depois de confirmar, o PDF pede para conferir de novo.
+// • Gravado em doc.proposta.pag = {modo,total,ent:{tem,pct,valor,quando,forma},formaParc,parc:[{pct,valor,quando}],ok,em,por}.
 (function(){
   'use strict';
   const E=s=>(typeof _orcxEsc==='function'?_orcxEsc(s):String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])));
   const FORMAS=['PIX','Boleto','Cartão de crédito','Depósito','Transferência','Cheque'];
   const QUANDO=['Na aprovação do pedido','7 dias','15 dias','21 dias','28 dias','30 dias','45 dias','60 dias','90 dias','Na entrega','30 dias após a entrega','60 dias após a entrega'];
   const quem=()=>(typeof usuarioLogado!=='undefined'&&usuarioLogado&&(usuarioLogado.nomeExibicao||usuarioLogado.email))||'—';
-  const N=v=>{const n=parseFloat(String(v==null?'':v).replace(',','.'));return isNaN(n)?0:n;};
+  const N=v=>{if(typeof v==='number')return isNaN(v)?0:v;let s=String(v==null?'':v).trim();if(/,/.test(s))s=s.replace(/\./g,'').replace(',','.');const n=parseFloat(s);return isNaN(n)?0:n;};
   const P=n=>(Math.round(n*100)/100).toLocaleString('pt-BR',{maximumFractionDigits:2});
+  const R2=n=>Math.round(n*100)/100;
+  const BRL=n=>{try{return _orcxBRL(n);}catch(e){return'R$ '+Number(n||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});}};
+  const VAL=n=>Number(n||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  // total da proposta (o mesmo do PDF) — base para converter % ⇄ R$
+  function totalDoc(d){try{const t=orc2Totais(d);return R2(Number(t&&t.total)||0);}catch(e){return 0;}}
   function ehBK(d){try{const c=d&&d.crm&&d.crm.id&&typeof _orc5Card==='function'?_orc5Card(d.crm.id):null;
     const dom=id=>{const el=document.getElementById(id);return el?el.value:'';};const t=[d&&d.projeto&&d.projeto.empresa,d&&d.projeto&&d.projeto.job,dom('orcx-empresa'),dom('orcx-job'),c&&(c.nome||c.empresa||c.nomeFantasia)].join(' ').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase();
     return/BURGER\s*KING|\bBK\b/.test(t);}catch(e){return false;}}
-  function padrao(d){return ehBK(d)?{ent:{tem:true,pct:60,quando:'30 dias'},parc:[{pct:40,quando:'30 dias após a entrega'}],bk:true}
-    :{ent:{tem:true,pct:50,quando:'Na aprovação do pedido'},parc:[{pct:50,quando:'30 dias'}],bk:false};}
+  function padrao(d){return ehBK(d)?{modo:'pct',ent:{tem:true,pct:60,quando:'30 dias',forma:''},formaParc:'',parc:[{pct:40,quando:'30 dias após a entrega'}],bk:true}
+    :{modo:'pct',ent:{tem:true,pct:50,quando:'Na aprovação do pedido',forma:''},formaParc:'',parc:[{pct:50,quando:'30 dias'}],bk:false};}
   const qTxt=q=>{q=String(q||'').trim();if(!q)return'';return/^\d/.test(q)?'em '+q:q.charAt(0).toLowerCase()+q.slice(1);};
+  const lista3=L=>L.length>1?L.slice(0,-1).join(', ')+' e '+L[L.length-1]:(L[0]||'');
+  // texto das condições (vai no PDF em "Condições") — na unidade escolhida (% ou R$)
   function texto(g){
+    const vR=g.modo==='valor',u=x=>vR?BRL(N(x.valor)):P(N(x.pct))+'%',tem=x=>vR?N(x.valor)>0:N(x.pct)>0;
     const ps=[];
-    if(g.ent&&g.ent.tem&&N(g.ent.pct)>0)ps.push('Entrada de '+P(N(g.ent.pct))+'% '+qTxt(g.ent.quando));
-    const pc=(g.parc||[]).filter(x=>N(x.pct)>0);
-    if(pc.length===1)ps.push((ps.length?'saldo de ':'')+P(N(pc[0].pct))+'% '+qTxt(pc[0].quando));
-    else pc.forEach((x,i)=>ps.push((i+1)+'ª parcela de '+P(N(x.pct))+'% '+qTxt(x.quando)));
+    if(g.ent&&g.ent.tem&&tem(g.ent))ps.push('Entrada de '+u(g.ent)+' '+qTxt(g.ent.quando));
+    const pc=(g.parc||[]).filter(tem);
+    if(pc.length===1)ps.push((ps.length?'saldo de ':'')+u(pc[0])+' '+qTxt(pc[0].quando));
+    else if(pc.length>1){
+      const iguais=pc.every(x=>u(x)===u(pc[0]));const qs=pc.map(x=>String(x.quando||'').trim());
+      const dias=qs.every(q=>/^\d+ dias$/.test(q));
+      if(iguais)ps.push((ps.length?'saldo em ':'')+pc.length+' parcelas de '+u(pc[0])+' '+(dias?'em '+lista3(qs.map(q=>parseInt(q)))+' dias':lista3(qs.map(qTxt))));
+      else pc.forEach((x,i)=>ps.push((i+1)+'ª parcela de '+u(x)+' '+qTxt(x.quando)));
+    }
     return ps.join(' + ').replace(/^./,c=>c.toUpperCase());
   }
-  const soma=g=>(g.ent&&g.ent.tem?N(g.ent.pct):0)+(g.parc||[]).reduce((s,x)=>s+N(x.pct),0);
-  function atual(d){const p=(d&&d.proposta)||{};return p.pag&&p.pag.parc?JSON.parse(JSON.stringify(p.pag)):padrao(d);}
+  // forma de pagamento (vai no PDF em "Forma de pagamento"): uma por parte, como na emissão
+  function formaTxt(g){
+    const fe=g.ent&&g.ent.tem?String(g.ent.forma||'').trim():'',fp=(g.parc||[]).length?String(g.formaParc||'').trim():'';
+    if(fe&&fp)return fe.toLowerCase()===fp.toLowerCase()?fe:'Entrada: '+fe+' · Parcelas: '+fp;
+    return fe||fp;}
+  // valores e % sempre coerentes com o total
+  function sincronizar(g,tot){
+    const itens=[].concat(g.ent&&g.ent.tem?[g.ent]:[],g.parc||[]);
+    itens.forEach(x=>{if(g.modo==='valor'){x.valor=x.valor===''?'':R2(N(x.valor));x.pct=tot>0&&x.valor!==''?Math.round(N(x.valor)/tot*1e6)/1e4:'';}
+      else{x.pct=x.pct===''?'':N(x.pct);x.valor=tot>0&&x.pct!==''?R2(tot*N(x.pct)/100):'';}});
+  }
+  const somaPct=g=>(g.ent&&g.ent.tem?N(g.ent.pct):0)+(g.parc||[]).reduce((s,x)=>s+N(x.pct),0);
+  const somaVal=g=>R2((g.ent&&g.ent.tem?N(g.ent.valor):0)+(g.parc||[]).reduce((s,x)=>s+N(x.valor),0));
+  function fecha(g,tot){return g.modo==='valor'?(tot>0&&Math.abs(somaVal(g)-tot)<0.05):Math.abs(somaPct(g)-100)<0.01;}
+  function atual(d){const p=(d&&d.proposta)||{};const g=p.pag&&p.pag.parc?JSON.parse(JSON.stringify(p.pag)):padrao(d);
+    if(!g.modo)g.modo='pct';g.ent=g.ent||{tem:false};
+    // orçamentos de antes (forma única para tudo): a mesma forma vai para a entrada e para as parcelas
+    if(!('forma' in g.ent)&&!('formaParc' in g)){const f=formasDe(p.formaPag);const um=f.sel[0]||f.outro||'';g.ent.forma=um;g.formaParc=um;}
+    return g;}
   window._orcPagTexto=texto;
-  // ── card fixo no painel lateral, embaixo de "Dados do projeto" (2026-12-10) ──
-  // Guilherme: "coloca as formas de pagamento nesse espaço em branco embaixo de dados do projeto… obrigatório antes de
-  // emitir um pdf… sem emitir o pdf tudo bem pode ficar sem". Substitui a janela (que saía sem estilo).
+  function formasDe(t){t=String(t||'').trim();if(!t)return{sel:[],outro:''};const sel=[],out=[];
+    t.split(/\s*(?:,|\/|\bou\b|\be\b|\+)\s*/i).filter(Boolean).forEach(x=>{const f=FORMAS.find(F=>F.toLowerCase()===x.toLowerCase()||(F==='Cartão de crédito'&&/cart/i.test(x))||(F==='Transferência'&&/transf|ted/i.test(x)));if(f){if(!sel.includes(f))sel.push(f);}else out.push(x);});
+    return{sel,outro:out.join(' ')};}
   let G=null,gDoc=null;
   const box=()=>document.getElementById('oxl-pag');
+  function valido(g,tot){
+    const tem=x=>g.modo==='valor'?N(x.valor)>0:N(x.pct)>0;
+    if(g.ent.tem&&(!tem(g.ent)||!String(g.ent.quando||'').trim()||!String(g.ent.forma||'').trim()))return false;
+    if((g.parc||[]).some(x=>!tem(x)||!String(x.quando||'').trim()))return false;
+    if((g.parc||[]).length&&!String(g.formaParc||'').trim())return false;
+    if(!(g.ent.tem||(g.parc||[]).length))return false;
+    return fecha(g,tot);}
   function guardar(){const d=orc2&&orc2.doc;if(!d||!G)return;
-    const s=soma(G),valido=Math.abs(s-100)<0.01&&!(G.parc||[]).some(x=>!(N(x.pct)>0)||!String(x.quando||'').trim())&&!(G.ent.tem&&(!(N(G.ent.pct)>0)||!String(G.ent.quando||'').trim()));
+    const tot=totalDoc(d);sincronizar(G,tot);const ok0=valido(G,tot);
     const eraOk=!!(d.proposta&&d.proposta.pag&&d.proposta.pag.ok);
     d.proposta=Object.assign({},d.proposta||{});
-    d.proposta.pag={ent:{tem:!!G.ent.tem,pct:G.ent.tem?N(G.ent.pct):0,quando:G.ent.tem?String(G.ent.quando||'').trim():''},parc:(G.parc||[]).map(x=>({pct:N(x.pct),quando:String(x.quando||'').trim()})),ok:eraOk&&valido,
+    const it=x=>({pct:x.pct===''?0:N(x.pct),valor:x.valor===''?0:N(x.valor),quando:String(x.quando||'').trim()});
+    d.proposta.pag={modo:G.modo,total:tot,ent:G.ent.tem?Object.assign({tem:true,forma:String(G.ent.forma||'').trim()},it(G.ent)):{tem:false,pct:0,valor:0,quando:'',forma:''},
+      formaParc:(G.parc||[]).length?String(G.formaParc||'').trim():'',parc:(G.parc||[]).map(it),ok:eraOk&&ok0,
       em:(d.proposta.pag&&d.proposta.pag.em)||null,por:(d.proposta.pag&&d.proposta.pag.por)||null};
     if(d.proposta.pag.ok)d.proposta.pagamento=texto(G);
     d.proposta.formaPag=formaTxt(G);
     try{_orc2GuardarRascunho();}catch(e){}
-    return valido;}
+    return ok0;}
   function estado(){const d=orc2&&orc2.doc,b=box();if(!d||!b||!G)return;
-    const ok=!!(d.proposta&&d.proposta.pag&&d.proposta.pag.ok),s=soma(G),cem=Math.abs(s-100)<0.01;
+    const tot=totalDoc(d);sincronizar(G,tot);
+    const ok=!!(d.proposta&&d.proposta.pag&&d.proposta.pag.ok),cem=fecha(G,tot);
     b.querySelector('.opg-card').classList.toggle('ok',ok);
-    const sm=b.querySelector('.opg-soma');if(sm){sm.className='opg-soma '+(cem?'ok':'x');sm.textContent=cem?'✅ Soma 100%':'⚠️ Soma em '+P(s)+'% — precisa fechar 100%';}
-    const pv=b.querySelector('.opg-prev b');if(pv){const ft=formaTxt(G);pv.textContent=(texto(G)||'—')+(ft?' — via '+ft:'');}
+    const sm=b.querySelector('.opg-soma');if(sm){sm.className='opg-soma '+(cem?'ok':'x');
+      sm.textContent=G.modo==='valor'?(tot>0?(cem?'✅ Soma '+BRL(tot)+' (total da proposta)':'⚠️ Soma em '+BRL(somaVal(G))+' — precisa fechar '+BRL(tot)):'⚠️ A proposta ainda não tem valor — use %')
+        :(cem?'✅ Soma 100%'+(tot>0?' ('+BRL(tot)+')':''):'⚠️ Soma em '+P(somaPct(G))+'% — precisa fechar 100%');}
+    // equivalente ao lado de cada valor (R$ quando digita %, % quando digita R$)
+    b.querySelectorAll('[data-eq]').forEach(el=>{const k=el.getAttribute('data-eq'),x=k==='e'?G.ent:(G.parc||[])[+k];if(!x){el.textContent='';return;}
+      el.textContent=G.modo==='valor'?(x.pct!==''&&N(x.valor)>0?'= '+P(N(x.pct))+'%':''):(tot>0&&N(x.pct)>0?'= '+BRL(N(x.valor)):'');});
+    const pv=b.querySelector('.opg-prev b');if(pv){const ft=formaTxt(G);pv.textContent=(texto(G)||'—')+(ft?' — '+ft:'');}
     const st=b.querySelector('.opg-st');if(st)st.innerHTML=ok?'✅ Confirmada':'Falta confirmar';
     const bt=b.querySelector('.opg-conf');if(bt)bt.style.display=ok?'none':'';
     const av=b.querySelector('.opg-av');if(av)av.style.display=ok?'none':'';}
   function linhaQ(id,v){v=String(v||'');const lista=!v||QUANDO.includes(v);
     return`<select class="fc opg-in" onchange="_orcPagQ('${id}',this.value)">${QUANDO.map(q=>`<option value="${E(q)}" ${q===v?'selected':''}>${E(q)}</option>`).join('')}<option value="__o" ${lista?'':'selected'}>Outro prazo…</option></select>
       <input class="fc no-upper opg-in opg-outro" id="${id}" type="${lista?'hidden':'text'}" value="${E(v||QUANDO[0])}" placeholder="Ex.: 35 dias" oninput="_orcPagLer()">`;}
-  window._orcPagQ=function(id,val){const i=document.getElementById(id);if(!i)return;
-    if(val==='__o'){i.type='text';i.value='';i.focus();}else{i.type='hidden';i.value=val;}_orcPagLer();};
-  function formasDe(t){t=String(t||'').trim();if(!t)return{sel:[],outro:''};const sel=[],out=[];
-    t.split(/\s*(?:,|\/|\bou\b|\be\b|\+)\s*/i).filter(Boolean).forEach(x=>{const f=FORMAS.find(F=>F.toLowerCase()===x.toLowerCase()||(F==='Cartão de crédito'&&/cart/i.test(x))||(F==='Transferência'&&/transf|ted/i.test(x)));if(f){if(!sel.includes(f))sel.push(f);}else out.push(x);});
-    return{sel,outro:out.join(' ')};}
-  const formaTxt=g=>{const L=(g.formas||[]).slice();if(g.outroF&&String(g.outroF).trim())L.push(String(g.outroF).trim());return L.length>1?L.slice(0,-1).join(', ')+' ou '+L[L.length-1]:(L[0]||'');};
-  window._orcPagForma=function(f){_orcPagLer();const L=G.formas=G.formas||[];
-    if(f==='__o'){G.temOutroF=!G.temOutroF;if(!G.temOutroF)G.outroF='';}else{const i=L.indexOf(f);if(i>=0)L.splice(i,1);else L.push(f);}
-    guardar();desenhar();if(f==='__o'&&G.temOutroF)setTimeout(()=>{const x=document.getElementById('orcpag-forma-o');if(x)x.focus();},20);};
+  function linhaF(id,v){v=String(v||'');const naLista=!v||FORMAS.includes(v);
+    return`<select class="fc opg-in${v?'':' opg-vazio'}" onchange="_orcPagQ('${id}',this.value,true)"><option value="" ${v?'':'selected'}>Escolha…</option>${FORMAS.map(f=>`<option value="${E(f)}" ${f===v?'selected':''}>${E(f)}</option>`).join('')}<option value="__o" ${naLista?'':'selected'}>Outra…</option></select>
+      <input class="fc no-upper opg-in opg-outro" id="${id}" type="${naLista?'hidden':'text'}" value="${E(v)}" placeholder="Qual? Ex.: permuta" oninput="_orcPagLer()">`;}
+  window._orcPagQ=function(id,val,forma){const i=document.getElementById(id);if(!i)return;
+    if(val==='__o'){i.type='text';i.value='';i.focus();}else{i.type='hidden';i.value=val;}
+    if(forma){const s=i.previousElementSibling;if(s)s.classList.toggle('opg-vazio',!val);}
+    _orcPagLer();};
+  window._orcPagModo=function(m){_orcPagLer();const d=orc2&&orc2.doc;const tot=totalDoc(d);
+    if(m==='valor'&&!(tot>0)){toast('A proposta ainda não tem valor total — informe em %','terr');return;}
+    sincronizar(G,tot);G.modo=m;guardar();desenhar();};
   function desenhar(){
     const b=box(),d=orc2&&orc2.doc;if(!b||!d||!G)return;
-    const L=G.parc||[];
-    const linha=(rot,idp,vp,idq,vq)=>`<div class="opg-l"><div class="opg-rot">${rot}</div><div class="opg-cp"><label>%<input class="fc opg-in" inputmode="decimal" id="${idp}" value="${vp===''?'':P(N(vp))}" oninput="_orcPagLer()"></label><label>Quando${linhaQ(idq,vq)}</label></div></div>`;
+    const L=G.parc||[],vR=G.modo==='valor';
+    const campoV=(id,x)=>{const v=vR?(x.valor===''||x.valor==null?'':VAL(N(x.valor))):(x.pct===''||x.pct==null?'':P(N(x.pct)));
+      return`<label>${vR?'Valor R$':'%'}<input class="fc opg-in" inputmode="decimal" id="${id}" value="${v}" oninput="_orcPagLer()"></label>`;};
+    const linha=(rot,idv,x,idq,eq)=>`<div class="opg-l"><div class="opg-rot">${rot}</div><div class="opg-cp${vR?' rs':''}">${campoV(idv,x)}<label>Quando${linhaQ(idq,x.quando)}</label></div><div class="opg-eq" data-eq="${eq}"></div></div>`;
     b.innerHTML=`<div class="opg-card">
       <div class="opg-h"><b>💳 Forma de pagamento</b><span class="opg-st"></span></div>
       ${G.bk&&!(d.proposta&&d.proposta.pag)?'<div class="opg-dica">Padrão Burger King — mude se precisar.</div>':!(d.proposta&&d.proposta.pag)?'<div class="opg-dica">Padrão 50% + 1 parcela — mude se precisar.</div>':''}
-      <div class="opg-sec" style="margin-top:2px">Como o cliente paga</div>
-      <div class="opg-fp">${FORMAS.map(f=>`<button type="button" class="${(G.formas||[]).includes(f)?'on':''}" onclick="_orcPagForma('${f}')">${f==='PIX'?'⚡ ':f==='Boleto'?'🧾 ':f.startsWith('Cartão')?'💳 ':f==='Cheque'?'✍️ ':'🏦 '}${f}</button>`).join('')}<button type="button" class="${G.temOutroF?'on':''}" onclick="_orcPagForma('__o')">＋ Outra</button></div>
-      ${G.temOutroF?`<input class="fc no-upper opg-in" id="orcpag-forma-o" value="${E(G.outroF||'')}" placeholder="Qual? Ex.: permuta" oninput="_orcPagLer()">`:''}
+      <div class="opg-sec" style="margin-top:2px">Valores em</div>
+      <div class="opg-seg"><button type="button" class="${!vR?'on':''}" onclick="_orcPagModo('pct')">Em %</button><button type="button" class="${vR?'on':''}" onclick="_orcPagModo('valor')">Em R$</button></div>
       <div class="opg-sec">Entrada</div>
       <div class="opg-seg"><button type="button" class="${G.ent.tem?'on':''}" onclick="_orcPagEnt(true)">Tem entrada</button><button type="button" class="${!G.ent.tem?'on':''}" onclick="_orcPagEnt(false)">Sem entrada</button></div>
-      ${G.ent.tem?linha('Entrada','orcpag-ep',G.ent.pct,'orcpag-eq',G.ent.quando):''}
+      ${G.ent.tem?`<label class="opg-lb">Forma de pagamento da entrada${linhaF('orcpag-ef',G.ent.forma)}</label>${linha('Valor e prazo da entrada','orcpag-ep',G.ent,'orcpag-eq','e')}`:''}
       <div class="opg-sec">Parcelas${G.ent.tem?' (restante)':''}</div>
-      <div class="opg-np"><select class="fc opg-in" onchange="_orcPagN(this.value)">${[0,1,2,3,4,5,6,7,8,9,10].map(n=>`<option value="${n}" ${n===L.length?'selected':''}>${n===0?'Sem parcelas':n+(n===1?' parcela':' parcelas')}</option>`).join('')}</select>${L.length>1?'<button type="button" class="opg-lk" onclick="_orcPagDividir()">⚖ Dividir igual</button>':''}</div>
-      ${L.map((x,i)=>linha((i+1)+'ª parcela','orcpag-p'+i,x.pct,'orcpag-q'+i,x.quando)).join('')}
+      <label class="opg-lb">Número de parcelas<div class="opg-np"><select class="fc opg-in" onchange="_orcPagN(this.value)">${[0,1,2,3,4,5,6,7,8,9,10].map(n=>`<option value="${n}" ${n===L.length?'selected':''}>${n===0?'Sem parcelas':n+(n===1?' parcela':' parcelas')}</option>`).join('')}</select>${L.length>1?'<button type="button" class="opg-lk" onclick="_orcPagDividir()">⚖ Dividir igual</button>':''}</div></label>
+      ${L.length?`<label class="opg-lb">Forma de pagamento das parcelas${linhaF('orcpag-pf',G.formaParc)}</label>`:''}
+      ${L.map((x,i)=>linha((i+1)+'ª parcela','orcpag-p'+i,x,'orcpag-q'+i,i)).join('')}
       <div class="opg-soma"></div>
       <div class="opg-prev"><small>Sai na proposta assim:</small><b></b></div>
       <div class="opg-av">⚠️ Sem confirmar, o PDF da proposta não sai.</div>
@@ -111254,22 +111349,27 @@ ${l}`;
     const intocado=!(d.proposta&&d.proposta.pag);
     if(!forcar&&gDoc!==d&&mexendo&&b.firstChild){gDoc=d;return;}
     if(!forcar&&gDoc===d&&b.firstChild){
-      if(intocado&&!mexendo&&G&&!!G.bk!==ehBK(d)){const fm={formas:G.formas,outroF:G.outroF,temOutroF:G.temOutroF};G=Object.assign(padrao(d),fm);desenhar();}
+      if(intocado&&!mexendo&&G&&!!G.bk!==ehBK(d)){const fm={modo:G.modo};const fe=G.ent.forma,fp=G.formaParc;G=Object.assign(padrao(d),fm);G.ent.forma=fe;G.formaParc=fp;desenhar();}
+      else if(!mexendo)estado();   // total da proposta mudou: atualiza os R$ / %
       return;}
-    gDoc=d;G=atual(d);if(intocado)G.bk=ehBK(d);{const f=formasDe(d.proposta&&d.proposta.formaPag);G.formas=f.sel;G.outroF=f.outro;G.temOutroF=!!f.outro;}desenhar();
+    gDoc=d;G=atual(d);if(intocado)G.bk=ehBK(d);desenhar();
   };
   window._orcPagLer=function(){if(!G)return;
-    const v=id=>(document.getElementById(id)||{}).value;
-    if(G.ent.tem){const a=v('orcpag-ep'),b=v('orcpag-eq');if(a!=null)G.ent.pct=a===''?'':N(a);if(b!=null)G.ent.quando=b;}
-    (G.parc||[]).forEach((x,i)=>{const a=v('orcpag-p'+i),b=v('orcpag-q'+i);if(a!=null)x.pct=a===''?'':N(a);if(b!=null)x.quando=b;});
-    {const o=v('orcpag-forma-o');if(o!=null)G.outroF=o;}
+    const v=id=>(document.getElementById(id)||{}).value,k=G.modo==='valor'?'valor':'pct';
+    if(G.ent.tem){const a=v('orcpag-ep'),b=v('orcpag-eq'),f=v('orcpag-ef');if(a!=null)G.ent[k]=a===''?'':N(a);if(b!=null)G.ent.quando=b;if(f!=null)G.ent.forma=f;}
+    {const f=v('orcpag-pf');if(f!=null)G.formaParc=f;}
+    (G.parc||[]).forEach((x,i)=>{const a=v('orcpag-p'+i),b=v('orcpag-q'+i);if(a!=null)x[k]=a===''?'':N(a);if(b!=null)x.quando=b;});
     guardar();estado();};
-  window._orcPagEnt=function(t){_orcPagLer();G.ent.tem=!!t;if(t&&!(N(G.ent.pct)>0))G.ent.pct=50;
+  window._orcPagEnt=function(t){_orcPagLer();G.ent.tem=!!t;
+    if(t&&!(N(G.ent.pct)>0)&&!(N(G.ent.valor)>0)){G.ent.pct=50;G.ent.valor='';if(G.modo==='valor'){const tot=totalDoc(orc2.doc);G.ent.valor=R2(tot/2);}}
     if((G.parc||[]).length)window._orcPagDividir(true);else{guardar();desenhar();}};
-  window._orcPagN=function(n){_orcPagLer();n=parseInt(n)||0;const L=G.parc||[];while(L.length<n)L.push({pct:'',quando:L.length?(parseInt(L[L.length-1].quando)||30)+30+' dias':'30 dias'});L.length=n;G.parc=L;
+  window._orcPagN=function(n){_orcPagLer();n=parseInt(n)||0;const L=G.parc||[];while(L.length<n)L.push({pct:'',valor:'',quando:L.length?(parseInt(L[L.length-1].quando)||30)+30+' dias':'30 dias'});L.length=n;G.parc=L;
     if(n)window._orcPagDividir(true);else{guardar();desenhar();}};
   window._orcPagDividir=function(silencio){if(!silencio)_orcPagLer();const L=G.parc||[];if(!L.length){desenhar();return;}
-    const rest=100-(G.ent.tem?N(G.ent.pct):0),cada=Math.floor(rest/L.length*100)/100;L.forEach((x,i)=>{x.pct=i===L.length-1?Math.round((rest-cada*(L.length-1))*100)/100:cada;});guardar();desenhar();};
+    if(G.modo==='valor'){const tot=totalDoc(orc2.doc),rest=R2(tot-(G.ent.tem?N(G.ent.valor):0)),cada=Math.floor(rest/L.length*100)/100;
+      L.forEach((x,i)=>{x.valor=i===L.length-1?R2(rest-cada*(L.length-1)):cada;});}
+    else{const rest=100-(G.ent.tem?N(G.ent.pct):0),cada=Math.floor(rest/L.length*100)/100;L.forEach((x,i)=>{x.pct=i===L.length-1?Math.round((rest-cada*(L.length-1))*100)/100:cada;});}
+    guardar();desenhar();};
   // compatível com quem ainda chama a janela (card de Condições, PDF): leva até o card e destaca
   let depois=null;
   window._orcPagAbrir=function(cb){
@@ -111281,12 +111381,14 @@ ${l}`;
   };
   window._orcPagConfirmar=function(){
     _orcPagLer();const d=orc2&&orc2.doc;if(!d||!G)return;
-    if(!formaTxt(G)){toast('Escolha como o cliente paga (PIX, boleto, cartão…)','terr');return;}
-    if(G.ent.tem&&!(N(G.ent.pct)>0)){toast('Informe o % da entrada','terr');return;}
+    const tot=totalDoc(d),vR=G.modo==='valor',tem=x=>vR?N(x.valor)>0:N(x.pct)>0;
+    if(G.ent.tem&&!String(G.ent.forma||'').trim()){toast('Escolha a forma de pagamento da entrada','terr');return;}
+    if(G.ent.tem&&!tem(G.ent)){toast(vR?'Informe o valor da entrada':'Informe o % da entrada','terr');return;}
     if(G.ent.tem&&!String(G.ent.quando||'').trim()){toast('Informe quando é a entrada','terr');return;}
-    if((G.parc||[]).some(x=>!(N(x.pct)>0)||!String(x.quando||'').trim())){toast('Preencha o % e o quando de cada parcela','terr');return;}
-    if(!(G.ent.tem&&N(G.ent.pct)>0)&&!(G.parc||[]).length){toast('Informe a entrada ou as parcelas','terr');return;}
-    const s=soma(G);if(Math.abs(s-100)>0.01){toast('A soma está em '+P(s)+'% — precisa fechar 100%','terr');return;}
+    if((G.parc||[]).length&&!String(G.formaParc||'').trim()){toast('Escolha a forma de pagamento das parcelas','terr');return;}
+    if((G.parc||[]).some(x=>!tem(x)||!String(x.quando||'').trim())){toast(vR?'Preencha o valor e o quando de cada parcela':'Preencha o % e o quando de cada parcela','terr');return;}
+    if(!(G.ent.tem&&tem(G.ent))&&!(G.parc||[]).length){toast('Informe a entrada ou as parcelas','terr');return;}
+    if(!fecha(G,tot)){toast(vR?'A soma está em '+BRL(somaVal(G))+' — precisa fechar '+BRL(tot):'A soma está em '+P(somaPct(G))+'% — precisa fechar 100%','terr');return;}
     guardar();d.proposta.pag.ok=true;d.proposta.pag.em=new Date().toISOString();d.proposta.pag.por=quem();d.proposta.pagamento=texto(G);
     try{_orc2GuardarRascunho();}catch(e){}
     toast('💳 Forma de pagamento confirmada','tok');estado();
@@ -111305,7 +111407,10 @@ ${l}`;
     return h;};}
   // ── PDF só com forma de pagamento confirmada ──
   if(typeof orc2Pdf==='function'){const _pdf=orc2Pdf;orc2Pdf=async function(){
-    try{const d=orc2&&orc2.doc;if(d&&!(d.proposta&&d.proposta.pag&&d.proposta.pag.ok)){const self=this,args=arguments;
+    try{const d=orc2&&orc2.doc;const pg=d&&d.proposta&&d.proposta.pag;
+      if(pg&&pg.ok&&pg.modo==='valor'){const tot=totalDoc(d),sv=R2((pg.ent&&pg.ent.tem?N(pg.ent.valor):0)+(pg.parc||[]).reduce((s,x)=>s+N(x.valor),0));
+        if(Math.abs(sv-tot)>=0.05){pg.ok=false;G=null;gDoc=null;try{_orc2GuardarRascunho();}catch(e){}window._orcPagSide(true);toast('💳 O total da proposta mudou ('+BRL(tot)+'): ajuste os valores do pagamento e confirme de novo','twar');}}
+      if(d&&!(d.proposta&&d.proposta.pag&&d.proposta.pag.ok)){const self=this,args=arguments;
       toast('💳 Antes do PDF, confirme a forma de pagamento (painel à direita)','twar');window._orcPagAbrir(()=>orc2Pdf.apply(self,args));return;}}catch(e){console.warn('pagamento (pdf)',e);}
     return _pdf.apply(this,arguments);};}
   const st=document.createElement('style');st.textContent=`
@@ -111344,10 +111449,721 @@ ${l}`;
     #oxl-pag .opg-av{font-size:.68rem;font-weight:700;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:5px 8px}
     #oxl-pag .opg-conf{border:none;border-radius:10px;padding:9px 10px;font-size:.78rem;font-weight:800;cursor:pointer;font-family:inherit;background:#16a34a;color:#fff;box-shadow:0 3px 10px rgba(22,163,74,.25)}
     #oxl-pag .opg-conf:hover{filter:brightness(1.05)}
+    #oxl-pag .opg-cp.rs{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+    #oxl-pag .opg-eq{font-size:.64rem;color:#64748b;font-weight:700;min-height:0}
+    #oxl-pag .opg-eq:empty{display:none}
+    #oxl-pag select.opg-vazio{color:#94a3b8}
+    #oxl-pag .opg-lb select,#oxl-pag .opg-lb .opg-np{margin-top:0}
     .orcpag-res{display:flex;justify-content:space-between;align-items:center;gap:10px;border:1.5px solid #e2e8f0;border-radius:10px;padding:9px 12px;cursor:pointer;background:#fff;font-size:.82rem}
     .orcpag-res b{font-size:.74rem;white-space:nowrap;color:#1a2b5e}.orcpag-res.pend{border-color:#f59e0b;background:#fffbeb}.orcpag-res.pend b{color:#b45309}
     .orcpag-res:hover{border-color:#94a3b8}
 `;
+  document.head.appendChild(st);
+})();
+</script>
+<script>
+// ══ PROJETOS → 💰 COMISSIONAMENTO DO SUPERVISOR (build 2026-12-11.1) ═════════════════════════════════════
+// Pedido do Clabonde (11/12/2026): menu COMISSIONAMENTO dentro de Projetos, aberto só pelo supervisor da área
+// (usuário de PROJETOS com nível Supervisor ou acima) e pelos administradores.
+// Regra do bônus:
+//  • o supervisor começa o mês com R$ 450,00 de bônus;
+//  • cada projeto atrasado desconta 10% do bônus no 1º dia de atraso e mais 2% a cada dia a mais
+//    (1 dia = 10%, 2 dias = 12%, 3 dias = 14%...);
+//  • os descontos de todos os projetos se somam; quando passam de R$ 450,00 o bônus fica NEGATIVO (é mostrado assim).
+// Base: a MESMA dos Indicadores de Projetos (window._projIndBase) — prazo do projeto e data real de conclusão
+// iguais aos da Lista/Indicadores, sem limpezas em lote, N.A. nem venda cancelada.
+// Mês: o projeto conta no mês do PRAZO de entrega dele. Projeto ainda não entregue com o prazo vencido continua
+// somando dias de atraso (até hoje) até ser entregue. Dias de atraso = dias corridos, igual aos Indicadores.
+// Só leitura: nada é gravado em pedido nem na configuração.
+(function(){
+  const BONUS=450;
+  const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const brl=v=>(v<0?'− ':'')+'R$ '+Math.abs(v).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const fmt=d=>{try{return fmtD(d);}catch(e){return d||'—';}};
+  const dias=(a,b)=>Math.round((new Date(b+'T12:00:00')-new Date(a+'T12:00:00'))/86400000);
+  const pctAtraso=d=>d>=1?10+2*(d-1):0;
+  let _mes={y:new Date().getFullYear(),m:new Date().getMonth()+1};
+
+  function podeVer(){
+    try{
+      const u=_getUserCat();if(u.isAdm)return true;
+      return _minhasCats().includes('PROJETOS')&&_nivelRank(_nivelDe(u.email))>=2;
+    }catch(e){return false;}
+  }
+
+  // ── aba e seção ──
+  function garantir(){
+    const tabs=document.getElementById('proj-main-tabs');if(!tabs)return false;
+    let b=document.getElementById('pcom-tab-btn');
+    if(!b){
+      b=document.createElement('button');b.type='button';b.id='pcom-tab-btn';b.className='dash-tab proj-main-tab';
+      b.textContent='💰 Comissionamento';
+      b.onclick=function(){projSetTab('comissionamento',this);};
+      const ind=[...tabs.querySelectorAll('.proj-main-tab')].find(x=>/Indicadores/.test(x.textContent));
+      if(ind)ind.insertAdjacentElement('afterend',b);else tabs.appendChild(b);
+    }
+    b.style.display=podeVer()?'':'none';
+    if(!document.getElementById('proj-sec-comissionamento')){
+      const ref=document.getElementById('proj-sec-indicadores');if(!ref||!ref.parentNode)return false;
+      const s=document.createElement('div');s.id='proj-sec-comissionamento';s.style.display='none';
+      s.innerHTML=`<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px">
+          <div class="dash-mes-nav" style="margin:0">
+            <button onclick="pcomMesMov(-1)" type="button">◀</button>
+            <div class="dash-mes-label" id="pcom-mes-lbl" style="min-width:150px"></div>
+            <button onclick="pcomMesMov(1)" type="button">▶</button>
+          </div>
+        </div>
+        <div id="pcom-body"></div>`;
+      ref.parentNode.insertBefore(s,ref.nextSibling);
+    }
+    if(!document.getElementById('pcom-css')){
+      const st=document.createElement('style');st.id='pcom-css';st.textContent=`
+        #proj-sec-comissionamento .pcom-regra{font-size:.74rem;color:#475569;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:9px 12px;margin:-2px 0 14px;line-height:1.5}
+        #proj-sec-comissionamento .pcom-t{width:100%;table-layout:fixed}
+        #proj-sec-comissionamento .pcom-t td,#proj-sec-comissionamento .pcom-t th{vertical-align:middle}
+        #proj-sec-comissionamento .pcom-t td.pcom-n,#proj-sec-comissionamento .pcom-t th.pcom-n{text-align:center;white-space:nowrap}
+        #proj-sec-comissionamento .pcom-t tbody tr{cursor:pointer}
+        #proj-sec-comissionamento .pcom-cli{font-weight:700;color:#0f172a;overflow-wrap:anywhere}
+        #proj-sec-comissionamento .pcom-os{font-size:.68rem;color:#94a3b8;margin-top:1px;white-space:nowrap}
+        #proj-sec-comissionamento .pcom-chip{display:inline-block;border-radius:20px;padding:2px 9px;font-size:.7rem;font-weight:800;white-space:nowrap}
+        #proj-sec-comissionamento .pcom-chip.r{background:#fee2e2;color:#b91c1c}
+        #proj-sec-comissionamento .pcom-chip.v{background:#dcfce7;color:#166534}
+        #proj-sec-comissionamento .pcom-chip.a{background:#fef3c7;color:#92400e}
+        #proj-sec-comissionamento .pcom-tot td{background:#f8fafc;font-weight:800;cursor:default}
+        #proj-sec-comissionamento .pcom-vazio{text-align:center;padding:20px;color:var(--ink4);font-size:.82rem}
+        @media(max-width:760px){
+          #proj-sec-comissionamento .pcom-t thead{display:none}
+          #proj-sec-comissionamento .pcom-t,#proj-sec-comissionamento .pcom-t tbody,#proj-sec-comissionamento .pcom-t tr,#proj-sec-comissionamento .pcom-t td{display:block;width:auto}
+          #proj-sec-comissionamento .pcom-t tr{border:1px solid #e2e8f0;border-radius:10px;margin-bottom:8px;padding:6px 0}
+          #proj-sec-comissionamento .pcom-t td{border:none!important;padding:3px 12px!important;text-align:left!important}
+          #proj-sec-comissionamento .pcom-t td[data-l]::before{content:attr(data-l) ': ';font-size:.7rem;color:#64748b;font-weight:600}
+        }`;
+      document.head.appendChild(st);
+    }
+    return true;
+  }
+  setInterval(garantir,2000);garantir();
+
+  // ── filtro de mês (componente padrão: mês + ano, sem "Todos os meses" — o bônus é de um mês só) ──
+  window.pcomMesMov=function(dir){
+    _mes.m+=dir;if(_mes.m>12){_mes.m=1;_mes.y++;}if(_mes.m<1){_mes.m=12;_mes.y--;}render();
+  };
+  try{_MESX_NAV.push({fn:'pcomMesMov',hide:['pcomMesMov'],lbl:'pcom-mes-lbl',tipo:'ym',todos:false,
+    get:()=>_mes,set:(y,m)=>{_mes={y,m:m||_mes.m};render();}});}catch(e){console.warn('Comissionamento: filtro de mês',e);}
+
+  // ── cálculo ──
+  function calcular(){
+    const hoje=_hojeIso();
+    const mm=_mes.y+'-'+String(_mes.m).padStart(2,'0');
+    const base=(typeof window._projIndBase==='function'?window._projIndBase():[])||[];
+    const atrasados=[],noPrazo=[];
+    base.forEach(r=>{
+      try{
+        if(!r||!r.prazo||String(r.prazo).slice(0,7)!==mm)return;
+        if(r.conc&&r.conc.data){
+          const d=dias(r.prazo,r.conc.data);
+          if(d>=1)atrasados.push({r,entregue:r.conc.data,d,aberto:false});
+          else noPrazo.push({r,entregue:r.conc.data,antes:-d});
+        }else if(r.aberto&&r.prazo<hoje){
+          atrasados.push({r,entregue:null,d:dias(r.prazo,hoje),aberto:true});
+        }
+      }catch(e){console.warn('Comissionamento: pedido ignorado',r&&r.p&&r.p.os,e);}
+    });
+    atrasados.forEach(x=>{x.pct=pctAtraso(x.d);x.valor=BONUS*x.pct/100;});
+    atrasados.sort((a,b)=>b.d-a.d||String(a.r.prazo).localeCompare(String(b.r.prazo)));
+    noPrazo.sort((a,b)=>String(a.r.prazo).localeCompare(String(b.r.prazo)));
+    const descPct=atrasados.reduce((s,x)=>s+x.pct,0);
+    const desc=atrasados.reduce((s,x)=>s+x.valor,0);
+    const diasTot=atrasados.reduce((s,x)=>s+x.d,0);
+    return{atrasados,noPrazo,descPct,desc,diasTot,saldo:BONUS-desc};
+  }
+
+  const nomeCli=p=>{try{return _pedNome(p);}catch(e){return p.cliente||'—';}};
+  // abre o projeto pelo data-pid (sem o id no onclick, pra o radar não pendurar etiquetas nas linhas desta tela)
+  window.pcomAbrir=function(id){if(!id)return;try{projIniciarOuAbrirChecklist(id);}catch(e){try{lpAbrirDetalhe(id);}catch(x){}}};
+  const abrir=id=>`pcomAbrir(this.dataset.pid)" data-pid="${esc(id)}`;
+  const celProj=r=>`<td><div class="pcom-cli">${esc(nomeCli(r.p))}</div><div class="pcom-os">OS ${esc(r.p.os||'—')}</div></td>`;
+  function kpi(cls,l,v,s,click){return`<div class="gc-kp ${cls}"${click?` onclick="${click}" style="cursor:pointer"`:''}><div class="gc-kl">${l}</div><div class="gc-kv">${v}</div><div class="gc-ks">${s}</div></div>`;}
+
+  function render(){
+    garantir();
+    const body=document.getElementById('pcom-body');if(!body)return;
+    try{const l=document.getElementById('pcom-mes-lbl');if(l)l.textContent=MESES_PT[_mes.m]+' '+_mes.y;}catch(e){}
+    if(!podeVer()){
+      body.innerHTML='<div style="padding:24px 4px;color:#dc2626;font-weight:700;font-size:.85rem">🔒 Acesso não permitido — apenas o supervisor de Projetos e os administradores veem o comissionamento.</div>';
+      return;
+    }
+    try{
+      const c=calcular();
+      const nA=c.atrasados.length,nP=c.noPrazo.length,entregues=nP+c.atrasados.filter(x=>!x.aberto).length;
+      const nAbertos=c.atrasados.filter(x=>x.aberto).length;
+      const kpis=[
+        kpi('dk','💰 Bônus do mês',brl(BONUS),'valor cheio, sem nenhum atraso'),
+        kpi(c.desc>0?'ro':'vd','🔻 Descontos por atraso',c.desc>0?brl(-c.desc):brl(0),c.desc>0?`${c.descPct}% do bônus`:'nenhum desconto no mês'),
+        kpi(c.saldo<0?'ro':c.saldo<BONUS?'wn':'vd',c.saldo<0?'⚠️ Bônus negativo':'✅ Bônus a receber',brl(c.saldo),c.saldo<0?'os descontos passaram do valor do bônus':`${brl(BONUS)} ${c.desc>0?'− '+brl(c.desc).replace('− ',''):'sem descontos'}`),
+        kpi(nA?'ro':'vd','🔴 Projetos atrasados',String(nA),nA?`${c.diasTot} ${_plural(c.diasTot,'dia','dias')} de atraso somados`:'nenhum projeto atrasado',"document.getElementById('pcom-atr')?.scrollIntoView({behavior:'smooth',block:'start'})"),
+        kpi('vd','✅ Entregues no prazo',String(nP),entregues?`de ${entregues} ${_plural(entregues,'projeto entregue','projetos entregues')} no mês`:'nenhum projeto entregue ainda',"document.getElementById('pcom-prz')?.scrollIntoView({behavior:'smooth',block:'start'})"),
+      ].join('');
+
+      const linhasAtr=c.atrasados.map(x=>`<tr onclick="${abrir(x.r.p.id)}">
+          ${celProj(x.r)}
+          <td data-l="Projetista">${esc(x.r.resp)}</td>
+          <td class="pcom-n" data-l="Prazo de entrega">${fmt(x.r.prazo)}</td>
+          <td class="pcom-n" data-l="Entregue em">${x.aberto?'<span class="pcom-chip a">Ainda não entregue</span>':fmt(x.entregue)}</td>
+          <td class="pcom-n" data-l="Dias de atraso"><span class="pcom-chip r">${x.d} ${_plural(x.d,'dia','dias')}</span>${x.aberto?'<div class="pcom-os">até hoje</div>':''}</td>
+          <td class="pcom-n" data-l="Desconto" style="color:#b91c1c;font-weight:800">${brl(-x.valor)}<div class="pcom-os">${x.pct}% do bônus</div></td>
+        </tr>`).join('');
+      const totAtr=nA?`<tr class="pcom-tot"><td colspan="4" data-l="">Total</td>
+          <td class="pcom-n" data-l="Dias de atraso">${c.diasTot} ${_plural(c.diasTot,'dia','dias')}</td>
+          <td class="pcom-n" data-l="Desconto" style="color:#b91c1c">${brl(-c.desc)}<div class="pcom-os">${c.descPct}% do bônus</div></td></tr>`:'';
+      const tabAtr=nA?`<table class="dash-table pcom-t"><colgroup><col style="width:30%"><col style="width:16%"><col style="width:13%"><col style="width:15%"><col style="width:12%"><col style="width:14%"></colgroup>
+          <thead><tr><th>Projeto</th><th>Projetista</th><th class="pcom-n">Prazo de entrega</th><th class="pcom-n">Entregue em</th><th class="pcom-n">Dias de atraso</th><th class="pcom-n">Desconto</th></tr></thead>
+          <tbody>${linhasAtr}${totAtr}</tbody></table>`:'<div class="pcom-vazio">Nenhum projeto atrasado neste mês. 👏</div>';
+
+      const linhasPrz=c.noPrazo.map(x=>`<tr onclick="${abrir(x.r.p.id)}">
+          ${celProj(x.r)}
+          <td data-l="Projetista">${esc(x.r.resp)}</td>
+          <td class="pcom-n" data-l="Prazo de entrega">${fmt(x.r.prazo)}</td>
+          <td class="pcom-n" data-l="Entregue em">${fmt(x.entregue)}</td>
+          <td class="pcom-n" data-l="Situação"><span class="pcom-chip v">${x.antes?`${x.antes} ${_plural(x.antes,'dia','dias')} antes`:'No dia do prazo'}</span></td>
+        </tr>`).join('');
+      const tabPrz=nP?`<table class="dash-table pcom-t"><colgroup><col style="width:34%"><col style="width:18%"><col style="width:16%"><col style="width:16%"><col style="width:16%"></colgroup>
+          <thead><tr><th>Projeto</th><th>Projetista</th><th class="pcom-n">Prazo de entrega</th><th class="pcom-n">Entregue em</th><th class="pcom-n">Situação</th></tr></thead>
+          <tbody>${linhasPrz}</tbody></table>`:'<div class="pcom-vazio">Nenhum projeto entregue no prazo neste mês ainda.</div>';
+
+      body.innerHTML=`<div class="gc-krow" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">${kpis}</div>
+        <div class="pcom-regra">📌 <b>Como funciona:</b> o bônus do mês é de <b>${brl(BONUS)}</b>. Cada projeto atrasado desconta <b>10%</b> do bônus no 1º dia de atraso e mais <b>2%</b> a cada dia a mais (1 dia = 10%, 2 dias = 12%, 3 dias = 14%...). Os descontos se somam e o bônus pode ficar negativo. O projeto conta no mês do prazo de entrega dele${nAbertos?`; os ${nAbertos===1?'que ainda não foi entregue continua':'que ainda não foram entregues continuam'} somando dias de atraso até a entrega`:''}.</div>
+        <div class="gc-chart-card" id="pcom-atr">
+          <div class="gc-chart-title">🔴 Projetos atrasados (${nA})</div>
+          <div class="gc-chart-sub">Prazo de entrega no mês · clique num projeto para abrir</div>
+          <div style="margin-top:10px">${tabAtr}</div>
+        </div>
+        <div class="gc-chart-card" id="pcom-prz">
+          <div class="gc-chart-title">✅ Entregues no prazo (${nP})</div>
+          <div class="gc-chart-sub">Prazo de entrega no mês · entregues até a data combinada</div>
+          <div style="margin-top:10px">${tabPrz}</div>
+        </div>`;
+    }catch(e){
+      console.error('Comissionamento de Projetos',e);
+      body.innerHTML=`<div style="padding:14px 16px;border:1px solid #fecaca;background:#fef2f2;border-radius:10px;color:#991b1b;font-size:.8rem"><b>Não foi possível calcular o comissionamento.</b><br>Motivo: ${esc(e&&e.message||e)}<br><span style="color:#64748b">Mande um print desta mensagem pra correção.</span></div>`;
+    }
+  }
+  window.renderProjComissionamento=render;
+
+  // ── liga na troca de abas de Projetos (por fora, sem mexer nas outras abas) ──
+  try{
+    const _st=projSetTab;
+    projSetTab=function(tab,btn){
+      garantir();
+      const sec=document.getElementById('proj-sec-comissionamento');if(sec)sec.style.display='none';
+      if(tab==='comissionamento'&&!podeVer()){toast('Só o supervisor de Projetos e os administradores abrem o comissionamento','terr');return;}
+      const r=_st.apply(this,arguments);
+      if(tab==='comissionamento'){
+        if(!btn){const b=document.getElementById('pcom-tab-btn');if(b){document.querySelectorAll('.proj-main-tab').forEach(x=>x.classList.remove('active'));b.classList.add('active');}}
+        ['proj-sec-lista','proj-sec-kanban','proj-sec-calendario','proj-sec-indicadores','proj-sec-produtos','proj-sec-fps','proj-sec-chamados','proj-info-banner','proj-filtros-wrap'].forEach(id=>{const e=document.getElementById(id);if(e)e.style.display='none';});
+        if(sec)sec.style.display='';
+        render();
+      }
+      return r;
+    };
+    const _ra=projRenderAtivo;
+    projRenderAtivo=function(){if(typeof _projTabAtiva!=='undefined'&&_projTabAtiva==='comissionamento'){render();return;}return _ra.apply(this,arguments);};
+  }catch(e){console.error('Comissionamento: abas de Projetos',e);}
+})();
+</script>
+<script>
+// ══ CRM → CONTATOS → 🏢 EMPRESAS: BASE DE CADASTRO DAS EMPRESAS QUE JÁ COMPRARAM (build 2026-12-11.8) ══════════
+// Pedido do Clabonde (11/12/2026): "pegar todos os pedidos que estão no sistema, os PDF do Mubsys, e criar uma base de
+// cadastros com CNPJ, nome fantasia e razão social e depois campo para endereço etc. Fica em CRM Contatos, menu novo
+// EMPRESAS. Não deixa nenhuma duplicada: mesmo CNPJ = uma só. Campo de contato responsável: ao digitar puxa os nomes de
+// CONTATOS; se não tiver, cadastra na hora dentro da empresa, com as mesmas regras de Contatos, e fica salvo em CONTATOS."
+// • Coleção própria 'empresasBase' (id = CNPJ só números; empresa sem CNPJ cadastrada à mão: id 'm_…').
+// • Importação AUTOMÁTICA (nada pra ninguém rodar): com um administrador logado, o sistema lê em segundo plano o PDF da
+//   Ordem de Serviço (Mubsys) de cada pedido ainda não lido, acha o CNPJ do cliente (o da própria Granda fica de fora),
+//   busca razão social, nome fantasia e endereço na Receita (BrasilAPI) e cria/atualiza a empresa. Pedido novo emitido
+//   depois entra sozinho do mesmo jeito. Progresso em 'empresasBaseMeta/importacao' (retoma de onde parou).
+//   PDF sem CNPJ do cliente: o pedido fica na lista "pedidos sem CNPJ" pra cadastrar à mão. Nunca apaga nem muda o que
+//   alguém já digitou na empresa: a Receita só preenche campo vazio.
+// • Contatos da empresa (empresa.contatos) usam o MESMO formato e as MESMAS regras dos decisores do CRM (nome, cargo,
+//   empresa, telefones com tipo, e-mail, LinkedIn, aniversário DD/MM; pelo menos 1 telefone ou e-mail; aviso de contato
+//   já existente) e entram na lista única de CONTATOS (CRM e Prospecção) com a origem "Empresas".
+(function(){
+  'use strict';
+  const COL='empresasBase',META='empresasBaseMeta';
+  const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const quem=()=>(typeof usuarioLogado!=='undefined'&&usuarioLogado&&(usuarioLogado.nomeExibicao||usuarioLogado.email))||'—';
+  const dig=v=>String(v||'').replace(/\D/g,'');
+  const fmtCnpj=c=>{c=dig(c);return c.length===14?c.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/,'$1.$2.$3/$4-$5'):c;};
+  const norm=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().replace(/\s+/g,' ').trim();
+  const UFS=['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'];
+  let EMP={},META_IMP=null,_watch=false,_buscaEb='',_rodando=false;
+  window._ebEmpresas=()=>Object.values(EMP);
+
+  // CNPJ válido (dígitos verificadores) — evita pegar número de OS/telefone que pareça CNPJ
+  function cnpjValido(c){c=dig(c);if(c.length!==14||/^(\d)\1+$/.test(c))return false;
+    const calc=n=>{let s=0,p=n-7;for(let i=0;i<n;i++){s+=+c[i]*p--;if(p<2)p=9;}const r=s%11;return r<2?0:11-r;};
+    return calc(12)===+c[12]&&calc(13)===+c[13];}
+
+  // ── dados ──
+  function ligar(){
+    if(_watch||!window._fbWatchCol||typeof usuarioLogado==='undefined'||!usuarioLogado)return;
+    _watch=true;
+    window._fbWatchCol(COL,docs=>{EMP={};docs.forEach(d=>{if(d&&d.id)EMP[d.id]=d;});redesenhar();});
+    window._fbWatchCol(META,docs=>{const m=docs.find(d=>d&&d.id==='importacao')||{id:'importacao',lidos:{}};if(!_rodando||!META_IMP)META_IMP=m;redesenhar();});
+  }
+  setInterval(ligar,2000);
+  async function salvarEmp(e){e.atualizadoEm=new Date().toISOString();e.atualizadoPor=quem();EMP[e.id]=e;
+    let d;try{d=JSON.parse(JSON.stringify(e));}catch(x){d=e;}await window._fbSetDocCol(COL,e.id,d);}
+  function redesenhar(){try{if(document.getElementById('crm-sub-eb')&&document.getElementById('crm-sub-eb').style.display!=='none')render();}catch(e){}}
+  const nomeEmp=e=>(e&&(e.nomeFantasia||e.razaoSocial))||'—';
+
+  // ── Receita (BrasilAPI) com endereço ──
+  const _rc={};
+  async function receita(cnpj){
+    cnpj=dig(cnpj);if(cnpj.length!==14)return{erro:'CNPJ precisa ter 14 números'};
+    if(_rc[cnpj])return _rc[cnpj];
+    const ctrl=new AbortController(),t=setTimeout(()=>ctrl.abort(),15000);
+    try{const r=await fetch('https://brasilapi.com.br/api/cnpj/v1/'+cnpj,{signal:ctrl.signal});const j=await r.json().catch(()=>null);clearTimeout(t);
+      if(!r.ok||!j)return{erro:r.status===404?'CNPJ não encontrado na Receita':r.status===400?'CNPJ inválido':'Receita fora do ar agora — tente de novo depois',temp:!(r.status===404||r.status===400)};
+      const tel=String(j.ddd_telefone_1||'').replace(/\D/g,'');
+      const rec={cnpj,razao:String(j.razao_social||'').trim(),fantasia:String(j.nome_fantasia||'').trim(),
+        logradouro:[j.descricao_tipo_de_logradouro,j.logradouro].filter(Boolean).join(' ').trim(),numero:String(j.numero||'').trim(),complemento:String(j.complemento||'').trim(),
+        bairro:String(j.bairro||'').trim(),cidade:String(j.municipio||'').trim(),uf:String(j.uf||'').trim().toUpperCase(),cep:String(j.cep||'').replace(/\D/g,''),
+        telefone:tel.length>=10?'('+tel.slice(0,2)+') '+tel.slice(2,tel.length-4)+'-'+tel.slice(-4):'',email:String(j.email||'').trim().toLowerCase(),situacao:String(j.descricao_situacao_cadastral||'').trim().toUpperCase()};
+      _rc[cnpj]=rec;return rec;
+    }catch(e){clearTimeout(t);return{erro:'Receita fora do ar agora — tente de novo depois',temp:true};}
+  }
+  const ehGranda=rec=>!!rec&&!rec.erro&&/\bGRANDA\b/.test(norm(rec.razao+' '+rec.fantasia));
+  // preenche só o que está vazio (nunca apaga o que alguém digitou)
+  function completar(e,rec){if(!rec||rec.erro)return;
+    if(!e.razaoSocial&&rec.razao)e.razaoSocial=rec.razao;
+    if(!e.nomeFantasia&&rec.fantasia)e.nomeFantasia=rec.fantasia;
+    e.endereco=e.endereco||{};['logradouro','numero','complemento','bairro','cidade','uf','cep'].forEach(k=>{if(!e.endereco[k]&&rec[k])e.endereco[k]=rec[k];});
+    if(!e.telefone&&rec.telefone)e.telefone=rec.telefone;if(!e.email&&rec.email)e.email=rec.email;
+    e.receita={situacao:rec.situacao,em:new Date().toISOString()};}
+
+  // ── importação dos PDFs dos pedidos ──
+  const urlPdf=p=>[p&&p.arq_os_url,p&&p.cnpj_art_url].filter(u=>/^https?:\/\//i.test(String(u||'')));
+  async function textoDoPdf(url){
+    const r=await fetch(url);if(!r.ok)throw new Error('PDF não abriu ('+r.status+')');
+    const b=await r.blob();return await _extrairTextoPDF(b);}
+  window._ebTextoPedido=async function(p){let t='';for(const u of urlPdf(p)){try{t+=(await textoDoPdf(u))+'\n';}catch(e){if(!t)throw e;}}return t;};
+  const cnpjsDoTexto=t=>{const s=new Set();(String(t||'').match(/\d{2}[.\s]?\d{3}[.\s]?\d{3}\s?\/?\s?\d{4}\s?-?\s?\d{2}/g)||[]).forEach(x=>{const c=dig(x);if(cnpjValido(c))s.add(c);});return[...s];};
+  const pedNome=p=>{try{return _pedNome(p);}catch(e){return(p.nomeFantasia||p.cliente||'')+' · '+(p.job||'');}};
+  function pedidosAlvo(){return(typeof pedidos!=='undefined'?pedidos:[]).filter(p=>p&&p.id&&!p.isChumbador&&urlPdf(p).length&&!(p.os&&typeof isVendaCancelada==='function'&&isVendaCancelada(p.os)));}
+  let _ultMetaSave=0;
+  async function salvarMeta(forcar){if(!META_IMP)return;if(!forcar&&Date.now()-_ultMetaSave<15000)return;_ultMetaSave=Date.now();
+    META_IMP.atualizadoEm=new Date().toISOString();let d;try{d=JSON.parse(JSON.stringify(META_IMP));}catch(x){d=META_IMP;}
+    try{await window._fbSetDocCol(META,'importacao',d);}catch(e){console.warn('empresas: meta',e);}}
+  async function processar(p){
+    const lidos=META_IMP.lidos=META_IMP.lidos||{};
+    let texto='';
+    try{texto=await window._ebTextoPedido(p);}catch(e){lidos[p.id]={st:'erro',msg:String(e.message||e).slice(0,80),em:new Date().toISOString(),n:((lidos[p.id]||{}).n||0)+1};return;}
+    const cands=cnpjsDoTexto(texto);
+    const conhecidos=(META_IMP.granda||[]);
+    const fora=cands.filter(c=>!conhecidos.includes(c));
+    let escolhido=null,rec=null,conferir=false;
+    const recs=[];
+    for(const c of fora){
+      let r=EMP[c]?{ok:true}:await receita(c);
+      if(r.temp){lidos[p.id]={st:'erro',msg:'Receita fora do ar',em:new Date().toISOString(),n:((lidos[p.id]||{}).n||0)+1};return;}
+      if(!EMP[c]&&ehGranda(r)){META_IMP.granda=(META_IMP.granda||[]).concat([c]);continue;}
+      recs.push({c,r});
+    }
+    if(recs.length===1){escolhido=recs[0].c;rec=recs[0].r;}
+    else if(recs.length>1){
+      const nm=norm([p.nomeFantasia,p.cliente,p.razaoSocial].join(' '));
+      const bate=recs.find(x=>EMP[x.c]?norm(nomeEmp(EMP[x.c])).split(' ').some(w=>w.length>=3&&nm.includes(w)):(x.r&&!x.r.erro&&norm(x.r.razao+' '+x.r.fantasia).split(' ').some(w=>w.length>=3&&nm.includes(w))));
+      const pick=bate||recs[0];escolhido=pick.c;rec=pick.r;conferir=!bate;
+    }
+    if(!escolhido){lidos[p.id]={st:'semcnpj',em:new Date().toISOString()};return;}
+    let e=EMP[escolhido];
+    if(!e){e={id:escolhido,cnpj:fmtCnpj(escolhido),razaoSocial:'',nomeFantasia:'',endereco:{},telefone:'',email:'',ie:'',obs:'',contatos:[],pedidos:[],
+      criadoEm:new Date().toISOString(),criadoPor:'Importação dos pedidos',origem:'pedidos'};
+      if(rec&&!rec.erro)completar(e,rec);
+      if(!e.razaoSocial)e.razaoSocial=String(p.cliente||p.razaoSocial||'').trim();
+      if(!e.nomeFantasia)e.nomeFantasia=String(p.nomeFantasia||'').trim();}
+    else e=JSON.parse(JSON.stringify(e));
+    e.pedidos=Array.isArray(e.pedidos)?e.pedidos:[];
+    if(!e.pedidos.some(x=>x.id===p.id))e.pedidos.push({id:p.id,os:String(p.os||''),nome:pedNome(p),em:String(p.emissaoEm||'').slice(0,10)});
+    if(conferir)e.conferir=true;
+    await salvarEmp(e);
+    lidos[p.id]={st:'ok',cnpj:escolhido,em:new Date().toISOString()};
+  }
+  async function rodarImportacao(){
+    if(_rodando)return;
+    try{if(!_getUserCat().isAdm||!META_IMP||typeof pedidos==='undefined'||!pedidos.length||typeof _extrairTextoPDF!=='function'||!window.pdfjsLib)return;}catch(e){return;}
+    // outro administrador já está lendo (marca renovada a cada pedido)
+    const hb=META_IMP.rodando;if(hb&&hb.por!==quem()&&Date.now()-Date.parse(hb.em||0)<3*60000)return;
+    const lidos=META_IMP.lidos||{};
+    const fila=pedidosAlvo().filter(p=>{const l=lidos[p.id];return!l||(l.st==='erro'&&(l.n||0)<3&&Date.now()-Date.parse(l.em||0)>3600000);});
+    if(!fila.length)return;
+    _rodando=true;
+    try{
+      for(const p of fila){
+        if(!_getUserCat().isAdm)break;
+        META_IMP.rodando={por:quem(),em:new Date().toISOString(),faltam:fila.length-fila.indexOf(p)};
+        try{await processar(p);}catch(e){console.warn('empresas: pedido',p.os,e);(META_IMP.lidos=META_IMP.lidos||{})[p.id]={st:'erro',msg:String(e.message||e).slice(0,80),em:new Date().toISOString(),n:((lidos[p.id]||{}).n||0)+1};}
+        await salvarMeta(false);redesenhar();
+        await new Promise(r=>setTimeout(r,1300));
+      }
+    }finally{META_IMP.rodando=null;await salvarMeta(true);_rodando=false;redesenhar();}
+  }
+  setInterval(()=>{rodarImportacao();},30000);setTimeout(rodarImportacao,15000);
+  window._ebRodarImportacao=rodarImportacao;
+
+  // ── contatos da empresa entram na lista única de CONTATOS ──
+  function contatosDasEmpresas(){const out=[];Object.values(EMP).forEach(e=>(e.contatos||[]).forEach((d,idx)=>{if((d.nome||'').trim())out.push(Object.assign({},d,{empresaId:'eb:'+e.id,empresaNome:d.empresa||nomeEmp(e),_idx:idx,_origem:'Empresas'}));}));return out;}
+  if(typeof _contatosUnificados==='function'){const _o=_contatosUnificados;_contatosUnificados=function(){
+    const l=_o.apply(this,arguments)||[];try{const v=new Set(l.map(c=>_crmContatoChave(c)));contatosDasEmpresas().forEach(c=>{const k=_crmContatoChave(c);if(!v.has(k)){v.add(k);l.push(c);}});}catch(e){}return l;};}
+  if(typeof _crmAcharContatoDuplicado==='function'){const _o=_crmAcharContatoDuplicado;_crmAcharContatoDuplicado=function(dec,ign){
+    const r=_o.apply(this,arguments);if(r)return r;
+    try{const tels=((dec&&dec.telefones)||[]).map(t=>_crmNormTelDigits(t.numero)).filter(Boolean),em=((dec&&dec.email)||'').trim().toLowerCase(),nm=_normSemAcento((dec&&dec.nome)||'').trim(),k=_crmContatoChave(dec);
+      const c=contatosDasEmpresas().filter(c=>!(ign&&ign(c))&&_crmContatoChave(c)!==k);
+      const t=tels.length&&c.find(x=>_crmTelefonesDecisor(x).some(y=>tels.includes(_crmNormTelDigits(y.numero))));if(t)return Object.assign({},t,{_motivo:'telefone'});
+      const m=em&&c.find(x=>(x.email||'').trim().toLowerCase()===em);if(m)return Object.assign({},m,{_motivo:'e-mail'});
+      const n=nm&&c.find(x=>_normSemAcento(x.nome||'').trim()===nm);if(n)return Object.assign({},n,{_motivo:'nome'});}catch(e){}
+    return null;};}
+  // clique num contato de origem Empresas (nas listas de Contatos do CRM e da Prospecção) abre a empresa
+  ['crmAbrirCard','prospAbrirCard'].forEach(fn=>{const o=window[fn];if(typeof o!=='function')return;window[fn]=function(id){if(String(id||'').startsWith('eb:')){ebAbrir(String(id).slice(3));return;}return o.apply(this,arguments);};});
+  ['renderCrmContatosLista','renderProspContatosLista'].forEach(fn=>{const o=window[fn];if(typeof o!=='function')return;window[fn]=function(){const r=o.apply(this,arguments);
+    try{document.querySelectorAll('[onclick*="AbrirCard(\'eb:"]').forEach(row=>{row.querySelectorAll('span').forEach(s=>{if(/^(Prospecção|CRM)$/.test(s.textContent.trim())){s.textContent='Empresas';s.style.background='#fef3c7';s.style.color='#92400e';}});});}catch(e){}
+    return r;};});
+
+  // ── aba ──
+  function garantir(){
+    const tabs=document.getElementById('crm-contatos-subtabs');if(!tabs)return false;
+    if(!document.getElementById('crm-eb-tab')){
+      const b=document.createElement('button');b.id='crm-eb-tab';b.className='gc-vend-tab crm-contatos-subtab';b.textContent='🏢 Empresas';
+      b.onclick=function(){crmContatosSubTab('eb',this);};
+      const c=tabs.querySelector('.crm-contatos-subtab');if(c)c.insertAdjacentElement('afterend',b);else tabs.appendChild(b);}
+    if(!document.getElementById('crm-sub-eb')){const sc=document.getElementById('crm-sub-contatos');if(!sc)return false;
+      const s=document.createElement('div');s.id='crm-sub-eb';s.style.display='none';sc.insertAdjacentElement('afterend',s);}
+    if(!document.getElementById('eb-css')){const st=document.createElement('style');st.id='eb-css';st.textContent=`
+      #crm-sub-eb .eb-t{width:100%;table-layout:fixed}#crm-sub-eb .eb-t td{vertical-align:middle}#crm-sub-eb .eb-t tbody tr{cursor:pointer}
+      #crm-sub-eb .eb-n{font-weight:700;color:#0f172a;overflow-wrap:anywhere}#crm-sub-eb .eb-s{font-size:.68rem;color:#94a3b8;margin-top:1px;overflow-wrap:anywhere}
+      #crm-sub-eb .eb-imp{font-size:.74rem;color:#475569;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px 12px;margin-bottom:12px;line-height:1.5}
+      #crm-sub-eb .eb-lk{background:none;border:none;color:#0369a1;font-weight:700;cursor:pointer;padding:0;font-family:inherit;font-size:inherit}
+      .eb-md .fg{margin-bottom:0}.eb-md .eb-g{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px 12px}
+      .eb-md .eb-sec{font-size:.68rem;font-weight:800;color:#1a2b5e;text-transform:uppercase;letter-spacing:.4px;margin:16px 0 8px;padding-top:12px;border-top:1px solid #f1f5f9}
+      .eb-md .fc{text-transform:none}.eb-sug{border:1px solid #e2e8f0;border-radius:10px;margin-top:4px;max-height:220px;overflow:auto;background:#fff}
+      .eb-sug div{padding:8px 10px;cursor:pointer;font-size:.8rem;border-bottom:1px solid #f1f5f9}.eb-sug div:hover{background:#f8fafc}
+      .eb-chip{display:flex;align-items:center;justify-content:space-between;gap:8px;border:1.5px solid #bbf7d0;background:#f0fdf4;border-radius:10px;padding:8px 12px;font-size:.8rem}
+      .eb-novo{border:1.5px dashed #cbd5e1;border-radius:12px;padding:12px;margin-top:8px;background:#fcfcfd}
+      @media(max-width:760px){#crm-sub-eb .eb-t thead{display:none}#crm-sub-eb .eb-t,#crm-sub-eb .eb-t tbody,#crm-sub-eb .eb-t tr,#crm-sub-eb .eb-t td{display:block;width:auto}
+        #crm-sub-eb .eb-t tr{border:1px solid #e2e8f0;border-radius:10px;margin-bottom:8px;padding:6px 0}#crm-sub-eb .eb-t td{border:none!important;padding:3px 12px!important}}`;
+      document.head.appendChild(st);}
+    return true;
+  }
+  setInterval(garantir,2000);
+  if(typeof crmContatosSubTab==='function'){const _o=crmContatosSubTab;crmContatosSubTab=function(tab,btn){
+    garantir();const se=document.getElementById('crm-sub-eb');
+    if(tab==='eb'){_crmContatosSubTabAtiva='eb';document.querySelectorAll('#crm-contatos-subtabs .crm-contatos-subtab').forEach(b=>b.classList.remove('active'));if(btn)btn.classList.add('active');
+      ['crm-sub-contatos','crm-sub-aniversarios','crm-sub-reativacao'].forEach(id=>{const x=document.getElementById(id);if(x)x.style.display='none';});
+      if(se)se.style.display='';render();return;}
+    if(se)se.style.display='none';return _o.apply(this,arguments);};}
+  if(typeof _crmRenderContatosSubtab==='function'){const _o=_crmRenderContatosSubtab;_crmRenderContatosSubtab=function(){if(_crmContatosSubTabAtiva==='eb'){render();return;}return _o.apply(this,arguments);};}
+
+  // ── lista ──
+  window.ebBuscar=function(v){_buscaEb=String(v||'');desenharLista();};
+  function filtradas(){const q=norm(_buscaEb),qd=dig(_buscaEb);
+    return Object.values(EMP).filter(e=>{if(!q)return true;const t=norm([e.nomeFantasia,e.razaoSocial,e.cnpj,e.endereco&&e.endereco.cidade,e.responsavel&&e.responsavel.nome].join(' '));return t.includes(q)||(qd.length>=4&&dig(e.cnpj).includes(qd));})
+      .sort((a,b)=>nomeEmp(a).localeCompare(nomeEmp(b),'pt-BR'));}
+  function statusImp(){
+    if(!META_IMP)return'';const lidos=META_IMP.lidos||{},alvo=pedidosAlvo();
+    const lid=alvo.filter(p=>lidos[p.id]&&lidos[p.id].st!=='erro').length,sem=alvo.filter(p=>lidos[p.id]&&lidos[p.id].st==='semcnpj');
+    const roda=META_IMP.rodando&&Date.now()-Date.parse(META_IMP.rodando.em||0)<3*60000;
+    return`<div class="eb-imp">📥 Base criada a partir dos PDFs dos pedidos: <b>${lid}</b> de <b>${alvo.length}</b> ${_plural(alvo.length,'pedido lido','pedidos lidos')}${roda?' · 🔄 lendo os outros agora…':lid<alvo.length?' · os que faltam são lidos sozinhos quando um administrador estiver com o sistema aberto':''}.
+      ${sem.length?` · <button type="button" class="eb-lk" onclick="ebSemCnpj()">⚠️ ${sem.length} ${_plural(sem.length,'pedido','pedidos')} sem CNPJ no PDF</button>`:''}</div>`;
+  }
+  function desenharLista(){
+    const w=document.getElementById('eb-lista');if(!w)return;const L=filtradas();
+    w.innerHTML=L.length?`<table class="dash-table eb-t"><colgroup><col style="width:34%"><col style="width:18%"><col style="width:16%"><col style="width:20%"><col style="width:12%"></colgroup>
+      <thead><tr><th>Empresa</th><th>CNPJ</th><th>Cidade</th><th>Contato responsável</th><th style="text-align:center">Pedidos</th></tr></thead><tbody>
+      ${L.map(e=>`<tr onclick="ebAbrir('${esc(e.id)}')"><td><div class="eb-n">${esc(nomeEmp(e))}${e.conferir?' <span title="O PDF tinha mais de um CNPJ — confira se é este" style="font-size:.62rem;background:#fef3c7;color:#92400e;border-radius:20px;padding:1px 7px">conferir</span>':''}</div>${e.razaoSocial&&e.nomeFantasia?`<div class="eb-s">${esc(e.razaoSocial)}</div>`:''}</td>
+        <td style="white-space:nowrap">${esc(e.cnpj||'—')}</td><td>${esc([e.endereco&&e.endereco.cidade,e.endereco&&e.endereco.uf].filter(Boolean).join('/')||'—')}</td>
+        <td>${e.responsavel&&e.responsavel.nome?esc(e.responsavel.nome):'<span style="color:#94a3b8">—</span>'}</td><td style="text-align:center;font-weight:700">${(e.pedidos||[]).length}</td></tr>`).join('')}</tbody></table>`
+      :`<div style="padding:24px 4px;color:#94a3b8;font-size:.85rem">${Object.keys(EMP).length?'Nenhuma empresa encontrada nessa busca.':'Nenhuma empresa cadastrada ainda — a base vai sendo montada com os PDFs dos pedidos.'}</div>`;
+  }
+  function render(){
+    garantir();ligar();const w=document.getElementById('crm-sub-eb');if(!w)return;
+    if(typeof _podeVerVisaoComercial==='function'&&!_podeVerVisaoComercial()){w.innerHTML='<div style="padding:24px;color:#dc2626;font-weight:700">🔒 ACESSO NÃO PERMITIDO.</div>';return;}
+    const mexendo=w.contains(document.activeElement)&&document.activeElement.id==='eb-busca';
+    if(!mexendo||!document.getElementById('eb-lista')){
+      w.innerHTML=`<div id="eb-status">${statusImp()}</div>
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
+          <input id="eb-busca" value="${esc(_buscaEb)}" placeholder="🔍 Buscar por nome, razão social, CNPJ, cidade ou contato..." oninput="ebBuscar(this.value)" style="flex:1;min-width:220px;padding:9px 12px;border-radius:8px;border:1.5px solid #e5e7eb;font-size:.83rem;font-family:inherit">
+          <span style="font-size:.74rem;color:#64748b;white-space:nowrap">${Object.keys(EMP).length} ${_plural(Object.keys(EMP).length,'empresa','empresas')}</span>
+          <button type="button" class="dash-btn-conf" onclick="ebAbrir('')">＋ Nova empresa</button></div><div id="eb-lista"></div>`;}
+    else{const s=document.getElementById('eb-status');if(s)s.innerHTML=statusImp();}
+    desenharLista();
+  }
+  window.renderEmpresasBase=render;
+  window.ebSemCnpj=function(){
+    const lidos=(META_IMP&&META_IMP.lidos)||{},L=pedidosAlvo().filter(p=>lidos[p.id]&&lidos[p.id].st==='semcnpj');
+    const m=document.createElement('div');m.id='eb-sem-modal';m.style.cssText='position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px';
+    _dynModalSemFechaClique(m);
+    m.innerHTML=`<div style="background:#fff;border-radius:14px;max-width:620px;width:100%;max-height:85vh;display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,.25)">
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid #eef2f7"><div style="font-weight:800;color:#0f172a">⚠️ Pedidos sem CNPJ no PDF (${L.length})</div>
+        <button type="button" onclick="document.getElementById('eb-sem-modal').remove()" style="border:none;background:none;font-size:1.2rem;cursor:pointer;color:#64748b">✕</button></div>
+      <div style="padding:6px 18px 4px;font-size:.74rem;color:#64748b">Não achei o CNPJ do cliente no PDF da Ordem de Serviço destes pedidos. Cadastre a empresa em ＋ Nova empresa.</div>
+      <div style="overflow:auto;padding:6px 18px 16px">${L.map(p=>`<div style="padding:8px 0;border-bottom:1px solid #f1f5f9;font-size:.8rem"><b>${esc(pedNome(p))}</b> <span style="color:#94a3b8">· OS ${esc(p.os||'—')}</span></div>`).join('')||'<div style="color:#94a3b8;padding:14px 0">Nenhum.</div>'}</div></div>`;
+    document.body.appendChild(m);
+  };
+
+  // ── cadastro da empresa (janela) ──
+  let F=null;   // cópia em edição
+  const v=id=>{const el=document.getElementById(id);return el?String(el.value||'').trim():'';};
+  function lerForm(){if(!F)return;
+    F.cnpj=v('eb-cnpj');F.razaoSocial=v('eb-razao');F.nomeFantasia=v('eb-fantasia');F.ie=v('eb-ie');
+    F.endereco={cep:dig(v('eb-cep')),logradouro:v('eb-log'),numero:v('eb-num'),complemento:v('eb-comp'),bairro:v('eb-bairro'),cidade:v('eb-cidade'),uf:v('eb-uf')};
+    F.telefone=v('eb-tel');F.email=v('eb-email').toLowerCase();F.obs=v('eb-obs');}
+  const inp=(id,lbl,val,ph,extra)=>`<div class="fg"><label>${lbl}</label><input class="fc no-upper" id="${id}" value="${esc(val||'')}" placeholder="${esc(ph||'')}" ${extra||''}></div>`;
+  window.ebAbrir=function(id){
+    ligar();const e=id&&EMP[id];
+    F=e?JSON.parse(JSON.stringify(e)):{id:'',cnpj:'',razaoSocial:'',nomeFantasia:'',endereco:{},telefone:'',email:'',ie:'',obs:'',contatos:[],pedidos:[]};
+    F._novoContato=false;desenharModal();
+  };
+  function desenharModal(){
+    const old=document.getElementById('eb-modal');if(old)old.remove();
+    const e=F,en=e.endereco||{},r=e.responsavel;
+    const m=document.createElement('div');m.id='eb-modal';m.className='eb-md';m.style.cssText='position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px';
+    _dynModalSemFechaClique(m);
+    m.innerHTML=`<div style="background:#fff;border-radius:16px;max-width:760px;width:100%;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,.25)">
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:14px 20px;border-bottom:1px solid #eef2f7"><div style="font-weight:800;color:#0f172a;font-size:1rem">🏢 ${e.id?esc(nomeEmp(e)):'Nova empresa'}</div>
+        <button type="button" onclick="document.getElementById('eb-modal').remove()" style="border:none;background:none;font-size:1.2rem;cursor:pointer;color:#64748b">✕</button></div>
+      <div style="overflow:auto;padding:6px 20px 18px">
+        <div class="eb-sec" style="border-top:none;margin-top:6px;padding-top:0">Dados da empresa</div>
+        <div class="eb-g">
+          <div class="fg" style="grid-column:1/-1;max-width:380px"><label>CNPJ</label><div style="display:flex;gap:6px"><input class="fc no-upper" id="eb-cnpj" value="${esc(e.cnpj||'')}" placeholder="00.000.000/0000-00" style="flex:1;min-width:0">
+            <button type="button" class="dash-btn-conf" style="background:#475569;white-space:nowrap" onclick="ebBuscarReceita(this)">🔎 Receita</button></div></div>
+          ${inp('eb-fantasia','Nome fantasia',e.nomeFantasia,'')}${inp('eb-razao','Razão social',e.razaoSocial,'')}${inp('eb-ie','Inscrição estadual',e.ie,'')}
+        </div>
+        <div class="eb-sec">Endereço</div>
+        <div class="eb-g">${inp('eb-cep','CEP',en.cep?String(en.cep).replace(/^(\d{5})(\d{3})$/,'$1-$2'):'','00000-000')}${inp('eb-log','Rua / avenida',en.logradouro,'')}${inp('eb-num','Número',en.numero,'')}${inp('eb-comp','Complemento',en.complemento,'')}
+          ${inp('eb-bairro','Bairro',en.bairro,'')}${inp('eb-cidade','Cidade',en.cidade,'')}
+          <div class="fg"><label>UF</label><select class="fc" id="eb-uf"><option value="">—</option>${UFS.map(u=>`<option ${u===en.uf?'selected':''}>${u}</option>`).join('')}</select></div></div>
+        <div class="eb-sec">Contato da empresa</div>
+        <div class="eb-g">${inp('eb-tel','Telefone',e.telefone,'(00) 0000-0000')}${inp('eb-email','E-mail',e.email,'')}</div>
+        <div class="eb-sec">Contato responsável</div>
+        <div id="eb-resp">${htmlResp()}</div>
+        <div class="eb-sec">Observações</div>
+        <textarea class="fc no-upper" id="eb-obs" rows="2" style="width:100%;box-sizing:border-box;text-transform:none">${esc(e.obs||'')}</textarea>
+        ${(e.pedidos||[]).length?`<div class="eb-sec">Pedidos desta empresa (${e.pedidos.length})</div>${e.pedidos.slice().sort((a,b)=>String(b.em||'').localeCompare(String(a.em||''))).map(x=>`<div style="font-size:.78rem;padding:5px 0;border-bottom:1px solid #f8fafc"><b>${esc(x.nome||'—')}</b> <span style="color:#94a3b8">· OS ${esc(x.os||'—')}${x.em?' · '+esc(fmtD(x.em)):''}</span></div>`).join('')}`:''}
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid #eef2f7">
+        <button type="button" onclick="document.getElementById('eb-modal').remove()" style="border:1.5px solid #e2e8f0;background:#fff;border-radius:9px;padding:8px 14px;font-weight:700;cursor:pointer;font-family:inherit">Cancelar</button>
+        <button type="button" class="dash-btn-conf" onclick="ebSalvar(this)">💾 Salvar empresa</button></div></div>`;
+    document.body.appendChild(m);
+  }
+  function htmlResp(){
+    const r=F.responsavel;
+    if(r&&r.nome)return`<div class="eb-chip"><div style="min-width:0"><b>👤 ${esc(r.nome)}</b>${r.cargo?` <span style="color:#64748b">· ${esc(r.cargo)}</span>`:''}<div style="font-size:.72rem;color:#64748b;margin-top:2px">${esc([_crmTelefonesTexto(r),r.email].filter(Boolean).join(' · '))}</div></div>
+      <button type="button" onclick="ebRespTirar()" title="Trocar contato" style="border:none;background:none;color:#b91c1c;cursor:pointer;font-size:.9rem">✕</button></div>`;
+    if(F._novoContato)return htmlNovoContato();
+    return`<input class="fc no-upper" id="eb-resp-busca" placeholder="Digite o nome do contato..." oninput="ebRespBuscar(this.value)" autocomplete="off" style="width:100%;box-sizing:border-box;text-transform:none">
+      <div id="eb-resp-sug"></div>
+      <button type="button" class="eb-lk" onclick="ebNovoContato()" style="background:none;border:none;color:#0369a1;font-weight:700;cursor:pointer;padding:6px 0 0;font-family:inherit;font-size:.78rem">＋ Cadastrar novo contato</button>`;
+  }
+  function redesenharResp(){lerForm();const w=document.getElementById('eb-resp');if(w)w.innerHTML=htmlResp();}
+  let _sug=[];
+  window.ebRespBuscar=function(q){
+    const w=document.getElementById('eb-resp-sug');if(!w)return;const n=norm(q);
+    if(n.length<2){w.innerHTML='';return;}
+    _sug=_contatosUnificados().filter(c=>norm(c.nome).includes(n)).sort((a,b)=>(a.nome||'').localeCompare(b.nome||'','pt-BR')).slice(0,12);
+    w.innerHTML=`<div class="eb-sug">${_sug.map((c,i)=>`<div onclick="ebRespEscolher(${i})"><b>${esc(c.nome)}</b>${c.cargo?' · '+esc(c.cargo):''} <span style="color:#94a3b8;font-size:.72rem">· ${esc(c.empresaNome||'—')}</span></div>`).join('')||`<div style="cursor:default;color:#94a3b8">Nenhum contato com esse nome — use ＋ Cadastrar novo contato.</div>`}</div>`;
+  };
+  const soContato=c=>({nome:c.nome||'',cargo:c.cargo||'',empresa:c.empresa||c.empresaNome||'',telefones:JSON.parse(JSON.stringify(_crmTelefonesDecisor(c))),email:c.email||'',linkedin:c.linkedin||'',aniversario:c.aniversario||''});
+  window.ebRespEscolher=function(i){const c=_sug[i];if(!c)return;F.responsavel=soContato(c);redesenharResp();};
+  window.ebRespTirar=function(){F.responsavel=null;redesenharResp();};
+  window.ebNovoContato=function(){F._novoContato=true;redesenharResp();setTimeout(()=>{const x=document.getElementById('eb-nc-nome');if(x)x.focus();},30);};
+  window.ebNovoCancelar=function(){F._novoContato=false;redesenharResp();};
+  function htmlNovoContato(){
+    return`<div class="eb-novo"><div style="font-size:.78rem;font-weight:800;color:#1a2b5e;margin-bottom:8px">➕ Novo contato — fica salvo também em Contatos</div>
+      <div class="eb-g">${inp('eb-nc-nome','Nome *','','')}${inp('eb-nc-cargo','Cargo *','','')}</div>
+      <div class="fg" style="margin-top:10px"><label>Telefones</label><div id="eb-nc-tels" style="display:flex;flex-direction:column;gap:6px"><div class="crm-dec-tel-row" style="display:flex;gap:6px;align-items:center">${_crmTelRowInnerHtml('','')}</div></div>
+        <button type="button" class="eb-lk" onclick="ebNcTel()" style="background:none;border:none;color:#0369a1;font-weight:700;cursor:pointer;padding:4px 0 0;font-family:inherit;font-size:.74rem">＋ Outro telefone</button></div>
+      <div class="eb-g" style="margin-top:10px">${inp('eb-nc-email','E-mail','','')}${inp('eb-nc-linkedin','LinkedIn','','opcional')}${inp('eb-nc-aniv','Aniversário','','DD/MM (opcional)')}</div>
+      <div style="font-size:.7rem;color:#64748b;margin-top:6px">Pelo menos um telefone ou e-mail. O contato é gravado junto com a empresa, ao clicar em 💾 Salvar empresa.</div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px"><button type="button" onclick="ebNovoCancelar()" style="border:1.5px solid #e2e8f0;background:#fff;border-radius:9px;padding:6px 12px;font-weight:700;cursor:pointer;font-family:inherit;font-size:.76rem">Cancelar</button>
+        <button type="button" class="dash-btn-conf" onclick="ebNovoUsar()" style="font-size:.76rem">✔ Usar este contato</button></div></div>`;
+  }
+  window.ebNcTel=function(){const w=document.getElementById('eb-nc-tels');if(!w)return;const r=document.createElement('div');r.className='crm-dec-tel-row';r.style.cssText='display:flex;gap:6px;align-items:center';r.innerHTML=_crmTelRowInnerHtml('','');w.appendChild(r);};
+  // mesmas regras do cadastro de decisor do CRM (crmSalvarDecisorRapido)
+  window.ebNovoUsar=function(){
+    lerForm();
+    const nome=v('eb-nc-nome'),cargo=v('eb-nc-cargo'),empresa=F.nomeFantasia||F.razaoSocial;
+    if(!nome){toast('Preencha o nome do contato','terr');return;}
+    if(!cargo){toast('Informe o cargo do contato','terr');return;}
+    if(!empresa){toast('Preencha o nome fantasia ou a razão social da empresa antes','terr');return;}
+    const tels=[...document.querySelectorAll('#eb-nc-tels .crm-dec-tel-row')].map(r=>({tipo:(r.querySelector('.crm-dec-tel-tipo')||{}).value||'',numero:String((r.querySelector('.crm-dec-tel-num')||{}).value||'').trim()})).filter(t=>t.numero);
+    const email=v('eb-nc-email');
+    if(!tels.length&&!email){toast('Informe pelo menos um telefone ou e-mail para este contato','terr');return;}
+    const an=v('eb-nc-aniv'),anN=_crmNormalizarAniversario(an);if(an&&!anN){toast('Aniversário inválido — use o formato DD/MM (ex: 25/12)','terr');return;}
+    const d={nome,cargo,empresa,telefones:tels,email,linkedin:_crmNormalizarLinkedin(v('eb-nc-linkedin')),aniversario:anN};
+    const dup=_crmAcharContatoDuplicado(d);
+    if(dup){_crmUsarContatoExistente(d,dup);_crmAvisoContatoReusado(d,dup);}
+    F.responsavel=d;
+    if(!(dup&&dup._motivo!=='nome'))F._contatoNovo=d;   // contato realmente novo: entra na lista de contatos da empresa
+    F._novoContato=false;redesenharResp();
+  };
+  window.ebBuscarReceita=async function(btn){
+    lerForm();const c=dig(F.cnpj);if(!cnpjValido(c)){toast('CNPJ inválido — confira os números','terr');return;}
+    const t=btn.textContent;btn.disabled=true;btn.textContent='Buscando…';
+    const rec=await receita(c);btn.disabled=false;btn.textContent=t;
+    if(rec.erro){toast(rec.erro,'terr');return;}
+    completar(F,rec);F.cnpj=fmtCnpj(c);desenharModal();toast('Dados da Receita preenchidos nos campos vazios ✔','tok');
+  };
+  window.ebSalvar=async function(btn){
+    lerForm();const e=F;
+    if(!e.nomeFantasia&&!e.razaoSocial){toast('Preencha o nome fantasia ou a razão social','terr');return;}
+    const c=dig(e.cnpj);
+    if(c&&!cnpjValido(c)){toast('CNPJ inválido — confira os números','terr');return;}
+    if(document.getElementById('eb-nc-nome')){toast('Termine o cadastro do novo contato (✔ Usar este contato) ou cancele','terr');return;}
+    // um CNPJ = uma empresa só
+    const idNovo=c?c:(e.id||'m_'+Date.now().toString(36)+Math.random().toString(36).slice(2,6));
+    const outro=c&&EMP[c]&&EMP[c].id!==e.id?EMP[c]:null;
+    if(outro){toast('Já existe uma empresa com este CNPJ: '+nomeEmp(outro)+' — abra o cadastro dela','terr');return;}
+    if(!c){const nm=norm(e.razaoSocial||e.nomeFantasia);const igual=Object.values(EMP).find(x=>x.id!==e.id&&nm&&(norm(x.razaoSocial)===nm||norm(x.nomeFantasia)===nm));
+      if(igual){toast('Já existe uma empresa com esse nome: '+nomeEmp(igual)+' — abra o cadastro dela','terr');return;}}
+    e.cnpj=c?fmtCnpj(c):'';
+    const novo=!e.id;const antigoId=e.id;e.id=idNovo;
+    if(novo){e.criadoEm=new Date().toISOString();e.criadoPor=quem();}
+    e.contatos=Array.isArray(e.contatos)?e.contatos:[];
+    if(e._contatoNovo){const k=_crmContatoChave(e._contatoNovo);if(!e.contatos.some(x=>_crmContatoChave(x)===k))e.contatos.push(e._contatoNovo);}
+    if(e.responsavel&&e.responsavel.nome&&!e.responsavel.empresa)e.responsavel.empresa=nomeEmp(e);
+    delete e._contatoNovo;delete e._novoContato;delete e.conferir;
+    btn.disabled=true;
+    try{await salvarEmp(e);
+      if(antigoId&&antigoId!==idNovo&&EMP[antigoId]){try{await window._fbDelDocCol(COL,antigoId);}catch(x){}delete EMP[antigoId];}
+      toast('Empresa salva ✔','tok');const m=document.getElementById('eb-modal');if(m)m.remove();render();}
+    catch(x){btn.disabled=false;toast('Não consegui salvar: '+(x.message||x),'terr');}
+  };
+})();
+</script>
+<script>
+// ══ EMISSÃO: APROVAÇÃO DO CLIENTE (build 2026-12-11.9) ══════════════════════════════════════════════════════
+// Pedido do Clabonde (11/12/2026): "embaixo de onde colocamos o PDF do pedido, um campo para upar JPG, PDF ou outros
+// documentos com a APROVAÇÃO DO CLIENTE. Obrigatório para pedidos de VENDA, não obrigatório para os outros tipos —
+// comprova que o cliente aprovou de fato a proposta (print da aprovação etc.). Recurso de Ctrl+C / Ctrl+V para print:
+// só aceitar o print depois que o usuário clicar no campo."
+// • Fica na aba Conselho, logo abaixo da Ordem de Serviço Granda (PDF). Vários arquivos: imagem, PDF, e-mail (.eml/.msg),
+//   Word, Excel, texto. Cada arquivo abre no leitor do sistema (baixa só se quiser, com o nome original).
+// • Colar print: o campo só recebe o Ctrl+V depois de clicado (fica destacado "pronto para colar"); colar fora dele
+//   não faz nada aqui.
+// • Gravado em p.aprovCliente = [{nome,url,img,tam,em,por,colado}] (Cloudinary, pasta gcore_aprovacao_cliente).
+// • Obrigatório só para tipo Venda e só a partir desta versão: pedido de venda já emitido antes de 11/12/2026 não trava
+//   ao ser editado.
+(function(){
+  'use strict';
+  const DESDE='2026-12-11';
+  const MAX=10*1024*1024;
+  const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const quem=()=>(typeof usuarioLogado!=='undefined'&&usuarioLogado&&(usuarioLogado.nomeExibicao||usuarioLogado.email))||'—';
+  const pedEd=()=>{try{return typeof editing!=='undefined'&&editing?(pedidos||[]).find(x=>x.id===editing)||null:null;}catch(e){return null;}};
+  function lista(){
+    if(typeof ed==='undefined'||!ed)return[];
+    if(!Array.isArray(ed.aprovCliente)){const p=pedEd();ed.aprovCliente=p&&Array.isArray(p.aprovCliente)?JSON.parse(JSON.stringify(p.aprovCliente)):[];}
+    return ed.aprovCliente;
+  }
+  const ehVenda=()=>typeof ed!=='undefined'&&ed&&ed.tipo==='Venda';
+  function obrigatoria(){
+    if(!ehVenda())return false;
+    const p=pedEd();   // venda já emitida antes desta regra não trava ao ser editada
+    if(p&&p.origemComercial&&String(p.emissaoEm||'').slice(0,10)<DESDE&&!(Array.isArray(p.aprovCliente)&&p.aprovCliente.length))return false;
+    return true;
+  }
+  window._emAprovFalta=function(){
+    if(window._emAprovEnviando)return'Aguarde terminar o envio da aprovação do cliente';
+    if(!obrigatoria())return'';
+    return lista().some(a=>a&&/^https?:\/\//i.test(String(a.url||'')))?'':'Anexe a aprovação do cliente (print, e-mail ou documento com o OK do cliente) — obrigatória para Venda';
+  };
+  // ── envio ──
+  async function subir(f){
+    if(!(cfg.cld_cloud&&cfg.cld_preset))throw new Error('o envio de arquivos não está configurado (Cloudinary)');
+    if(f.size>MAX)throw new Error(`"${f.name}" passa de 10 MB`);
+    const img=/^image\//.test(f.type);
+    const fd=new FormData();fd.append('file',f);fd.append('upload_preset',cfg.cld_preset);fd.append('folder','gcore_aprovacao_cliente');
+    const r=await fetch(`https://api.cloudinary.com/v1_1/${cfg.cld_cloud}/${img?'image':'raw'}/upload`,{method:'POST',body:fd});
+    const d=await r.json();if(!d.secure_url)throw new Error(`não consegui enviar "${f.name}"`+(d.error&&d.error.message?' ('+d.error.message+')':''));
+    try{if(typeof _cldRegistrarUpload==='function')_cldRegistrarUpload(f.size);}catch(e){}
+    return{nome:f.name,url:d.secure_url,img,tam:f.size,em:new Date().toISOString(),por:quem()};
+  }
+  window._emAprovSubirArquivos=async function(files,colado){
+    files=[...(files||[])].filter(Boolean);if(!files.length)return;
+    window._emAprovEnviando=true;desenhar();
+    let ok=0;
+    try{for(const f of files){try{const a=await subir(f);if(colado)a.colado=true;lista().push(a);ok++;}catch(e){toast('Não consegui anexar: '+(e.message||e),'terr');}}}
+    finally{window._emAprovEnviando=false;desenhar();}
+    if(ok){toast(colado?'Print da aprovação colado ✔':(ok>1?ok+' arquivos anexados ✔':'Aprovação do cliente anexada ✔'),'tok');try{if(typeof _emAgendarRascunho==='function')_emAgendarRascunho();}catch(e){}}
+  };
+  window._emAprovEscolher=function(ev){if(ev)ev.stopPropagation();const i=document.getElementById('em-aprov-file');if(i){i.value='';i.click();}};
+  window._emAprovTirar=async function(ev,i){if(ev)ev.stopPropagation();const L=lista(),a=L[i];if(!a)return;
+    if(!confirm(`Tirar "${a.nome||'arquivo'}" da aprovação do cliente?`))return;L.splice(i,1);desenhar();};
+  window._emAprovVer=function(ev,i){if(ev)ev.stopPropagation();const a=lista()[i];if(!a)return;
+    if(typeof window._gcVerArquivo==='function')window._gcVerArquivo(a.url,a.nome);else window.open(a.url,'_blank');};
+  // ── zona ──
+  function html(){
+    const L=lista(),obr=obrigatoria(),env=!!window._emAprovEnviando;
+    const chips=L.map((a,i)=>`<span class="eap-chip"><button type="button" onclick="_emAprovVer(event,${i})" title="Abrir ${esc(a.nome||'')}">${a.img?'🖼️':'📄'} ${esc(a.nome||'arquivo')}</button><button type="button" class="x" onclick="_emAprovTirar(event,${i})" title="Tirar">✕</button></span>`).join('');
+    return`<label>Aprovação do cliente ${obr?'<span class="r">*</span>':'<span style="font-weight:600;color:#94a3b8;text-transform:none;letter-spacing:0">(opcional para este tipo de pedido)</span>'}</label>
+      <div style="font-size:.7rem;color:var(--ink4);margin:2px 0 8px">${obr?'Obrigatória para Venda: anexe o OK do cliente na proposta — print da conversa, e-mail ou documento assinado.':'Se tiver o OK do cliente, anexe aqui.'}</div>
+      <div class="eap-zona${L.length?' tem':''}${env?' env':''}" id="em-aprov-zona" tabindex="0" onclick="this.focus()">
+        <div class="eap-ic">${env?'⏳':L.length?'✅':'📋'}</div>
+        <div class="eap-t">${env?'Enviando…':'<span class="eap-off">Clique aqui para colar o print (Ctrl+V)</span><span class="eap-on">Pronto — aperte Ctrl+V para colar o print</span>'}</div>
+        <div class="eap-s">ou <button type="button" class="eap-lk" onclick="_emAprovEscolher(event)">escolha um arquivo</button> ou arraste aqui · imagem, PDF, e-mail, Word, Excel · até 10 MB</div>
+        ${L.length?`<div class="eap-l">${chips}</div>`:''}
+        <input type="file" id="em-aprov-file" multiple accept="image/*,.pdf,.eml,.msg,.doc,.docx,.xls,.xlsx,.txt" style="display:none" onchange="_emAprovSubirArquivos(this.files,false)">
+      </div>`;
+  }
+  function desenhar(){const w=document.getElementById('em-aprov-bloco');if(!w)return;const foco=document.activeElement&&document.activeElement.id==='em-aprov-zona';w.innerHTML=html();if(foco){const z=document.getElementById('em-aprov-zona');if(z)z.focus();}}
+  function garantirBloco(){
+    const os=document.getElementById('em-os-bloco-cons');if(!os)return;
+    let b=document.getElementById('em-aprov-bloco');
+    if(!b){b=document.createElement('div');b.className='fg';b.id='em-aprov-bloco';b.style.cssText='background:#f8fafc;border:1.5px dashed #00bac7;border-radius:12px;padding:12px 14px;margin-bottom:16px';os.insertAdjacentElement('afterend',b);}
+    b.innerHTML=html();
+  }
+  if(typeof _renderStepBase==='function'){const _r=_renderStepBase;_renderStepBase=function(id){const r=_r.apply(this,arguments);try{if(id==='conselho')garantirBloco();}catch(e){console.warn('aprovação do cliente',e);}return r;};}
+  // o tipo do pedido muda na mesma aba: atualiza se é obrigatória
+  document.addEventListener('change',ev=>{try{if(document.getElementById('em-aprov-bloco')&&ev.target&&ev.target.closest&&ev.target.closest('#mo-em'))setTimeout(desenhar,0);}catch(e){}},true);
+  document.addEventListener('click',ev=>{try{if(document.getElementById('em-aprov-bloco')&&ev.target&&ev.target.closest&&ev.target.closest('#mo-em .rc-list,#mo-em .rc-row'))setTimeout(desenhar,50);}catch(e){}},true);
+  // colar: só com o campo clicado (em foco)
+  document.addEventListener('paste',ev=>{
+    const z=document.getElementById('em-aprov-zona');if(!z||document.activeElement!==z)return;
+    const fs=[];const its=(ev.clipboardData&&ev.clipboardData.items)||[];
+    for(const it of its){if(it.kind==='file'){const f=it.getAsFile();if(f){
+      if(/^image\//.test(f.type)&&(!f.name||/^image\.\w+$/i.test(f.name))){const d=new Date(),p=n=>String(n).padStart(2,'0');
+        fs.push(new File([f],`print-aprovacao-${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.${(f.type.split('/')[1]||'png').replace('jpeg','jpg')}`,{type:f.type}));}
+      else fs.push(f);}}}
+    ev.preventDefault();
+    if(!fs.length){toast('Não tem imagem copiada — tire o print (Win+Shift+S) ou copie a imagem e cole de novo aqui','twar');return;}
+    window._emAprovSubirArquivos(fs,true);
+  });
+  // arrastar e soltar
+  document.addEventListener('dragover',ev=>{const z=ev.target&&ev.target.closest&&ev.target.closest('#em-aprov-zona');if(z){ev.preventDefault();z.classList.add('drag');}});
+  document.addEventListener('dragleave',ev=>{const z=ev.target&&ev.target.closest&&ev.target.closest('#em-aprov-zona');if(z)z.classList.remove('drag');});
+  document.addEventListener('drop',ev=>{const z=ev.target&&ev.target.closest&&ev.target.closest('#em-aprov-zona');if(!z)return;ev.preventDefault();z.classList.remove('drag');window._emAprovSubirArquivos(ev.dataTransfer&&ev.dataTransfer.files,false);});
+  // grava no pedido (rascunho e emissão) — sem a lista carregada, mantém a do pedido salvo
+  if(typeof _buildPedidoBaseDoEd==='function'){const _b=_buildPedidoBaseDoEd;_buildPedidoBaseDoEd=function(){
+    const r=_b.apply(this,arguments);
+    try{if(r&&r.p){const L=Array.isArray(ed.aprovCliente)?ed.aprovCliente:(r._pedidoExistente&&Array.isArray(r._pedidoExistente.aprovCliente)?r._pedidoExistente.aprovCliente:null);
+      if(L)r.p.aprovCliente=JSON.parse(JSON.stringify(L.filter(a=>a&&a.url)));}}catch(e){console.warn('aprovação do cliente (gravar)',e);}
+    return r;};}
+  const st=document.createElement('style');st.textContent=`
+    #em-aprov-zona{border:1.5px dashed #94a3b8;border-radius:12px;background:#fff;padding:14px 12px;text-align:center;cursor:pointer;outline:none;transition:border-color .15s,box-shadow .15s,background .15s}
+    #em-aprov-zona:hover{border-color:#00bac7}
+    #em-aprov-zona:focus{border-color:#00bac7;border-style:solid;background:#ecfeff;box-shadow:0 0 0 3px rgba(0,186,199,.18)}
+    #em-aprov-zona.drag{border-color:#00bac7;background:#ecfeff}
+    #em-aprov-zona.tem{border-color:#86efac}
+    #em-aprov-zona .eap-ic{font-size:1.3rem;line-height:1}
+    #em-aprov-zona .eap-t{font-size:.8rem;font-weight:800;color:#1a2b5e;margin-top:4px}
+    #em-aprov-zona .eap-on{display:none;color:#0e7490}#em-aprov-zona:focus .eap-on{display:inline}#em-aprov-zona:focus .eap-off{display:none}
+    #em-aprov-zona .eap-s{font-size:.68rem;color:#64748b;margin-top:3px}
+    #em-aprov-zona .eap-lk{background:none;border:none;color:#0369a1;font-weight:700;cursor:pointer;padding:0;font-family:inherit;font-size:inherit;text-decoration:underline}
+    #em-aprov-zona .eap-l{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:10px}
+    #em-aprov-zona .eap-chip{display:inline-flex;align-items:center;gap:2px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:2px 4px 2px 8px;max-width:100%}
+    #em-aprov-zona .eap-chip button{background:none;border:none;cursor:pointer;font-family:inherit;font-size:.72rem;font-weight:700;color:#1d4ed8;padding:2px;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    #em-aprov-zona .eap-chip button.x{color:#b91c1c;font-size:.7rem}`;
   document.head.appendChild(st);
 })();
 </script>
