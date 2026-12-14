@@ -41,7 +41,7 @@
      arquivo de propósito — ver _checarNovaVersaoSistema() mais abaixo, que lê só os
      primeiros KB do HTML publicado (sem baixar o arquivo de 2MB+ inteiro) pra comparar com
      este valor e avisar quem estiver com o navegador aberto que tem versão nova. -->
-<script>const APP_BUILD_VERSION='2026-12-11.42';</script>
+<script>const APP_BUILD_VERSION='2026-12-14.1';</script>
 <script>
 // ══ Memória do navegador cheia ("exceeded the quota") nunca mais derruba uma ação (2026-12-10, Clabonde: "não deu certo
 // de abrir o chamado... deu um erro de quota exceeded") ══
@@ -87577,7 +87577,7 @@ window._temAcessoFerramentas=function(){return window._chTemFerrOriginal()||_chP
 let _chTinhaPraMim=false;
 
 // ── Lista ──
-window.chSetAba=function(a){_chAba=a;_chRender();};
+window.chSetAba=function(a){_chAba=a;_chIndFiltro=null;_chRender();};
 window.chBuscar=function(v){_chBusca=String(v||'');_chRender(true);};
 function _chListaDaAba(){
   const todos=Object.values(_chItens).filter(_chVisivel);
@@ -87586,7 +87586,7 @@ function _chListaDaAba(){
   if(_chAba==='recebidos')l=todos.filter(c=>c.status!=='ENCERRADO'&&_chSouDestino(c));
   else if(_chAba==='enviados')l=todos.filter(c=>c.status!=='ENCERRADO'&&_chAbertoPeloMeuSetor(c));
   else if(_chAba==='atrasados')l=todos.filter(_chAtrasado);
-  else if(_chAba==='todos')l=todos.filter(c=>c.status!=='ENCERRADO');
+  else if(_chAba==='todos')l=_chIndFiltro?todos.filter(c=>_chIndFiltro.ids.includes(c.id)):todos.filter(c=>c.status!=='ENCERRADO');
   else l=todos.filter(c=>c.status==='ENCERRADO');
   if(b)l=l.filter(c=>[numTxt(c),c.titulo,c.descricao,c.origem,c.destino,c.destinoPessoa&&c.destinoPessoa.nome,c.os,c.pedido&&c.pedido.nome,c.criadoPor,c.tipo].join(' ').toLowerCase().includes(b));
   if(_chAba==='encerrados')l.sort((x,y)=>String(y.encerradoEm||'').localeCompare(String(x.encerradoEm||'')));
@@ -87595,6 +87595,128 @@ function _chListaDaAba(){
   return l;
 }
 function _chPill(txt,cor,bg){return`<span class="chx-pill" style="color:${cor};background:${bg}">${esc(txt)}</span>`;}
+// ── Indicadores por setor — aba "Todos os setores" (2026-12-14, Clabonde: "indicadores por filtro de período, por setor:
+// quantos foram atendidos no prazo, quantos estão atrasados, quantos pediram prorrogação e quantos ainda estão em aberto";
+// e "conta como resolvido com prorrogação" — quem cumpriu só porque o prazo foi prorrogado NÃO conta como no prazo).
+// Período = data de ABERTURA do chamado (mês + ano, ou o ano todo). Setor = setor que RECEBEU o chamado.
+// Cada chamado cai em UMA situação (as quatro somam o total recebido):
+//   ok     = resolvido dentro do prazo, sem nenhuma prorrogação aprovada
+//   prorr  = resolvido dentro do prazo, mas só depois de prorrogação aprovada
+//   atr    = resolvido com atraso OU ainda em aberto com o prazo vencido
+//   aberto = ainda em aberto e dentro do prazo (ou parado esperando esclarecimento de quem abriu)
+// "Resolvido" = o setor marcou como resolvido (aguardando confirmação ou já encerrado). Reaberto volta a contar como aberto.
+// Encerrado por quem abriu sem necessidade não entra (não houve atendimento a medir).
+// "Pediu prorrogação" é à parte: chamados em que o setor pediu mais prazo pelo menos uma vez (aprovado ou não).
+// Só leitura — não grava nada nos chamados.
+let _chTodosVista='lista';
+let _chIndPer=null;      // {y, m} — m='' = ano todo
+let _chIndFiltro=null;   // {ids:[...], txt} — lista filtrada a partir de um número dos indicadores
+const CH_IND={ok:{l:'No prazo',cor:'#15803d',bg:'#f0fdf4',bd:'#bbf7d0'},prorr:{l:'Resolvidos com prorrogação',cor:'#b45309',bg:'#fffbeb',bd:'#fde68a'},
+  atr:{l:'Atrasados',cor:'#b91c1c',bg:'#fef2f2',bd:'#fecaca'},aberto:{l:'Em aberto no prazo',cor:'#334155',bg:'#f8fafc',bd:'#e2e8f0'},
+  pediu:{l:'Pediu prorrogação',cor:'#7c2d12',bg:'#fff7ed',bd:'#fed7aa'},total:{l:'Recebidos',cor:'#0f172a',bg:'#fff',bd:'#e2e8f0'}};
+function _chIndClasse(c){
+  if(c.status==='ENCERRADO'&&c.encerradoTipo==='SEM_NECESSIDADE')return null;
+  if(c.status==='RESOLVIDO'||c.status==='ENCERRADO'){if(c.resolvidoNoPrazo===false)return'atr';return(c.prorrogacoes||0)>0?'prorr':'ok';}
+  return _chAtrasado(c)?'atr':'aberto';
+}
+function _chIndPediu(c){return!!c.pedidoPrazo||(c.prazoHist||[]).some(h=>h&&h.tipo==='PEDIDO');}
+function _chIndYM(c){const d=new Date(c.criadoEm||'');if(isNaN(d))return null;return{y:d.getFullYear(),m:d.getMonth()+1};}
+function _chIndPerAtual(){if(!_chIndPer){const d=new Date();_chIndPer={y:d.getFullYear(),m:d.getMonth()+1};}return _chIndPer;}
+function _chIndPerTxt(){const p=_chIndPerAtual();const nm=m=>{const t=String(MESES_PT[m]||'').toLowerCase();return t.charAt(0).toUpperCase()+t.slice(1);};return p.m?nm(p.m)+'/'+p.y:'Ano todo de '+p.y;}
+function _chIndBase(){
+  const p=_chIndPerAtual();
+  return Object.values(_chItens).filter(c=>{if(!_chVisivel(c)||!c.destino)return false;const ym=_chIndYM(c);if(!ym||ym.y!==p.y)return false;if(p.m&&ym.m!==p.m)return false;return _chIndClasse(c)!==null;});
+}
+function _chIndContar(lista){
+  const r={total:[],ok:[],prorr:[],atr:[],aberto:[],pediu:[],atrAberto:0};
+  lista.forEach(c=>{const k=_chIndClasse(c);r.total.push(c.id);r[k].push(c.id);if(k==='atr'&&c.status!=='RESOLVIDO'&&c.status!=='ENCERRADO')r.atrAberto++;if(_chIndPediu(c))r.pediu.push(c.id);});
+  return r;
+}
+// % no prazo = no prazo ÷ (recebidos − em aberto dentro do prazo): o que ainda está correndo dentro do prazo não entra na conta.
+function _chIndPct(r){const base=r.total.length-r.aberto.length;return base>0?Math.round(r.ok.length/base*100):null;}
+let _chIndMapa={};
+window.chIndVer=function(chave){
+  const it=_chIndMapa[chave];if(!it||!it.ids.length)return;
+  _chIndFiltro={ids:it.ids.slice(),txt:it.txt};_chTodosVista='lista';_chBusca='';_chRender();
+};
+window.chIndVoltar=function(){_chIndFiltro=null;_chTodosVista='ind';_chRender();};
+window.chTodosVista=function(v){_chTodosVista=v;_chIndFiltro=null;_chRender();};
+window.chIndSetPer=function(){
+  const sm=document.getElementById('ch-ind-mes'),sa=document.getElementById('ch-ind-ano');const p=_chIndPerAtual();
+  if(sa&&sa.value)p.y=+sa.value;if(sm)p.m=sm.value?+sm.value:'';_chRender();
+};
+function _chIndHtml(){
+  const p=_chIndPerAtual();
+  const anosSet=new Set([new Date().getFullYear(),p.y]);Object.values(_chItens).forEach(c=>{const ym=_chIndYM(c);if(ym)anosSet.add(ym.y);});
+  const anos=[...anosSet].sort((a,b)=>b-a);
+  const filtro=`<select id="ch-ind-mes" onchange="chIndSetPer()"><option value=""${!p.m?' selected':''}>Todos os meses</option>${MESES_PT.slice(1).map((n,i)=>`<option value="${i+1}"${p.m===i+1?' selected':''}>${n}</option>`).join('')}</select><select id="ch-ind-ano" onchange="chIndSetPer()">${anos.map(a=>`<option value="${a}"${a===p.y?' selected':''}>${a}</option>`).join('')}</select>`;
+  const base=_chIndBase();
+  const perTxt=_chIndPerTxt();
+  _chIndMapa={};
+  const reg=(chave,ids,txt)=>{_chIndMapa[chave]={ids,txt};return chave;};
+  const num=(chave,ids,txt,cor,forte)=>ids.length?`<button type="button" class="chi-n" style="color:${cor}${forte?';font-weight:800':''}" onclick="chIndVer('${reg(chave,ids,txt)}')" title="Ver estes chamados">${ids.length}</button>`:'<span class="chi-zero">0</span>';
+  const tot=_chIndContar(base);
+  const cards=['total','ok','prorr','atr','aberto','pediu'].map(k=>{
+    const d=CH_IND[k],ids=tot[k];const txt=`Todos os setores · ${d.l} · ${perTxt}`;
+    const sub=k==='atr'&&tot.atrAberto?`<div class="chi-csub">${tot.atrAberto} ainda em aberto</div>`:k==='ok'&&_chIndPct(tot)!=null?`<div class="chi-csub">${_chIndPct(tot)}% no prazo</div>`:'';
+    const click=ids.length?` onclick="chIndVer('${reg('T_'+k,ids,txt)}')" style="cursor:pointer;background:${d.bg};border-color:${d.bd}"`:` style="background:${d.bg};border-color:${d.bd}"`;
+    return`<div class="chi-card"${click}><div class="chi-cl">${d.l}</div><div class="chi-cv" style="color:${d.cor}">${ids.length}</div>${sub}</div>`;
+  }).join('');
+  const porSetor={};base.forEach(c=>{(porSetor[c.destino]=porSetor[c.destino]||[]).push(c);});
+  const setores=Object.keys(porSetor).map(s=>({s,r:_chIndContar(porSetor[s])})).sort((a,b)=>(b.r.total.length-a.r.total.length)||setorLbl(a.s).localeCompare(setorLbl(b.s),'pt-BR'));
+  const pctHtml=r=>{const v=_chIndPct(r);if(v==null)return'<span class="chi-zero">—</span>';const cor=v>=90?'#15803d':v>=70?'#b45309':'#b91c1c';return`<b style="color:${cor}">${v}%</b>`;};
+  const linha=(nome,r,pref,cls)=>{const t=k=>`${nome} · ${CH_IND[k].l} · ${perTxt}`;
+    return`<tr${cls?` class="${cls}"`:''}><td class="chi-set">${esc(nome)}</td>
+      <td class="chi-c">${num(pref+'total',r.total,t('total'),'#0f172a',true)}</td>
+      <td class="chi-c">${num(pref+'ok',r.ok,t('ok'),CH_IND.ok.cor)}</td>
+      <td class="chi-c">${num(pref+'prorr',r.prorr,t('prorr'),CH_IND.prorr.cor)}</td>
+      <td class="chi-c">${num(pref+'atr',r.atr,t('atr'),CH_IND.atr.cor,true)}${r.atrAberto?`<div class="chx-sub">${r.atrAberto} em aberto</div>`:''}</td>
+      <td class="chi-c">${num(pref+'aberto',r.aberto,t('aberto'),CH_IND.aberto.cor)}</td>
+      <td class="chi-c">${num(pref+'pediu',r.pediu,t('pediu'),CH_IND.pediu.cor)}</td>
+      <td class="chi-c">${pctHtml(r)}</td></tr>`;};
+  const bloco=(nome,r,pref)=>{const t=k=>`${nome} · ${CH_IND[k].l} · ${perTxt}`;
+    const it=(k,forte)=>`<div class="chi-mi"><div class="chi-ml">${CH_IND[k].l}</div><div>${num(pref+k,r[k],t(k),CH_IND[k].cor,forte)}</div>${k==='atr'&&r.atrAberto?`<div class="chx-sub">${r.atrAberto} em aberto</div>`:''}</div>`;
+    return`<div class="chi-bl"><div class="chi-bh"><b>${esc(nome)}</b><span>${pctHtml(r)} <span class="chx-mut" style="font-size:.7rem">no prazo</span></span></div><div class="chi-mg">${it('total',true)}${it('ok')}${it('prorr')}${it('atr',true)}${it('aberto')}${it('pediu')}</div></div>`;};
+  const th='padding:9px 8px;font-size:.66rem;text-transform:uppercase;letter-spacing:.03em;color:#64748b;font-weight:700;background:#f8fafc;text-align:center;white-space:normal;line-height:1.25';
+  const corpo=setores.length?setores.map((x,i)=>linha(setorLbl(x.s),x.r,'S'+i+'_','')).join('')+linha('Total',tot,'X_','chi-tot')
+    :`<tr><td colspan="8" style="text-align:center;padding:30px;color:#94a3b8">Nenhum chamado aberto em ${esc(perTxt.charAt(0).toLowerCase()+perTxt.slice(1))}.</td></tr>`;
+  return`<div class="chx-barra">${_chVistaHtml()}<span class="chi-filtro">${filtro}</span><span class="chx-mut" style="font-size:.72rem">Conta pela data de abertura do chamado · clique num número para ver os chamados.</span></div>
+    <div class="chi-cards">${cards}</div>
+    <table class="chx-t chi-t"><thead><tr><th style="${th};text-align:left;width:22%">Setor que recebeu</th><th style="${th}">Recebidos</th><th style="${th}">No prazo</th><th style="${th}">${CH_IND.prorr.l}</th><th style="${th}">Atrasados</th><th style="${th}">${CH_IND.aberto.l}</th><th style="${th}">Pediu prorrogação</th><th style="${th}" title="No prazo ÷ (recebidos − em aberto no prazo)">% no prazo</th></tr></thead><tbody>${corpo}</tbody></table>
+    <div class="chi-mob">${setores.length?setores.map((x,i)=>bloco(setorLbl(x.s),x.r,'S'+i+'_')).join('')+bloco('Total',tot,'X_'):`<div style="text-align:center;padding:24px;color:#94a3b8">Nenhum chamado aberto em ${esc(perTxt.charAt(0).toLowerCase()+perTxt.slice(1))}.</div>`}</div>
+    <div class="chx-sub" style="margin-top:8px">No prazo: resolvido sem precisar de prorrogação · Resolvidos com prorrogação: cumpriu o prazo só depois de prorrogado · Atrasados: resolvido com atraso ou ainda aberto com o prazo vencido · % no prazo não conta o que ainda está correndo dentro do prazo. Chamados encerrados por quem abriu sem necessidade não entram.</div>`;
+}
+function _chVistaHtml(){return`<span class="chi-vt"><button type="button" class="${_chTodosVista==='lista'&&!_chIndFiltro?'on':''}" onclick="chTodosVista('lista')">📋 Lista</button><button type="button" class="${_chTodosVista==='ind'||_chIndFiltro?'on':''}" onclick="chTodosVista('ind')">📊 Indicadores</button></span>`;}
+(function(){const st=document.createElement('style');st.textContent=`
+.chi-vt{display:inline-flex;border:1.5px solid #cbd5e1;border-radius:8px;overflow:hidden;flex-shrink:0}
+.chi-vt button{border:none;background:#fff;padding:6px 12px;font-size:.74rem;font-weight:700;color:#475569;cursor:pointer;font-family:inherit;white-space:nowrap}
+.chi-vt button+button{border-left:1.5px solid #cbd5e1}
+.chi-vt button.on{background:#e0f2fe;color:#0369a1}
+.chi-filtro{display:inline-flex;align-items:center;gap:6px}
+.chi-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:12px}
+.chi-card{border:1.5px solid #e2e8f0;border-radius:12px;padding:10px 12px;background:#fff}
+.chi-cl{font-size:.68rem;font-weight:800;text-transform:uppercase;letter-spacing:.03em;color:#64748b;line-height:1.25;overflow-wrap:normal}
+.chi-cv{font-size:1.6rem;font-weight:800;line-height:1.15}
+.chi-csub{font-size:.7rem;color:#64748b;font-weight:600}
+.chi-t td{padding:9px 8px;border-top:1px solid #f1f5f9;vertical-align:middle}
+.chi-set{font-weight:700;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chi-c{text-align:center}
+.chi-n{border:none;background:none;padding:2px 8px;border-radius:6px;font-size:.92rem;font-weight:700;cursor:pointer;font-family:inherit}
+.chi-n:hover{background:#f1f5f9;text-decoration:underline}
+.chi-zero{color:#cbd5e1;font-weight:600}
+.chi-tot td{background:#f8fafc;border-top:2px solid #e2e8f0}
+.chi-filtro-on{display:inline-flex;align-items:center;gap:8px;background:#e0f2fe;color:#0c4a6e;border-radius:8px;padding:6px 10px;font-size:.76rem;font-weight:700}
+.chi-filtro-on button{border:none;background:#fff;color:#0369a1;border-radius:6px;padding:3px 9px;font-size:.72rem;font-weight:800;cursor:pointer;font-family:inherit;white-space:nowrap}
+.chi-t td .chx-sub{white-space:nowrap}
+.chi-mob{display:none}
+.chi-bl{border:1.5px solid #e2e8f0;border-radius:12px;background:#fff;padding:10px 12px;margin-bottom:8px}
+.chi-bh{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;white-space:nowrap}
+.chi-mg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 8px}
+.chi-mi{text-align:center}
+.chi-ml{font-size:.62rem;font-weight:700;text-transform:uppercase;color:#64748b;line-height:1.2;min-height:2.4em;display:flex;align-items:flex-end;justify-content:center}
+@media (max-width:760px){.chi-t{display:none}.chi-mob{display:block}}
+`;document.head.appendChild(st);})();
+try{if(typeof _MESX_SELECTS!=='undefined'&&_MESX_SELECTS.indexOf('ch-ind-mes')<0)_MESX_SELECTS.push('ch-ind-mes');}catch(e){}
 function _chRender(soLista){
   const el=document.getElementById('ferramenta-chamados');if(!el)return;
   const todos=Object.values(_chItens).filter(_chVisivel);
@@ -87620,7 +87742,7 @@ function _chRender(soLista){
       const av=c.avaliacao&&CH_AVAL[c.avaliacao.nota];
       sitCol=_chPill(s.txt,s.cor,s.bg);ultCol=av?_chPill(av.l,av.cor,av.bg):(c.encerradoTipo==='SEM_NECESSIDADE'?'<span class="chx-sub">Não precisou mais</span>':'');
     }else{
-      prazoCol=`${fmtD(c.prazo)}${extra}`;
+      prazoCol=`${fmtD(c.prazo)}${extra}${_chIndFiltro&&c.resolvidoNoPrazo===false&&(c.status==='RESOLVIDO'||c.status==='ENCERRADO')?`<div class="chx-sub" style="color:#b91c1c">🔴 resolvido com <span class="chx-nb">${duTxt(c.diasAtrasoResolucao||0)}</span> de atraso</div>`:''}`;
       sitCol=`${_chPill(s.txt,s.cor,s.bg)}<div class="chx-sub">${esc((c.status==='ABERTO'||c.status==='ANDAMENTO')?('Com '+_chRespTxt(c)):'')}</div>`;
       ultCol=acao?`<span class="chx-acao-tag">👉 ${esc(acao)}</span>`:'';
     }
@@ -87641,8 +87763,8 @@ function _chRender(soLista){
       <div class="dash-tabs chx-tabs">${tab('recebidos','📥 Recebidos pelo meu setor',nRec,aRec)}${tab('enviados','📤 Abertos pelo meu setor',nEnv,aEnv)}${tab('atrasados','🔴 Atrasados',nAtr,nAtr)}${veTudo?tab('todos','🏢 Todos os setores',todos.filter(c=>c.status!=='ENCERRADO').length):''}${tab('encerrados','✅ Encerrados',0)}</div>
       <div style="display:flex;align-items:center;gap:0">${_gerotBotaoHtml()}${_chPodeAbrir()?'<button type="button" class="dash-btn-conf chx-novo" onclick="chNovo()">📣 Abrir chamado</button>':''}</div>
     </div>
-    <div class="chx-barra"><input class="fc chx-busca" placeholder="🔎 Buscar por número, assunto, setor ou OS" value="${esc(_chBusca)}" oninput="chBuscar(this.value)">${atrAba?`<button type="button" class="plx-tg" onclick="chImprimirAtrasados()">🖨️ Imprimir para a reunião</button><span class="chx-mut" style="font-size:.72rem">Do mais atrasado para o menos atrasado.</span>`:`<span class="chx-mut" style="font-size:.72rem">${enc?'Os encerrados mais recentes primeiro.':'Ordem: o que precisa de você primeiro, depois o prazo mais próximo.'}</span>`}</div>
-    <div id="chx-lista">${tabela}</div>`;
+    ${_chAba==='todos'&&_chTodosVista==='ind'&&!_chIndFiltro?_chIndHtml():`<div class="chx-barra">${_chAba==='todos'?_chVistaHtml():''}${_chAba==='todos'&&_chIndFiltro?`<span class="chi-filtro-on">📊 ${esc(_chIndFiltro.txt)} <button type="button" onclick="chIndVoltar()">← Voltar aos indicadores</button></span>`:''}<input class="fc chx-busca" placeholder="🔎 Buscar por número, assunto, setor ou OS" value="${esc(_chBusca)}" oninput="chBuscar(this.value)">${atrAba?`<button type="button" class="plx-tg" onclick="chImprimirAtrasados()">🖨️ Imprimir para a reunião</button><span class="chx-mut" style="font-size:.72rem">Do mais atrasado para o menos atrasado.</span>`:`<span class="chx-mut" style="font-size:.72rem">${enc?'Os encerrados mais recentes primeiro.':'Ordem: o que precisa de você primeiro, depois o prazo mais próximo.'}</span>`}</div>
+    <div id="chx-lista">${tabela}</div>`}`;
 }
 
 // ── Atrasados: versão para imprimir / salvar em PDF na reunião ──
@@ -101096,12 +101218,17 @@ function _natPessoas(){
   const c=(typeof cfg!=='undefined'&&cfg)||{},nm={},ct={};
   Object.keys(c.usuarioNomes||{}).forEach(e=>nm[e.toLowerCase()]=c.usuarioNomes[e]);
   Object.keys(c.usuarioCats||{}).forEach(e=>ct[e.toLowerCase()]=c.usuarioCats[e]);
+  // (2026-12-14) Os administradores fixos (_ADMINS) às vezes não estão em cfg.usuarioCats ou estão sem menu
+  // marcado — aí a bolinha deles não aparecia nem contava. Entram sempre, como UMA pessoa só (mesmo nome).
+  let adms=[];try{adms=(typeof _ADMINS!=='undefined'&&Array.isArray(_ADMINS))?_ADMINS.map(e=>String(e).toLowerCase()):[];}catch(e){}
+  const admNome=(adms.map(e=>nm[e]).find(Boolean))||'GUILHERME CLABONDE',admCat=(adms.map(e=>ct[e]).find(Boolean))||'ADMINISTRADOR';
+  adms.forEach(e=>{if(!ct[e])ct[e]=admCat;if(!nm[e])nm[e]=admNome;});
   const por={},lista=[];
   Object.keys(ct).forEach(em=>{
     const nome=nm[em]||em.split('@')[0].replace(/[._]/g,' ');
     if(_natExcluido(nome,em))return;
     if(_natDesligado(em))return;
-    const mn=(c.usuarioMenus||{})[em];if(Array.isArray(mn)&&!mn.length&&String(ct[em]||'').toUpperCase()!=='ADMINISTRADOR')return;
+    const mn=(c.usuarioMenus||{})[em];if(Array.isArray(mn)&&!mn.length&&String(ct[em]||'').toUpperCase()!=='ADMINISTRADOR'&&!adms.includes(em))return;
     const k=_natNorm(nome);
     if(!por[k]){por[k]={key:k,nome,setor:ct[em]||'',emails:[]};lista.push(por[k]);}
     por[k].emails.push(em);
