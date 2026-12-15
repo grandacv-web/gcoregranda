@@ -41,7 +41,7 @@
      arquivo de propósito — ver _checarNovaVersaoSistema() mais abaixo, que lê só os
      primeiros KB do HTML publicado (sem baixar o arquivo de 2MB+ inteiro) pra comparar com
      este valor e avisar quem estiver com o navegador aberto que tem versão nova. -->
-<script>const APP_BUILD_VERSION='2026-12-14.27';</script>
+<script>const APP_BUILD_VERSION='2026-12-15.3';</script>
 <script>
 // ══ Memória do navegador cheia ("exceeded the quota") nunca mais derruba uma ação (2026-12-10, Clabonde: "não deu certo
 // de abrir o chamado... deu um erro de quota exceeded") ══
@@ -7048,6 +7048,7 @@ window._fbInvTx=(id,fn)=>runTransaction(db,async(tx)=>{const ref=doc(db,'invFerr
 window._fbInvCfgWatch=(cb)=>onSnapshot(doc(db,'sistema','invConfig'),s=>cb(s.exists()?s.data():{}),e=>console.warn('invConfig watch',e));
 window._fbInvCfgSet=(obj)=>setDoc(doc(db,'sistema','invConfig'),obj,{merge:true});
 window._fbCmpMovTx=(itemId,mov,fn)=>runTransaction(db,async(tx)=>{const ref=doc(db,'comprasEstoque',String(itemId));const snap=await tx.get(ref);if(!snap.exists())throw new Error('Item do estoque não encontrado');const it=JSON.parse(JSON.stringify(snap.data()));const mv=JSON.parse(JSON.stringify(mov));if(fn(it,mv)===false)throw new Error(mv._erro||'Movimento não permitido');delete mv._erro;tx.set(ref,it);tx.set(doc(db,'comprasMov',String(mv.id)),mv);return{it,mov:mv};});
+window._fbSeqLer=(nome)=>getDoc(doc(db,'sistema',nome)).then(s=>Math.max(parseInt(s.exists()&&s.data().proximo)||1,1));
 window._fbSeqProx=(nome)=>runTransaction(db,async(tx)=>{const ref=doc(db,'sistema',nome);const snap=await tx.get(ref);const n=Math.max(parseInt(snap.exists()&&snap.data().proximo)||1,1);tx.set(ref,{proximo:n+1,em:new Date().toISOString()},{merge:true});return n;});
 // Chamados entre setores (2026-10-20): sistema/chamados_AAAA_MM (um doc por mês de abertura) + sistema/chamadosSeq.
 window._fbChWatch=(nome,cb,errCb)=>onSnapshot(doc(db,'sistema',nome),s=>cb(s.exists()?(s.data().itens||{}):{}),errCb||(e=>console.warn('chamados watch',e)));
@@ -24664,22 +24665,64 @@ function _pfQrAbrir(i){
     <div style="font-size:.7rem;color:#475569;background:#f8fafc;border-radius:8px;padding:8px 10px;text-align:left;margin-bottom:12px">🔒 O QR leva só o endereço e o código. Para ver a ficha é preciso entrar no GCore com usuário e senha. Produção e instalação veem a ficha sem preço nem custo.</div>
     <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
       <button type="button" onclick="navigator.clipboard.writeText('${_escJs(link)}').then(()=>toast('Link copiado','tok'),()=>prompt('Copie o link:','${_escJs(link)}'))" style="${_PF_BTN}">Copiar link</button>
-      <button type="button" onclick="_qrEtiqueta(${i})" style="${_PF_BTN};background:#0f172a;color:#fff;border-color:#0f172a">Imprimir etiqueta</button>
+      <button type="button" onclick="document.getElementById('qr-ov').remove();_qrEtiqueta(${i})" style="${_PF_BTN};background:#0f172a;color:#fff;border-color:#0f172a">🏷️ Etiquetas (produto + embalagem)</button>
       <button type="button" onclick="document.getElementById('qr-ov').remove()" style="${_PF_BTN}">Fechar</button></div></div>`;
   document.body.appendChild(ov);
   const esc=e=>{if(e.key==='Escape'){ov.remove();document.removeEventListener('keydown',esc);}};document.addEventListener('keydown',esc);
 }
 // etiqueta 100 × 60 mm (PDF) para colar na peça / embalagem
+// ── ETIQUETAS ADESIVAS DO PRODUTO (2026-12-15, Clabonde) ──
+// "Cada produto tem que ter uma etiqueta adesiva para ser impressa. Ao clicar no botão, o usuário tem duas
+// etiquetas: uma para colar no produto e outra para colar na embalagem, depois que o produto já estiver embalado."
+// Cada etiqueta: QR code (abre a ficha do produto no GCore — exige login) + código, nome, variação, medidas,
+// caderno e revisão. PDF com 2 páginas de 100 × 60 mm (uma etiqueta por página — tamanho padrão de impressora
+// de etiqueta). Abre no visualizador do sistema; imprimir/baixar é escolha de quem está vendo.
+// O QR guarda só o endereço + código da variação — é o mesmo código que a futura conferência de pedidos vai ler.
 function _qrEtiqueta(i){
-  const p=getProdutos()[i];if(!p||!window.jspdf)return;
+  const p=getProdutos()[i];if(!p)return;
+  if(!window.jspdf){toast('Gerador de PDF ainda carregando — tente de novo em alguns segundos','twar');return;}
+  if(typeof qrcode!=='function'){toast('Gerador de QR code não carregou — recarregue a página','terr');return;}
   const{jsPDF}=window.jspdf;const doc=new jsPDF({orientation:'landscape',unit:'mm',format:[60,100]});
-  const ok=_qrPdf(doc,_qrLink(p),4,6,40);
-  doc.setTextColor(26,43,94);doc.setFont('helvetica','bold');doc.setFontSize(13);doc.text(String(p.codigo||''),48,12);
-  doc.setFontSize(8.5);doc.text(doc.splitTextToSize(_prodCatTxt(p.tipoProduto)||p.nome||'',48).slice(0,3),48,18);
-  doc.setFont('helvetica','normal');doc.setTextColor(71,85,105);doc.setFontSize(8);
-  let y=32;[p.variacao?'Variação: '+p.variacao:'',_prodTemDims(p)?'Medidas: '+_prodDimsTxt(p):'',typeof _pfRevTxt==='function'?'Revisão: '+_pfRevTxt(p):''].filter(Boolean).forEach(t=>{doc.text(doc.splitTextToSize(t,48)[0],48,y);y+=4.5;});
-  doc.setFontSize(6.5);doc.setTextColor(148,163,184);doc.text(ok?'Escaneie para abrir a ficha no GCore (exige login)':'QR indisponível',4,54);doc.text('GRANDA Comunicação Visual',96,54,{align:'right'});
-  doc.save('etiqueta_'+String(p.codigo||'produto').toLowerCase()+'.pdf');
+  const W=100,H=60,X=47,LW=W-X-4,link=_qrLink(p);
+  const titulo=_prodCatTxt(p.tipoProduto)||String(p.nome||'').toUpperCase();
+  const nome=String(p.nome||'').trim();const nomeExtra=nome&&nome.toUpperCase()!==titulo?nome:'';
+  const cad=p.categoria?_cadNorm(p.categoria):'';
+  const dims=_prodTemDims(p)?_prodDimsTxt(p):'';
+  const rev=typeof _pfRevTxt==='function'?_pfRevTxt(p):'';
+  const tipos=[{k:'PRODUTO',txt:'ETIQUETA DO PRODUTO',rod:'Colar no produto'},{k:'EMBALAGEM',txt:'ETIQUETA DA EMBALAGEM',rod:'Colar na embalagem fechada'}];
+  tipos.forEach((t,n)=>{
+    if(n)doc.addPage([60,100],'landscape');
+    // faixa do tipo de etiqueta
+    doc.setFillColor(t.k==='PRODUTO'?26:15,t.k==='PRODUTO'?43:23,t.k==='PRODUTO'?94:42);doc.rect(0,0,W,7,'F');
+    doc.setTextColor(255,255,255);doc.setFont('helvetica','bold');doc.setFontSize(8.5);doc.text(t.txt,4,4.8);
+    doc.setFont('helvetica','normal');doc.setFontSize(7);doc.text('GRANDA Comunicação Visual',W-4,4.8,{align:'right'});
+    // QR
+    _qrPdf(doc,link,4,10,39);
+    // textos
+    let y=13.5;
+    doc.setTextColor(26,43,94);doc.setFont('helvetica','bold');doc.setFontSize(14);doc.text(String(p.codigo||''),X,y);y+=5.2;
+    doc.setFontSize(9);const lt=doc.splitTextToSize(titulo,LW).slice(0,2);doc.text(lt,X,y);y+=lt.length*3.9;
+    doc.setFont('helvetica','normal');doc.setTextColor(51,65,85);doc.setFontSize(7.8);
+    if(nomeExtra){const ln=doc.splitTextToSize(nomeExtra,LW).slice(0,2);doc.text(ln,X,y);y+=ln.length*3.4;}
+    y+=1;
+    const linha=(rot,val)=>{if(!val||y>49.5)return;doc.setFont('helvetica','bold');doc.text(rot,X,y);const w=doc.getTextWidth(rot+' ');doc.setFont('helvetica','normal');doc.text(doc.splitTextToSize(String(val),LW-w)[0],X+w,y);y+=3.9;};
+    linha('Variação:',p.variacao);
+    // medidas: rótulo numa linha e o valor inteiro na de baixo — nunca quebra a medida no meio (fonte diminui se precisar)
+    if(dims&&y<=45){doc.setFont('helvetica','bold');doc.setFontSize(6.8);doc.setTextColor(100,116,139);doc.text('MEDIDAS (L × A × P)',X,y);y+=4;
+      doc.setTextColor(15,23,42);let fs=10;doc.setFontSize(fs);while(fs>6&&doc.getTextWidth(dims)>LW){fs-=.5;doc.setFontSize(fs);}doc.text(dims,X,y);y+=4.6;
+      doc.setFontSize(7.8);doc.setTextColor(51,65,85);}
+    linha('Caderno:',cad);
+    linha('Revisão:',rev);
+    // rodapé
+    doc.setDrawColor(226,232,240);doc.setLineWidth(.3);doc.line(4,52,W-4,52);
+    doc.setFont('helvetica','normal');doc.setFontSize(6.3);doc.setTextColor(100,116,139);
+    doc.text('QR: abre a ficha no GCore (exige login)',4,55.8);
+    doc.setFont('helvetica','bold');doc.text(t.rod,W-4,55.8,{align:'right'});
+  });
+  const arq='Etiquetas_'+String(p.codigo||'produto').replace(/[^\w-]+/g,'_')+'.pdf';
+  try{const uri=doc.output('datauristring',{filename:arq});
+    if(typeof window._gcVerArquivo==='function'){window._gcVerArquivo(uri,arq);return;}}catch(e){console.warn('etiquetas: visualizador',e);}
+  doc.save(arq);
 }
 // botão QR no topo da ficha
 (function(){
@@ -24687,7 +24730,7 @@ function _qrEtiqueta(i){
   abrirFichaProduto=function(i){
     _abQr(i);
     try{const dup=[...document.querySelectorAll('#pf-corpo button')].find(b=>/Duplicar variação|Nova variação/.test(b.textContent))||document.querySelector('#pf-corpo details summary');
-      if(dup&&!document.querySelector('[data-qr-btn]'))(dup.closest('details')||dup).insertAdjacentHTML('afterend',`<button type="button" data-qr-btn="1" onclick="_pfQrAbrir(${i})" title="QR code da ficha" style="${_PF_BTN}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 17h4v4"/></svg> QR</button>`);}catch(e){}
+      if(dup&&!document.querySelector('[data-qr-btn]'))(dup.closest('details')||dup).insertAdjacentHTML('afterend',`<button type="button" data-qr-btn="1" onclick="_pfQrAbrir(${i})" title="QR code da ficha" style="${_PF_BTN}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 17h4v4"/></svg> QR</button><button type="button" data-etq-btn="1" onclick="_qrEtiqueta(${i})" title="Gerar as 2 etiquetas adesivas: uma para o produto e outra para a embalagem" style="${_PF_BTN};margin-left:6px">🏷️ Etiquetas</button>`);}catch(e){}
   };
 })();
 // ── abrir pelo QR: #/produto/CODIGO ──
@@ -24724,7 +24767,7 @@ function _pfProducaoAbrir(i){
     <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div><div style="font-size:1rem;font-weight:800;color:#0f172a"><span style="color:#94a3b8">${_ptE(p.codigo||'')}</span> ${_ptE(_prodCatTxt(p.tipoProduto)||p.nome)}</div>
       <div style="font-size:.76rem;color:#64748b">${_ptE([p.variacao,_prodTemDims(p)?_prodDimsTxt(p):'',peso,typeof _pfRevTxt==='function'?'Rev. '+_pfRevTxt(p):''].filter(Boolean).join(' · '))}</div></div>
       <button type="button" onclick="document.getElementById('fp-ov').remove()" style="background:none;border:none;color:#9ca3af;font-size:1.2rem;cursor:pointer">✕</button></div>
-    <div style="font-size:.7rem;color:#64748b;background:#f8fafc;border-radius:8px;padding:6px 10px;margin-top:8px">Ficha de produção — somente leitura</div>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:8px"><div style="font-size:.7rem;color:#64748b;background:#f8fafc;border-radius:8px;padding:6px 10px">Ficha de produção — somente leitura</div><button type="button" onclick="_qrEtiqueta(${i})" title="Gerar as 2 etiquetas adesivas: uma para o produto e outra para a embalagem" style="${_PF_BTN}">🏷️ Etiquetas</button></div>
     ${p.fotoUrl?`<div style="text-align:center;margin-top:10px"><img src="${_ptE(_cldLeve(p.fotoUrl))}" style="max-width:100%;max-height:240px;object-fit:contain;border:1px solid #e2e8f0;border-radius:10px;padding:8px"></div>`:''}
     ${desc?sec('Descrição técnica')+`<div style="font-size:.8rem;color:#0f172a;white-space:pre-wrap;line-height:1.5">${_ptE(desc)}</div>`:''}
     ${(p.materiasPrimas||[]).length?sec('Composição')+`<table class="dash-table"><thead><tr><th>Matéria-prima</th><th style="text-align:right">Qtd.</th><th>Unid.</th></tr></thead><tbody>${p.materiasPrimas.map(r=>{const rf=_mpQtdRef(r);return`<tr><td style="font-size:.76rem">${_ptE(r.nome)}</td><td style="text-align:right">${rf.q.toLocaleString('pt-BR',{maximumFractionDigits:3})}</td><td style="font-size:.74rem;color:#64748b">${_ptE(rf.u.emb||rf.u.un)}</td></tr>`;}).join('')}</tbody></table>`:''}
@@ -81681,7 +81724,8 @@ function _cadExportar(cad){
     {k:'router',n:'ROUTER',c:'#3f42b5'},{k:'laser',n:'LASER',c:'#a24bd6'},{k:'plasma',n:'PLASMA',c:'#2e7d32'},{k:'solda',n:'SOLDA',c:'#4cb050'},
     {k:'acm',n:'ACM',c:'#ef6c00'},{k:'letraCaixa',n:'LETRA CAIXA',c:'#ff4fd8'},{k:'adesivoP1',n:'ADESIVO/P1',c:'#f7a541'},{k:'pintura',n:'PINTURA',c:'#5cc8c0'},
     {k:'eletrica',n:'ELÉTRICA',c:'#f2df00'},{k:'acabamento',n:'ACABAMENTO',c:'#3ba3f0'},{k:'montagem',n:'MONTAGEM',c:'#f04a3e'},{k:'terceirizados',n:'TERCEIRIZADOS',c:'#a0522d'},
-    {k:'expedicao',n:'EXPEDIÇÃO',c:'#38b89a'},{k:'instalacao',n:'INSTALAÇÃO',c:'#3fa34d'}];
+    {k:'expedicao',n:'EXPEDIÇÃO',c:'#38b89a'},{k:'instalacao',n:'INSTALAÇÃO',c:'#3fa34d'},
+    {k:'terceirizacao',n:'TERCEIRIZAÇÃO',c:'#8d6e63'},{k:'impressao3d',n:'IMPRESSÃO 3D',c:'#0891b2'}]; // (2026-12-15) etapas novas da Produção
   // (2026-11-04) O MATERIAL de cada setor vem da composição do produto (tabela "Materiais deste setor", vários por
   // setor, com os atributos de cada um). Os campos gerais ficam só com o que é do setor inteiro.
   const CAMPOS_PADRAO={router:[],laser:[],plasma:[],solda:[],acm:[],letraCaixa:['Modelo','Altura lateral','Fundo'],adesivoP1:[],
@@ -87763,8 +87807,12 @@ function _chVisivel(c){if(!c||c.excluido)return false;return _chVeTudo()||_chSou
 window._chPodeAcessar=_chPodeAcessar;
 
 // ── Prazo / situação ──
-function _chDiasAtraso(c){const h=hojeIso();return c.prazo&&c.prazo<h?_lpDuEntre(c.prazo,h):0;}
-function _chAtrasado(c){return c.status!=='ENCERRADO'&&c.status!=='RESOLVIDO'&&!c.excluido&&!c.esclarecimento&&!!c.prazo&&c.prazo<hojeIso();}
+// (2026-12-15, Clabonde) MELHORIA CONTÍNUA: quem RECEBEU o chamado pode defini-lo como melhoria contínua — atividade
+// sem prazo para ser resolvida, que sempre terá que ser feita. Sem prazo: nunca fica atrasado, não pede prorrogação,
+// não gera aviso de vencimento e não entra nos indicadores de prazo. O prazo antigo fica guardado no próprio chamado.
+function _chMC(c){return!!(c&&c.melhoriaContinua);}
+function _chDiasAtraso(c){const h=hojeIso();if(_chMC(c))return 0;return c.prazo&&c.prazo<h?_lpDuEntre(c.prazo,h):0;}
+function _chAtrasado(c){return!_chMC(c)&&c.status!=='ENCERRADO'&&c.status!=='RESOLVIDO'&&!c.excluido&&!c.esclarecimento&&!!c.prazo&&c.prazo<hojeIso();}
 // Devolver para esclarecer (2026-11-30, a pedido do Clabonde): enquanto o chamado espera resposta de quem abriu,
 // o prazo fica parado — ao responder (ou se o setor resolver mesmo assim), os dias úteis de espera são somados ao prazo.
 function _chFecharEscl(c,eu){const e=c.esclarecimento;const antes=c.prazo;let dias=0;if(e&&e.dia&&c.prazo){dias=_lpDuEntre(e.dia,hojeIso());if(dias>0){c.prazo=_isoLocal(_addDiasUteis(c.prazo,dias));c.prazoHist=Array.isArray(c.prazoHist)?c.prazoHist:[];c.prazoHist.push({tipo:'ESCLARECIMENTO',de:antes,para:c.prazo,motivo:'Esperou '+duTxt(dias)+' pela resposta: '+String(e.pergunta||'').slice(0,300),por:eu,em:agora()});}}c.esclarecimento=null;return{dias,antes};}
@@ -87772,6 +87820,7 @@ function _chSituacao(c){
   if(c.status==='ENCERRADO')return{k:'enc',txt:c.encerradoTipo==='SEM_NECESSIDADE'?'Encerrado por quem abriu':'Encerrado',cor:'#16a34a',bg:'#dcfce7'};
   if(c.status==='RESOLVIDO')return{k:'res',txt:'Aguardando confirmação',cor:'#0369a1',bg:'#e0f2fe'};
   if(c.esclarecimento)return{k:'escl',txt:'❓ Aguardando esclarecimento',cor:'#6d28d9',bg:'#ede9fe'};
+  if(_chMC(c))return{k:'mc',txt:'♾️ Melhoria contínua',cor:'#0f766e',bg:'#ccfbf1'};
   const h=hojeIso();
   if(c.prazo<h){const n=_lpDuEntre(c.prazo,h);return{k:'atr',txt:'🔴 Atrasado'+(n?' '+duTxt(n):''),cor:'#b91c1c',bg:'#fee2e2'};}
   if(c.prazo===h)return{k:'hoje',txt:'Vence hoje',cor:'#c2410c',bg:'#ffedd5'};
@@ -87786,6 +87835,7 @@ function _chMinhaAcao(c){
   if(c.esclarecimento)return orig?'Responder o esclarecimento pedido':'';
   if(orig&&c.pedidoPrazo)return _chPodeAprovarPrazo(c)?'Responder pedido de mais prazo':'Pedido de prazo — Gestor ou Diretoria decide';
   if(orig&&!dest&&c.status==='RESOLVIDO')return'Confirmar a solução';
+  if(_chMC(c))return'';
   if(dest&&c.status==='ABERTO'&&!c.pedidoPrazo){const s=_chSituacao(c);return s.k==='atr'?'Resolver — está atrasado':'Chamado novo — resolver até '+fmtD(c.prazo);}
   if(dest&&c.status==='ANDAMENTO'&&!c.pedidoPrazo){const s=_chSituacao(c);if(s.k==='atr'||s.k==='hoje'||s.k==='amanha')return s.k==='atr'?'Resolver — está atrasado':'Resolver — '+s.txt.toLowerCase();}
   return'';
@@ -87944,6 +87994,7 @@ const CH_IND={ok:{l:'No prazo',cor:'#15803d',bg:'#f0fdf4',bd:'#bbf7d0'},prorr:{l
   pediu:{l:'Pediu prorrogação',cor:'#7c2d12',bg:'#fff7ed',bd:'#fed7aa'},total:{l:'Recebidos',cor:'#0f172a',bg:'#fff',bd:'#e2e8f0'}};
 function _chIndClasse(c){
   if(c.status==='ENCERRADO'&&c.encerradoTipo==='SEM_NECESSIDADE')return null;
+  if(_chMC(c))return null; // melhoria contínua não tem prazo — fica fora dos indicadores de prazo
   if(c.status==='RESOLVIDO'||c.status==='ENCERRADO'){if(c.resolvidoNoPrazo===false)return'atr';return(c.prorrogacoes||0)>0?'prorr':'ok';}
   return _chAtrasado(c)?'atr':'aberto';
 }
@@ -88012,7 +88063,7 @@ function _chIndHtml(){
     <div class="chi-cards">${cards}</div>
     <table class="chx-t chi-t"><thead><tr><th style="${th};text-align:left;width:22%">Setor que recebeu</th><th style="${th}">Recebidos</th><th style="${th}">No prazo</th><th style="${th}">${CH_IND.prorr.l}</th><th style="${th}">Atrasados</th><th style="${th}">${CH_IND.aberto.l}</th><th style="${th}">Pediu prorrogação</th><th style="${th}" title="No prazo ÷ (recebidos − em aberto no prazo)">% no prazo</th></tr></thead><tbody>${corpo}</tbody></table>
     <div class="chi-mob">${setores.length?setores.map((x,i)=>bloco(setorLbl(x.s),x.r,'S'+i+'_')).join('')+bloco('Total',tot,'X_'):`<div style="text-align:center;padding:24px;color:#94a3b8">Nenhum chamado aberto em ${esc(perTxt.charAt(0).toLowerCase()+perTxt.slice(1))}.</div>`}</div>
-    <div class="chx-sub" style="margin-top:8px">No prazo: resolvido sem precisar de prorrogação · Resolvidos com prorrogação: cumpriu o prazo só depois de prorrogado · Atrasados: resolvido com atraso ou ainda aberto com o prazo vencido · % no prazo não conta o que ainda está correndo dentro do prazo. Chamados encerrados por quem abriu sem necessidade não entram.</div>`;
+    <div class="chx-sub" style="margin-top:8px">No prazo: resolvido sem precisar de prorrogação · Resolvidos com prorrogação: cumpriu o prazo só depois de prorrogado · Atrasados: resolvido com atraso ou ainda aberto com o prazo vencido · % no prazo não conta o que ainda está correndo dentro do prazo. Chamados encerrados por quem abriu sem necessidade e chamados de melhoria contínua (sem prazo) não entram.</div>`;
 }
 function _chVistaHtml(){return`<span class="chi-vt"><button type="button" class="${_chTodosVista==='lista'&&!_chIndFiltro?'on':''}" onclick="chTodosVista('lista')">📋 Lista</button><button type="button" class="${_chTodosVista==='ind'||_chIndFiltro?'on':''}" onclick="chTodosVista('ind')">📊 Indicadores</button></span>`;}
 (function(){const st=document.createElement('style');st.textContent=`
@@ -88070,7 +88121,7 @@ function _chRender(soLista){
       const av=c.avaliacao&&CH_AVAL[c.avaliacao.nota];
       sitCol=_chPill(s.txt,s.cor,s.bg);ultCol=av?_chPill(av.l,av.cor,av.bg):(c.encerradoTipo==='SEM_NECESSIDADE'?'<span class="chx-sub">Não precisou mais</span>':'');
     }else{
-      prazoCol=`${fmtD(c.prazo)}${extra}${_chIndFiltro&&c.resolvidoNoPrazo===false&&(c.status==='RESOLVIDO'||c.status==='ENCERRADO')?`<div class="chx-sub" style="color:#b91c1c">🔴 resolvido com <span class="chx-nb">${duTxt(c.diasAtrasoResolucao||0)}</span> de atraso</div>`:''}`;
+      prazoCol=_chMC(c)?`<span class="chx-nb" style="color:#0f766e;font-weight:700">♾️ Sem prazo</span>`:`${fmtD(c.prazo)}${extra}${_chIndFiltro&&c.resolvidoNoPrazo===false&&(c.status==='RESOLVIDO'||c.status==='ENCERRADO')?`<div class="chx-sub" style="color:#b91c1c">🔴 resolvido com <span class="chx-nb">${duTxt(c.diasAtrasoResolucao||0)}</span> de atraso</div>`:''}`;
       sitCol=`${_chPill(s.txt,s.cor,s.bg)}<div class="chx-sub">${esc((c.status==='ABERTO'||c.status==='ANDAMENTO')?('Com '+_chRespTxt(c)):'')}</div>`;
       ultCol=acao?`<span class="chx-acao-tag">👉 ${esc(acao)}</span>`:'';
     }
@@ -88619,7 +88670,7 @@ window.chAbrir=function(id){
   const m=document.getElementById('mo-chamado');m.dataset.id=id;
   _chRenderDetalhe(id);
 };
-const HIST_IC={abertura:'📣',assumiu:'✋',comentario:'💬',pedido_prazo:'⏳',prazo_aprovado:'✅',prazo_recusado:'⛔',resolvido:'🛠️',confirmado:'🏁',reaberto:'🔁',sem_necessidade:'🗂️',excluido:'🗑️',email:'📧',devolvido:'❓',esclarecido:'✍️'};
+const HIST_IC={abertura:'📣',assumiu:'✋',comentario:'💬',pedido_prazo:'⏳',prazo_aprovado:'✅',prazo_recusado:'⛔',resolvido:'🛠️',confirmado:'🏁',reaberto:'🔁',sem_necessidade:'🗂️',excluido:'🗑️',email:'📧',devolvido:'❓',esclarecido:'✍️',melhoria_continua:'♾️'};
 function _chPrazoHistHtml(c){
   const l=c.prazoHist||[];
   const dec=x=>x.decisao==='APROVADO'?_chPill('Aprovado','#15803d','#dcfce7'):x.decisao==='RECUSADO'?_chPill('Recusado','#b91c1c','#fee2e2'):x.decisao==='SEM_DECISAO'?_chPill('Sem decisão (resolvido antes)','#475569','#f1f5f9'):_chPill('Aguardando decisão','#c2410c','#ffedd5');
@@ -88648,7 +88699,8 @@ function _chRenderDetalhe(id){
     if(c.esclarecimento&&ageO)bts.push(`<button class="chx-b ok" onclick="chAcao('${id}','responder_escl')">✍️ Responder esclarecimento</button>`);
     if((c.status==='ABERTO'||c.status==='ANDAMENTO')&&ageD&&!c.esclarecimento){
       bts.push(`<button class="chx-b ok" onclick="chAcao('${id}','resolver')">🛠️ Marcar como resolvido</button>`);
-      if(!c.pedidoPrazo)bts.push(`<button class="chx-b" onclick="chAcao('${id}','devolver')">❓ Devolver para esclarecer</button>`,`<button class="chx-b" onclick="chAcao('${id}','pedir_prazo')">⏳ Pedir mais prazo</button>`);
+      if(!c.pedidoPrazo)bts.push(`<button class="chx-b" onclick="chAcao('${id}','devolver')">❓ Devolver para esclarecer</button>`);
+      if(!c.pedidoPrazo&&!_chMC(c))bts.push(`<button class="chx-b" onclick="chAcao('${id}','pedir_prazo')">⏳ Pedir mais prazo</button>`,`<button class="chx-b" onclick="chAcao('${id}','melhoria_continua')" title="Atividade sem prazo, que sempre terá que ser feita">♾️ Definir como melhoria contínua</button>`);
     }
     if(ageO&&c.status!=='RESOLVIDO')bts.push(`<button class="chx-b" onclick="chAcao('${id}','sem_necessidade')">🗂️ Não preciso mais — encerrar</button>`);
   }
@@ -88668,7 +88720,7 @@ const escl=c.esclarecimento?`<div class="chx-aviso" style="background:#f5f3ff;bo
       <div><span>De</span><b>${esc(setorLbl(c.origem))}</b></div>
       <div><span>Para</span><b>${esc(destLbl(c))}</b></div>
       <div><span>Prioridade</span>${_chPill(p.l,p.cor,p.bg)}</div>
-      <div><span>Prazo</span><b>${fmtD(c.prazo)}</b>${prazoInfo}</div>
+      <div><span>Prazo</span>${_chMC(c)?`<b style="color:#0f766e">♾️ Sem prazo — melhoria contínua</b>`:`<b>${fmtD(c.prazo)}</b>${prazoInfo}`}</div>
       <div><span>Situação</span>${_chPill(s.txt,s.cor,s.bg)}</div>
       <div><span>Responsável</span><b>${esc(_chRespTxt(c))}</b></div>
     </div>
@@ -88690,6 +88742,7 @@ const ACOES={
   devolver:{t:'❓ Devolver para esclarecer',campo:'O que precisa ser esclarecido antes de executar?',obrig:true,arq:true},
   responder_escl:{t:'✍️ Responder esclarecimento',campo:'Sua resposta',obrig:true,arq:true},
   pedir_prazo:{t:'⏳ Pedir mais prazo',campo:'Por que precisa de mais prazo?',obrig:true,data:true},
+  melhoria_continua:{t:'♾️ Definir como melhoria contínua',campo:'Por que este chamado é melhoria contínua?',obrig:true},
   aprovar_prazo:{t:'✅ Aprovar novo prazo',campo:'Observação (opcional)',obrig:false},
   recusar_prazo:{t:'⛔ Recusar novo prazo',campo:'Por que o prazo não pode ser estendido?',obrig:true},
   resolver:{t:'🛠️ Marcar como resolvido',campo:'O que foi feito para resolver?',obrig:false,arq:true},
@@ -88702,13 +88755,14 @@ window.chAcao=function(id,acao){
   const c=_chItens[id],a=ACOES[acao];if(!c||!a)return;
   if((acao==='confirmar'||acao==='reabrir')&&!_chPodeConfirmar(c)){toast('Só quem abriu o chamado confirma a solução ou reabre','terr');return;}
   let html='';
-  if(acao==='pedir_prazo'){const min=_isoLocal(_addDiasUteis(c.prazo<hojeIso()?hojeIso():c.prazo,1));html+=`<div class="fg"><label>Novo prazo <span class="r">*</span></label><input type="date" id="cha-data" class="fc" min="${min}" value="${min}"><div class="chx-sub" style="margin-top:5px">Prazo atual: ${fmtD(c.prazo)}${c.prorrogacoes?` · já prorrogado ${c.prorrogacoes}x (a próxima aprovação é só de Gestor ou Diretoria)`:''}. Quem abriu o chamado (${esc(setorLbl(c.origem))}) precisa aprovar.</div></div>`;}
+  if(acao==='pedir_prazo'){const min=_isoLocal(_addDiasUteis(c.prazo<hojeIso()?hojeIso():c.prazo,1));html+=`<div class="fg"><label>Novo prazo <span class="r">*</span></label><input type="date" id="cha-data" class="fc" min="${min}" value=""><div class="chx-sub" style="margin-top:5px">Prazo atual: ${fmtD(c.prazo)}${c.prorrogacoes?` · já prorrogado ${c.prorrogacoes}x (a próxima aprovação é só de Gestor ou Diretoria)`:''}. Quem abriu o chamado (${esc(setorLbl(c.origem))}) precisa aprovar.</div></div>`;}
+  if(acao==='melhoria_continua')html+=`<div class="chx-sub" style="margin-bottom:10px">Melhoria contínua é uma atividade <b>sem prazo para ser resolvida</b>, que sempre terá que ser feita. O chamado deixa de ter prazo (hoje vence em ${fmtD(c.prazo)}), não fica atrasado e não entra nos indicadores de prazo. ${esc(setorLbl(c.origem))} é avisado.</div>`;
   if(acao==='devolver')html+=`<div class="chx-sub" style="margin-bottom:10px">O chamado volta para <b>${esc(setorLbl(c.origem))}</b> responder antes de você executar. Enquanto isso o prazo fica parado — quando responderem, os dias úteis de espera são somados ao prazo.</div>`;
   if(acao==='responder_escl'&&c.esclarecimento)html+=`<div class="chx-aviso" style="background:#f5f3ff;border-color:#ddd6fe;color:#5b21b6">❓ <b>${esc(setorLbl(c.destino))} perguntou:</b><div style="margin-top:4px;white-space:pre-wrap;color:#1e1b4b">${esc(c.esclarecimento.pergunta)}</div></div><div class="chx-sub" style="margin:8px 0 10px">Ao responder, o chamado volta para ${esc(setorLbl(c.destino))} executar e os dias úteis de espera são somados ao prazo.</div>`;
   if(acao==='assumir')html+=`<div style="font-size:.82rem;color:#334155;margin-bottom:14px">Você passa a ser o responsável por este chamado em ${esc(setorLbl(c.destino))}. Prazo: <b>${fmtD(c.prazo)}</b>.</div>`;
   if(acao==='resolver')html+=`<div class="chx-sub" style="margin-bottom:10px">Comprove a solução: escreva o que foi feito <b>e/ou</b> anexe foto ou documento — pelo menos um dos dois é obrigatório.${c.prazo<hojeIso()?` <b style="color:#b91c1c">O prazo venceu em ${fmtD(c.prazo)} — vai ficar registrado como resolvido com ${duTxt(_chDiasAtraso(c))} de atraso.</b>`:''}</div>`;
   if(acao==='confirmar')html+=`<div class="fg"><label>A solicitação foi atendida? <span class="r">*</span></label><div class="chx-prio" id="cha-aval">${Object.keys(CH_AVAL).map(k=>`<button type="button" class="plx-tg" data-v="${k}" onclick="this.parentNode.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b===this))">${k==='TOTAL'?'✅ ':'⚠️ '}${CH_AVAL[k].l}</button>`).join('')}</div><div class="chx-sub" style="margin-top:6px">Se não foi atendida, feche esta janela e use "Não resolveu — reabrir".</div></div>`;
-  if(acao==='reabrir')html+=`<div class="chx-sub" style="margin-bottom:10px">O chamado volta para ${esc(setorLbl(c.destino))} com novo prazo de ${duTxt((CH_PRIO[c.prioridade]||CH_PRIO.NORMAL).d)}: <b>${fmtD(_chPrazoDe(c.prioridade))}</b>.</div>`;
+  if(acao==='reabrir')html+=_chMC(c)?`<div class="chx-sub" style="margin-bottom:10px">O chamado volta para ${esc(setorLbl(c.destino))} — continua como melhoria contínua, sem prazo.</div>`:`<div class="chx-sub" style="margin-bottom:10px">O chamado volta para ${esc(setorLbl(c.destino))} com novo prazo de ${duTxt((CH_PRIO[c.prioridade]||CH_PRIO.NORMAL).d)}: <b>${fmtD(_chPrazoDe(c.prioridade))}</b>.</div>`;
   if(acao==='excluir')html+=`<div class="chx-aviso" style="background:#fef2f2;border-color:#fecaca;color:#991b1b">O chamado some da lista de todos os setores. Só o administrador pode fazer isso.</div>`;
   if(a.campo)html+=`<div class="fg"><label>${esc(a.campo)}${a.obrig?' <span class="r">*</span>':''}</label><textarea id="cha-txt" class="fc chx-tn" rows="4" maxlength="1500"></textarea></div>`;
   if(a.arq)html+=_chArqCampo('cha-arq',acao==='resolver'?'Fotos ou documentos que comprovam':'Anexar (opcional)');
@@ -88723,6 +88777,7 @@ window.chConfirmarAcao=async function(id,acao,btn){
   if(acao==='resolver'&&!txt&&!nArq){toast('Comprove a solução: escreva o que foi feito ou anexe uma foto/documento','terr');return;}
   const avalEl=document.querySelector('#cha-aval button.on');const aval=avalEl?avalEl.dataset.v:'';
   if(acao==='confirmar'&&!aval){toast('Diga se a solicitação foi atendida','terr');return;}
+  if(acao==='pedir_prazo'&&!data){toast('Escolha a nova data do prazo — sem a data nova não dá para pedir prorrogação','terr');return;}
   if(acao==='pedir_prazo'){const c=_chItens[id];if(!data||data<=c.prazo||data<=hojeIso()){toast('O novo prazo tem que ser depois do prazo atual e de hoje','terr');return;}}
   if(btn){btn.disabled=true;btn.textContent='Salvando...';}
   const eu=meuNome();
@@ -88744,11 +88799,15 @@ window.chConfirmarAcao=async function(id,acao,btn){
         case'responder_escl':{if(fechado||!c.esclarecimento)return false;if(!_chAgeOrigem(c))throw new Error('Só quem abriu responde o esclarecimento');
           const r=_chFecharEscl(c,eu);c.ultimoEsclarecimento={em:agora()};
           _chHist(c,'esclarecido',`Respondeu o esclarecimento${r.dias>0?` — prazo passou de ${fmtD(r.antes)} para ${fmtD(c.prazo)} (${duTxt(r.dias)} de espera)`:''}\n${txt}`,anexos);break;}
-        case'pedir_prazo':if(fechado||c.pedidoPrazo||c.esclarecimento)return false;if(!_chAgeDestino(c))throw new Error('Só o setor que recebeu pede prazo');
+        case'pedir_prazo':if(fechado||c.pedidoPrazo||c.esclarecimento||_chMC(c))return false;if(!data)throw new Error('Escolha a nova data do prazo');if(!_chAgeDestino(c))throw new Error('Só o setor que recebeu pede prazo');
           c.pedidoPrazo={novo:data,motivo:txt,por:eu,em:agora(),prazoAntes:c.prazo,atrasadoAoPedir:c.prazo<hojeIso()};
           c.prazoHist.push({tipo:'PEDIDO',de:c.prazo,para:data,motivo:txt,pedidoPor:eu,pedidoEm:c.pedidoPrazo.em,atrasadoAoPedir:c.pedidoPrazo.atrasadoAoPedir,decisao:'PENDENTE'});
           if(c.status==='ABERTO'){c.status='ANDAMENTO';if(!c.responsavel)c.responsavel=eu;}
           _chHist(c,'pedido_prazo',`Pediu mais prazo: de ${fmtD(c.prazo)} para ${fmtD(data)}${c.pedidoPrazo.atrasadoAoPedir?' (pedido feito com o prazo já vencido)':''}\nMotivo: ${txt}`);break;
+        case'melhoria_continua':if(fechado||c.status==='RESOLVIDO'||c.pedidoPrazo||c.esclarecimento||c.melhoriaContinua)return false;if(!_chAgeDestino(c))throw new Error('Só quem recebeu o chamado define como melhoria contínua');
+          c.melhoriaContinua={por:eu,em:agora(),motivo:txt,prazoAntes:c.prazo};
+          if(c.status==='ABERTO'){c.status='ANDAMENTO';if(!c.responsavel)c.responsavel=eu;}
+          _chHist(c,'melhoria_continua',`Definido como melhoria contínua — sem prazo para ser resolvido (o prazo era ${fmtD(c.prazo)})\nMotivo: ${txt}`);break;
         case'aprovar_prazo':case'recusar_prazo':{
           if(!c.pedidoPrazo)return false;if(!_chPodeAprovarPrazo(c))throw new Error((c.prorrogacoes||0)>=1?'A partir da 2ª prorrogação, só Gestor ou Diretoria aprova':'Só quem abriu decide o prazo');
           const up=ultPedido();const aprov=acao==='aprovar_prazo';
@@ -88758,9 +88817,9 @@ window.chConfirmarAcao=async function(id,acao,btn){
           c.ultimaDecisaoPrazo={tipo:aprov?'aprovado':'recusado',em:agora()};c.pedidoPrazo=null;break;}
         case'resolver':if(fechado||c.status==='RESOLVIDO')return false;if(!_chAgeDestino(c))throw new Error('Só o setor que recebeu resolve');
           if(c.esclarecimento)_chFecharEscl(c,eu);
-          c.status='RESOLVIDO';c.solucao=txt;c.solucaoAnexos=anexos;c.resolvidoEm=agora();c.resolvidoPor=eu;c.resolvidoNoPrazo=hojeIso()<=c.prazo;c.diasAtrasoResolucao=_chDiasAtraso(c);if(!c.responsavel)c.responsavel=eu;
+          c.status='RESOLVIDO';c.solucao=txt;c.solucaoAnexos=anexos;c.resolvidoEm=agora();c.resolvidoPor=eu;c.resolvidoNoPrazo=_chMC(c)?true:hojeIso()<=c.prazo;c.diasAtrasoResolucao=_chDiasAtraso(c);if(!c.responsavel)c.responsavel=eu;
           if(c.pedidoPrazo){const up=ultPedido();if(up){up.decisao='SEM_DECISAO';}c.pedidoPrazo=null;}
-          _chHist(c,'resolvido',`Marcado como resolvido${c.resolvidoNoPrazo?' (no prazo)':' com '+duTxt(c.diasAtrasoResolucao)+' de atraso'}${txt?'\n'+txt:''}`,anexos);_cRes=JSON.parse(JSON.stringify(c));break;
+          _chHist(c,'resolvido',`Marcado como resolvido${_chMC(c)?' (melhoria contínua)':c.resolvidoNoPrazo?' (no prazo)':' com '+duTxt(c.diasAtrasoResolucao)+' de atraso'}${txt?'\n'+txt:''}`,anexos);_cRes=JSON.parse(JSON.stringify(c));break;
         case'confirmar':if(c.status!=='RESOLVIDO')return false;if(!_chPodeConfirmar(c))throw new Error('Só quem abriu confirma');
           c.status='ENCERRADO';c.encerradoTipo='CONFIRMADO';c.encerradoEm=agora();c.encerradoPor=eu;c.avaliacao={nota:aval,obs:txt,por:eu,em:agora()};
           _chHist(c,'confirmado',`Solução confirmada — ${CH_AVAL[aval].l.toLowerCase()} — chamado encerrado${txt?'\n'+txt:''}`);break;
@@ -88782,7 +88841,7 @@ window.chConfirmarAcao=async function(id,acao,btn){
       if(reg){if(/^Não|não /.test(reg))toast(reg,'twar');try{await _chAlterar(c.id,x=>{_chHist(x,'email',reg);},c.mes);}catch(e){console.warn('registro e-mail resolvido',e);}}})();}
     if(!_res){toast('Nada foi alterado — o chamado já tinha sido atualizado por outra pessoa. Veja a situação atual.','twar');return;}
     if(acao==='excluir')closeM('mo-chamado');
-    toast({devolver:'Chamado devolvido para esclarecimento ✅',responder_escl:'Esclarecimento enviado ✅',assumir:'Chamado assumido ✅',comentar:'Comentário registrado ✅',pedir_prazo:'Pedido de prazo enviado ✅',aprovar_prazo:'Novo prazo aprovado ✅',recusar_prazo:'Pedido de prazo recusado',resolver:'Marcado como resolvido ✅',confirmar:'Chamado encerrado ✅',reabrir:'Chamado reaberto',sem_necessidade:'Chamado encerrado',excluir:'Chamado excluído'}[acao],'tok');
+    toast({devolver:'Chamado devolvido para esclarecimento ✅',responder_escl:'Esclarecimento enviado ✅',assumir:'Chamado assumido ✅',comentar:'Comentário registrado ✅',pedir_prazo:'Pedido de prazo enviado ✅',melhoria_continua:'Chamado definido como melhoria contínua ✅',aprovar_prazo:'Novo prazo aprovado ✅',recusar_prazo:'Pedido de prazo recusado',resolver:'Marcado como resolvido ✅',confirmar:'Chamado encerrado ✅',reabrir:'Chamado reaberto',sem_necessidade:'Chamado encerrado',excluir:'Chamado excluído'}[acao],'tok');
   }catch(e){console.error(e);toast('Não consegui salvar: '+(e.message||e),'terr');if(btn){btn.disabled=false;btn.textContent=a.t;}}
 };
 
@@ -88806,12 +88865,12 @@ function _chAvisos(){
     const base={automatico:true,tipoAuto:'chamado',chId:c.id,destinatarioTipo:'chamado'};
     const n=numTxt(c);
     if(dest){
-      if(c.status==='ABERTO')out.push({...base,id:'ch_'+c.id+'_novo',assunto:c.destinoPessoa?'📣 Chamado novo para você':'📣 Chamado novo para o seu setor',texto:`${n} de ${setorLbl(c.origem)}: "${c.titulo}" — prazo ${fmtD(c.prazo)}.`});
+      if(c.status==='ABERTO')out.push({...base,id:'ch_'+c.id+'_novo',assunto:c.destinoPessoa?'📣 Chamado novo para você':'📣 Chamado novo para o seu setor',texto:`${n} de ${setorLbl(c.origem)}: "${c.titulo}" — ${_chMC(c)?'melhoria contínua, sem prazo':'prazo '+fmtD(c.prazo)}.`});
       if(c.status!=='RESOLVIDO'){
         if(c.ultimaDecisaoPrazo)out.push({...base,id:'ch_'+c.id+'_dec_'+c.ultimaDecisaoPrazo.em,assunto:c.ultimaDecisaoPrazo.tipo==='aprovado'?'✅ Novo prazo aprovado':'⛔ Pedido de prazo recusado',texto:`${n} "${c.titulo}" — prazo agora: ${fmtD(c.prazo)}.`});
         if(c.reabertoEm)out.push({...base,id:'ch_'+c.id+'_reab_'+c.reabertoEm,assunto:'🔁 Chamado reaberto',texto:`${n} "${c.titulo}" voltou — ${setorLbl(c.origem)} disse que não foi resolvido. Novo prazo ${fmtD(c.prazo)}.`});
         if(c.ultimoEsclarecimento&&!c.esclarecimento)out.push({...base,id:'ch_'+c.id+'_escl_'+c.ultimoEsclarecimento.em,assunto:'✍️ Esclarecimento respondido',texto:`${n} "${c.titulo}" — ${setorLbl(c.origem)} respondeu. Pode executar. Prazo: ${fmtD(c.prazo)}.`});
-        if(!c.pedidoPrazo&&!c.esclarecimento){
+        if(!c.pedidoPrazo&&!c.esclarecimento&&!_chMC(c)){
           if(c.prazo<h)out.push({...base,id:'ch_'+c.id+'_atr_'+c.prazo,assunto:'🔴 Chamado atrasado',texto:`${n} "${c.titulo}" venceu em ${fmtD(c.prazo)}. Resolva ou peça mais prazo.`});
           else if(c.prazo===h||_lpDuEntre(h,c.prazo)<=1)out.push({...base,id:'ch_'+c.id+'_vence_'+c.prazo,assunto:'⏰ Chamado vencendo',texto:`${n} "${c.titulo}" vence ${c.prazo===h?'hoje':'amanhã'} (${fmtD(c.prazo)}).`});
         }
@@ -88820,6 +88879,7 @@ function _chAvisos(){
     if(orig){
       if(c.esclarecimento)out.push({...base,id:'ch_'+c.id+'_dev_'+c.esclarecimento.em,assunto:'❓ Chamado devolvido — esclareça',texto:`${setorLbl(c.destino)} precisa de um esclarecimento no ${n} "${c.titulo}" antes de executar. Responda no chamado.`});
       if(c.pedidoPrazo&&_chPodeAprovarPrazo(c))out.push({...base,id:'ch_'+c.id+'_pp_'+c.pedidoPrazo.em,assunto:'⏳ Pedido de mais prazo',texto:`${setorLbl(c.destino)} pediu para passar o ${n} "${c.titulo}" de ${fmtD(c.prazo)} para ${fmtD(c.pedidoPrazo.novo)}. Aprove ou recuse.`});
+      if(c.melhoriaContinua&&c.status!=='RESOLVIDO')out.push({...base,id:'ch_'+c.id+'_mc_'+c.melhoriaContinua.em,assunto:'♾️ Chamado virou melhoria contínua',texto:`${setorLbl(c.destino)} definiu o ${n} "${c.titulo}" como melhoria contínua — sem prazo para ser resolvido. Motivo: ${c.melhoriaContinua.motivo||''}`});
       if(c.status==='RESOLVIDO')out.push({...base,id:'ch_'+c.id+'_res_'+c.resolvidoEm,assunto:'🛠️ Chamado resolvido — confirme',texto:`${setorLbl(c.destino)} marcou o ${n} "${c.titulo}" como resolvido. Confira a comprovação e avalie.`});
     }
   });
@@ -95547,7 +95607,7 @@ window.cipAcao=function(id,acao){
   const c=_itens[id],a=ACOES[acao];if(!c||!a)return;
   if((acao==='confirmar'||acao==='reabrir')&&!(ageOrig(c)&&!souDest(c))){toast('Só quem abriu o chamado confirma a solução ou reabre','terr');return;}
   let html='';
-  if(acao==='pedir_prazo'){const min=_isoLocal(_addDiasUteis(c.prazo<hoje()?hoje():c.prazo,1));html+=`<div class="fg"><label>Novo prazo <span class="r">*</span></label><input type="date" id="cipa-data" class="fc" min="${min}" value="${min}"><div class="chx-sub" style="margin-top:5px">Prazo atual: ${fmtD(c.prazo)}. ${esc(c.criadoPor)} aprova ou recusa; até lá vale o prazo atual.</div></div>`;}
+  if(acao==='pedir_prazo'){const min=_isoLocal(_addDiasUteis(c.prazo<hoje()?hoje():c.prazo,1));html+=`<div class="fg"><label>Novo prazo <span class="r">*</span></label><input type="date" id="cipa-data" class="fc" min="${min}" value=""><div class="chx-sub" style="margin-top:5px">Prazo atual: ${fmtD(c.prazo)}. ${esc(c.criadoPor)} aprova ou recusa; até lá vale o prazo atual.</div></div>`;}
   if(acao==='devolver')html+=`<div class="chx-sub" style="margin-bottom:10px">O chamado volta para <b>${esc(c.criadoPor)}</b> responder antes de você executar. Enquanto isso o prazo fica parado — quando responderem, os dias úteis de espera são somados ao prazo.</div>`;
   if(acao==='responder_escl'&&c.esclarecimento)html+=`<div class="chx-aviso" style="background:#f5f3ff;border-color:#ddd6fe;color:#5b21b6">❓ <b>${esc(c.destNome)} perguntou:</b><div style="margin-top:4px;white-space:pre-wrap;color:#1e1b4b">${esc(c.esclarecimento.pergunta)}</div></div><div class="chx-sub" style="margin:8px 0 10px">Ao responder, o chamado volta para ${esc(c.destNome)} executar e os dias úteis de espera são somados ao prazo.</div>`;
   if(acao==='comecar')html+=`<div style="font-size:.82rem;color:#334155;margin-bottom:14px">Marca que você começou a resolver este chamado. Prazo: <b>${fmtD(c.prazo)}</b>.</div>`;
@@ -95567,6 +95627,7 @@ window.cipConfirmarAcao=async function(id,acao,btn){
   if(acao==='resolver'&&!txt&&!nArq){toast('Comprove: escreva o que foi feito ou anexe uma foto/documento','terr');return;}
   const avEl=document.querySelector('#cipa-aval button.on'),aval=avEl?avEl.dataset.v:'';
   if(acao==='confirmar'&&!aval){toast('Diga se o que foi pedido foi atendido','terr');return;}
+  if(acao==='pedir_prazo'&&!data){toast('Escolha a nova data do prazo — sem a data nova não dá para pedir prorrogação','terr');return;}
   if(acao==='pedir_prazo'){const c=_itens[id];if(!data||data<=c.prazo||data<=hoje()){toast('O novo prazo tem que ser depois do prazo atual e de hoje','terr');return;}}
   if(btn){btn.disabled=true;btn.textContent='Salvando...';}
   const eu=meuNome();
@@ -114405,6 +114466,11 @@ function _prodHorasSetFil(k,v){const f=window._prodHorasFil;f[k]=v||'';if(k==='m
   window._invPodeVer=podeVer;
   const hoje=()=>{try{return _hojeIso();}catch(e){return new Date().toISOString().slice(0,10);}};
   const dBR=iso=>{if(!iso)return'';try{return fmtD(String(iso).slice(0,10));}catch(e){return iso;}};
+  // (2026-12-15, Clabonde) data E hora da entrega/devolução — registros antigos sem a hora mostram só a data
+  const dHora=(iso,em)=>{if(em){try{const d=new Date(em);if(!isNaN(d))return d.toLocaleDateString('pt-BR')+' às '+d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});}catch(e){}}return dBR(iso);};
+  // tudo que a pessoa já pegou e devolveu (sai de posseAnteriores de cada ferramenta)
+  const passadasDe=k=>{const out=[];(I.lista||[]).forEach(x=>{(Array.isArray(x.posseAnteriores)?x.posseAnteriores:[]).forEach(pa=>{if(pa&&(pa.funcId||pa.funcNome)===k)out.push({x,pa});});});
+    return out.sort((a,b)=>String(b.pa.ateEm||b.pa.ate||'').localeCompare(String(a.pa.ateEm||a.pa.ate||'')));};
   const R=v=>{try{return fmtR(Number(v)||0);}catch(e){return'R$ '+(Number(v)||0).toFixed(2);}};
   const pl=(n,a,b)=>{try{return _plural(n,a,b);}catch(e){return n===1?a:b;}};
   const addDias=(iso,d)=>{const x=new Date(iso+'T12:00:00');x.setDate(x.getDate()+Number(d||0));return x.toISOString().slice(0,10);};
@@ -114483,7 +114549,7 @@ function _prodHorasSetFil(k,v){const f=window._prodHorasFil;f[k]=v||'';if(k==='m
   function tagSit(x){const s=SIT[x.situacao]||SIT.almox;return`<span class="cmp2-tag" style="background:${s.bg};color:${s.c}">${s.t}</span>`;}
   function ondeTxt(x){
     if((x.situacao==='func'||x.situacao==='obra')&&x.posse){const f=funcPorId(x.posse.funcId);
-      return`<div style="font-weight:700;color:#0f172a">${E(x.posse.funcNome||'—')}${desligado(f)?' <span class="cmp2-tag" style="background:#fee2e2;color:#b91c1c">desligado</span>':''}</div><div style="font-size:.68rem;color:#64748b">desde ${dBR(x.posse.desde)}${x.posse.ref?' · '+E(x.posse.ref):''}${x.posse.prevDev?' · devolver até '+dBR(x.posse.prevDev):''}</div>`+
+      return`<div style="font-weight:700;color:#0f172a"><a href="javascript:void(0)" onclick="event.stopPropagation();_invFuncVer('${J(x.posse.funcId||x.posse.funcNome)}')" title="Ver tudo que está com ${E(x.posse.funcNome||'')}" style="color:#0f172a;text-decoration:underline dotted">${E(x.posse.funcNome||'—')}</a>${x.posse.externo?' <span class="cmp2-tag" style="background:#fef3c7;color:#92400e">instalador de fora</span>':''}${desligado(f)?' <span class="cmp2-tag" style="background:#fee2e2;color:#b91c1c">desligado</span>':''}</div><div style="font-size:.68rem;color:#64748b">desde ${dHora(x.posse.desde,x.posse.desdeEm)}${x.posse.ref?' · '+E(x.posse.ref):''}${x.posse.prevDev?' · devolver até '+dBR(x.posse.prevDev):''}</div>`+
         (devAtrasada(x)?'<div style="font-size:.68rem;font-weight:800;color:#b91c1c">⏰ devolução atrasada</div>':'')+(termoPend(x)?'<div style="font-size:.68rem;font-weight:800;color:#b45309">📝 termo assinado pendente</div>':'');}
     if(x.situacao==='manut')return`<div style="font-size:.74rem;color:#9a3412">${E((x.manutAtual&&x.manutAtual.onde)||'Manutenção')}${x.manutAtual&&x.manutAtual.desde?' · desde '+dBR(x.manutAtual.desde):''}</div>`;
     return`<div style="font-size:.74rem;color:#64748b">${E(x.local||'Almoxarifado')}</div>`;
@@ -114516,24 +114582,50 @@ function _prodHorasSetFil(k,v){const f=window._prodHorasFil;f[k]=v||'';if(k==='m
     const v=k=>E(x&&x[k]!=null?x[k]:'');
     const m=modal('inv-mod-form',x?'✏️ Editar '+E(x.codigo):'＋ Nova ferramenta',`
       <label class="cmp2-lb">Categoria *</label>
-      <select id="inv-f-cat" class="cmp2-in" ${x?'disabled':''}><option value="">Escolha…</option>${cats().map(c=>`<option value="${E(c.p)}"${x&&x.categoria===c.p?' selected':''}>${E(c.p+' · '+c.n)}</option>`).join('')}</select>
-      ${x?'<div class="cmp2-hint">A categoria faz parte do código e não muda depois de cadastrada.</div>':'<div class="cmp2-hint">O código sai sozinho na sequência da categoria (ex.: SOL-001, SOL-002). Falta uma categoria? <a href="javascript:void(0)" onclick="_invCats()">cadastrar nova</a></div>'}
+      ${x?'':`<div style="display:flex;align-items:center;gap:10px;background:#f1f5f9;border:1px solid #e2e8f0;border-radius:10px;padding:8px 12px;margin:2px 0 10px"><span style="font-size:.7rem;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:.04em">Código</span><b id="inv-f-codprev" style="font-size:.95rem;color:#1a2b5e">escolha a categoria</b><span style="font-size:.7rem;color:#64748b;margin-left:auto">gerado automaticamente — único para cada ferramenta</span></div>`}
+      <select id="inv-f-cat" class="cmp2-in" ${x?'disabled':'onchange="_invCodPrev()"'}><option value="">Escolha…</option>${cats().map(c=>`<option value="${E(c.p)}"${x&&x.categoria===c.p?' selected':''}>${E(c.p+' · '+c.n)}</option>`).join('')}</select>
+      ${x?'<div class="cmp2-hint">A categoria faz parte do código e não muda depois de cadastrada.</div>':'<div class="cmp2-hint">Ninguém digita código: o sistema gera sozinho e nunca repete (categoria + sequência, ex.: SOL-001, SOL-002). Falta uma categoria? <a href="javascript:void(0)" onclick="_invCats()">cadastrar nova</a></div>'}
       <label class="cmp2-lb">Descrição *</label><input id="inv-f-desc" class="cmp2-in" value="${v('descricao')}" placeholder="Ex.: Máquina de solda MIG 250A">
       <div class="cmp2-g3"><div><label class="cmp2-lb">Marca</label><input id="inv-f-marca" class="cmp2-in" value="${v('marca')}"></div><div><label class="cmp2-lb">Modelo</label><input id="inv-f-modelo" class="cmp2-in" value="${v('modelo')}"></div><div><label class="cmp2-lb">Nº de série</label><input id="inv-f-serie" class="cmp2-in" value="${v('serie')}"></div></div>
       <div class="cmp2-g3"><div><label class="cmp2-lb">Data da compra</label><input id="inv-f-dt" type="date" class="cmp2-in" value="${v('compraEm')}"></div><div><label class="cmp2-lb">Valor de compra (R$)</label><input id="inv-f-valor" class="cmp2-in" inputmode="decimal" value="${x&&x.valor?String(x.valor).replace('.',','):''}"></div><div><label class="cmp2-lb">Fornecedor</label><input id="inv-f-forn" class="cmp2-in" value="${v('fornecedor')}"></div></div>
       <div class="cmp2-g2"><div><label class="cmp2-lb">Local de guarda</label><input id="inv-f-local" class="cmp2-in" value="${v('local')}" placeholder="Ex.: Almoxarifado — prateleira B"></div><div><label class="cmp2-lb">Manutenção preventiva a cada (dias)</label><input id="inv-f-manut" class="cmp2-in" inputmode="numeric" value="${x&&x.manutIntervaloDias?x.manutIntervaloDias:''}" placeholder="Ex.: 180 — vazio = sem preventiva"></div></div>
       <label class="cmp2-lb">Observações</label><textarea id="inv-f-obs" class="cmp2-in" rows="2" style="text-transform:none">${v('obs')}</textarea>
       <div class="cmp2-g2"><div><label class="cmp2-lb">Foto</label><input id="inv-f-foto" type="file" accept="image/*" class="cmp2-in">${x&&x.foto?'<div class="cmp2-hint">Já tem foto — escolha outra só para trocar.</div>':''}</div><div><label class="cmp2-lb">Nota fiscal (PDF ou imagem)</label><input id="inv-f-nf" type="file" accept=".pdf,image/*" class="cmp2-in">${x&&x.nf?'<div class="cmp2-hint">Já tem nota — escolha outra só para trocar.</div>':''}</div></div>
+      ${x?'':_invOndeHtml('inv-f')}
       ${x?'':'<label class="cmp2-lb">Quantidade de unidades iguais</label><input id="inv-f-qtd" class="cmp2-in" inputmode="numeric" value="1" style="width:120px"><div class="cmp2-hint">Comprou 3 máquinas iguais? Coloque 3 — cada uma ganha o seu código (depois informe o nº de série de cada uma).</div>'}
       <button type="button" class="cmp2-ok" id="inv-f-ok" onclick="_invSalvarForm('${x?J(x.id):''}')">${x?'Salvar alterações':'Cadastrar'}</button>`,620);
     return m;
   }
+  // (2026-12-15, Clabonde) Onde está a ferramenta: no estoque, com funcionário do RH (lista com busca) ou com um
+  // instalador de fora, que não está no RH (nome obrigatório + empresa/telefone). Instalador de fora: posse.externo=true, sem funcId.
+  window._invOndeHtml=function(px,modo,funcId,extNome){
+    modo=modo||'almox';const b=(k,t)=>`<button type="button" data-k="${k}" class="${modo===k?'on':''}" onclick="_invOndeModo('${px}','${k}')">${t}</button>`;
+    return`<label class="cmp2-lb">Onde está a ferramenta? *</label><div class="cmp2-seg" id="${px}-onde">${px==='inv-e'?'':b('almox','📦 No estoque')}${b('func','👷 Com funcionário (RH)')}${b('ext','🧑‍🔧 Com instalador de fora')}</div>
+      <div id="${px}-w-func" style="display:${modo==='func'?'block':'none'}"><input class="cmp2-in" placeholder="🔍 Buscar funcionário no RH…" oninput="_invFuncFiltro('${px}',this.value)" style="width:100%;margin-top:6px"><select id="${px}-func" class="cmp2-in" size="5" style="width:100%;margin-top:4px">${funcs().map(f=>`<option value="${E(f.id)}"${funcId===f.id?' selected':''}>${E(f.nome)}${f.funcao?' — '+E(f.funcao):''}${f.departamento?' · '+E(f.departamento):''}</option>`).join('')}</select><div class="cmp2-hint">Lista do cadastro de funcionários do RH (só ativos).</div></div>
+      <div id="${px}-w-ext" style="display:${modo==='ext'?'block':'none'}"><div class="cmp2-g3"><div><label class="cmp2-lb">Nome do instalador *</label><input id="${px}-ext-nome" class="cmp2-in" value="${E(extNome||'')}"></div><div><label class="cmp2-lb">Empresa</label><input id="${px}-ext-emp" class="cmp2-in"></div><div><label class="cmp2-lb">Telefone</label><input id="${px}-ext-tel" class="cmp2-in" inputmode="tel"></div></div><div class="cmp2-hint">Para instalador terceirizado que não está no cadastro do RH.</div></div>`;
+  };
+  window._invOndeModo=function(px,k){document.querySelectorAll('#'+px+'-onde button').forEach(b=>b.classList.toggle('on',b.dataset.k===k));const a=ge(px+'-w-func'),c=ge(px+'-w-ext');if(a)a.style.display=k==='func'?'block':'none';if(c)c.style.display=k==='ext'?'block':'none';};
+  window._invFuncFiltro=function(px,q){q=String(q||'').toUpperCase();const sel=ge(px+'-func');if(!sel)return;[...sel.options].forEach(o=>{o.hidden=!!q&&!o.textContent.toUpperCase().includes(q);});};
+  window._invOndeLer=function(px){
+    const k=(document.querySelector('#'+px+'-onde button.on')||{}).dataset?.k||'almox';
+    if(k==='almox')return{modo:'almox',posse:null};
+    if(k==='func'){const fid=(ge(px+'-func')||{}).value;if(!fid)return{erro:'Escolha o funcionário do RH'};const f=funcPorId(fid);if(!f)return{erro:'Funcionário não encontrado no RH'};return{modo:'func',posse:{funcId:f.id,funcNome:f.nome}};}
+    const nome=String((ge(px+'-ext-nome')||{}).value||'').trim();if(!nome)return{erro:'Informe o nome do instalador'};
+    return{modo:'ext',posse:{funcId:'',funcNome:nome,externo:true,extEmpresa:String((ge(px+'-ext-emp')||{}).value||'').trim(),extTel:String((ge(px+'-ext-tel')||{}).value||'').trim()}};
+  };
+  window._invCodPrev=async function(){
+    const el=ge('inv-f-codprev'),cat=(ge('inv-f-cat')||{}).value||'';if(!el)return;
+    if(!cat){el.textContent='escolha a categoria';return;}
+    el.textContent='…';
+    try{const n=window._fbSeqLer?await window._fbSeqLer('invSeq_'+cat):null;if(((ge('inv-f-cat')||{}).value||'')!==cat)return;el.textContent=n?cat+'-'+String(n).padStart(3,'0'):cat+'-###';}catch(e){el.textContent=cat+'-###';}
+  };
   window._invSalvarForm=async function(id){
     if(!podeEditar())return;
     const g=k=>(ge(k)||{}).value||'';
     const cat=id?(I.lista.find(x=>x.id===id)||{}).categoria:g('inv-f-cat'),desc=g('inv-f-desc').trim();
     if(!cat){toast('Escolha a categoria','terr');return;}if(!desc){toast('Informe a descrição','terr');return;}
     const qtd=id?1:Math.max(1,Math.min(50,parseInt(g('inv-f-qtd'))||1));
+    let onde=null;if(!id){onde=_invOndeLer('inv-f');if(onde&&onde.erro){toast(onde.erro,'terr');return;}}
     const btn=ge('inv-f-ok');if(btn){btn.disabled=true;btn.textContent='Salvando…';}
     try{
       let foto=null,nf=null;
@@ -114550,6 +114642,8 @@ function _prodHorasSetFil(k,v){const f=window._prodHorasFil;f[k]=v||'';if(k==='m
           const obj=Object.assign({id:'inv_'+Date.now().toString(36)+Math.random().toString(36).slice(2,7),codigo:cod,categoria:cat,situacao:'almox',posse:null,criadoEm:new Date().toISOString(),criadoPor:quem(),historico:[]},dados);
           if(qtd>1)obj.serie='';if(foto)obj.foto=foto;if(nf)obj.nf=nf;
           hist(obj,'cadastro','Ferramenta cadastrada');
+          if(onde&&onde.posse){obj.situacao='func';obj.posse=Object.assign({},onde.posse,{desde:hoje(),desdeEm:new Date().toISOString(),estadoSaida:'',por:quem(),termo:null});
+            hist(obj,'entrega','Cadastrada já com '+onde.posse.funcNome+(onde.posse.externo?' (instalador de fora)':''),{funcId:onde.posse.funcId||'',funcNome:onde.posse.funcNome});}
           await window._fbCmpSet('invFerramentas',obj);I.lista.push(obj);criadas.push(cod);
         }
         toast(criadas.length>1?criadas.length+' ferramentas cadastradas: '+criadas[0]+' a '+criadas[criadas.length-1]:'Ferramenta cadastrada: '+criadas[0],'tok');
@@ -114593,7 +114687,7 @@ function _prodHorasSetFil(k,v){const f=window._prodHorasFil;f[k]=v||'';if(k==='m
     let posse='';
     if(emUso&&x.posse){const p=x.posse,f=funcPorId(p.funcId),t=p.termo;
       posse=`<div style="border:1.5px solid ${t&&t.url?'#bfdbfe':'#fde68a'};background:${t&&t.url?'#eff6ff':'#fffbeb'};border-radius:10px;padding:10px 12px;margin:10px 0">
-        <div style="font-size:.84rem;font-weight:800;color:#1e3a8a">👷 Com ${E(p.funcNome)}${desligado(f)?' <span class="cmp2-tag" style="background:#fee2e2;color:#b91c1c">desligado</span>':''}</div>
+        <div style="font-size:.84rem;font-weight:800;color:#1e3a8a">${p.externo?'🧑‍🔧':'👷'} Com <a href="javascript:void(0)" onclick="document.getElementById('inv-mod-ferr').remove();_invFuncVer('${J(p.funcId||p.funcNome)}')" style="color:#1e3a8a">${E(p.funcNome)}</a>${p.externo?` <span class="cmp2-tag" style="background:#fef3c7;color:#92400e">instalador de fora</span><span style="font-weight:600;font-size:.72rem;color:#475569"> ${E([p.extEmpresa,p.extTel].filter(Boolean).join(' · '))}</span>`:''}${desligado(f)?' <span class="cmp2-tag" style="background:#fee2e2;color:#b91c1c">desligado</span>':''}</div>
         <div style="font-size:.74rem;color:#334155;margin-top:2px">Desde ${dBR(p.desde)}${f&&f.funcao?' · '+E(f.funcao):''}${p.ref?' · '+E(p.ref):''}${p.prevDev?' · devolver até <b'+(devAtrasada(x)?' style="color:#b91c1c"':'')+'>'+dBR(p.prevDev)+'</b>':''} · saiu ${E(p.estadoSaida||'—')}</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px">
           ${B('📄 Gerar termo de responsabilidade',`_invTermoPdf('${J(id)}')`)}
@@ -114617,8 +114711,7 @@ function _prodHorasSetFil(k,v){const f=window._prodHorasFil;f[k]=v||'';if(k==='m
     if(x.situacao!=='almox'){toast('Só dá para entregar ferramenta que está no almoxarifado','terr');return;}
     let peds=[];try{peds=(_lpPedidosElegiveis()||[]).filter(p=>{try{return!_lpObraFinalizada(p);}catch(e){return true;}}).slice(0,300);}catch(e){}
     modal('inv-mod-ent','📤 Entregar '+E(x.codigo),`
-      <label class="cmp2-lb">Funcionário * <span style="font-weight:600;color:#94a3b8">(cadastro do RH)</span></label>
-      <select id="inv-e-func" class="cmp2-in"><option value="">Escolha…</option>${funcs().map(f=>`<option value="${E(f.id)}"${funcId===f.id?' selected':''}>${E(f.nome)}${f.funcao?' — '+E(f.funcao):''}</option>`).join('')}</select>
+      ${_invOndeHtml('inv-e',(funcId&&!funcPorId(funcId))?'ext':'func',funcId,(funcId&&!funcPorId(funcId))?funcId:'')}
       <div class="cmp2-g2"><div><label class="cmp2-lb">Uso</label><div class="cmp2-seg"><button type="button" id="inv-e-u1" class="on" onclick="this.classList.add('on');document.getElementById('inv-e-u2').classList.remove('on')">Com o funcionário</button><button type="button" id="inv-e-u2" onclick="this.classList.add('on');document.getElementById('inv-e-u1').classList.remove('on')">Em obra</button></div></div>
         <div><label class="cmp2-lb">Devolver até (opcional)</label><input id="inv-e-prev" type="date" class="cmp2-in" min="${hoje()}"></div></div>
       <label class="cmp2-lb">Pedido / obra (opcional)</label><input id="inv-e-ref" class="cmp2-in" list="inv-e-peds" placeholder="Digite o cliente, JOB ou OS"><datalist id="inv-e-peds">${peds.map(p=>{let n='';try{n=_pedNome(p);}catch(e){n=p.cliente||'';}return`<option value="${E('OS '+(p.os||'—')+' · '+n)}">`;}).join('')}</datalist>
@@ -114628,14 +114721,14 @@ function _prodHorasSetFil(k,v){const f=window._prodHorasFil;f[k]=v||'';if(k==='m
       <button type="button" class="cmp2-ok" id="inv-e-ok" onclick="_invEntregarOk('${J(id)}')">Confirmar entrega e gerar termo</button>`,560);
   };
   window._invEntregarOk=async function(id){
-    const fid=(ge('inv-e-func')||{}).value;if(!fid){toast('Escolha o funcionário','terr');return;}
-    const f=funcPorId(fid);if(!f){toast('Funcionário não encontrado no RH','terr');return;}
+    const on=_invOndeLer('inv-e');if(on.erro){toast(on.erro,'terr');return;}if(!on.posse){toast('Escolha com quem fica a ferramenta','terr');return;}
+    const f={id:on.posse.funcId,nome:on.posse.funcNome};
     const obra=ge('inv-e-u2')&&ge('inv-e-u2').classList.contains('on');
-    const posse={funcId:f.id,funcNome:f.nome,desde:hoje(),desdeEm:new Date().toISOString(),ref:((ge('inv-e-ref')||{}).value||'').trim(),prevDev:(ge('inv-e-prev')||{}).value||'',estadoSaida:(ge('inv-e-est')||{}).value||'',obs:((ge('inv-e-obs')||{}).value||'').trim(),por:quem(),termo:null};
+    const posse={funcId:f.id,funcNome:f.nome,externo:!!on.posse.externo,extEmpresa:on.posse.extEmpresa||'',extTel:on.posse.extTel||'',desde:hoje(),desdeEm:new Date().toISOString(),ref:((ge('inv-e-ref')||{}).value||'').trim(),prevDev:(ge('inv-e-prev')||{}).value||'',estadoSaida:(ge('inv-e-est')||{}).value||'',obs:((ge('inv-e-obs')||{}).value||'').trim(),por:quem(),termo:null};
     const btn=ge('inv-e-ok');if(btn){btn.disabled=true;btn.textContent='Salvando…';}
     try{
       await salvarTx(id,d=>{if(d.situacao!=='almox')throw new Error('a ferramenta não está mais no almoxarifado');d.situacao=obra?'obra':'func';d.posse=posse;
-        hist(d,'entrega','Entregue a '+f.nome+(obra?' (em obra)':''),{obs:[posse.ref,posse.estadoSaida?'saiu '+posse.estadoSaida:'',posse.obs].filter(Boolean).join(' · '),funcId:f.id,funcNome:f.nome});return d;});
+        hist(d,'entrega','Entregue a '+f.nome+(posse.externo?' (instalador de fora)':'')+(obra?' (em obra)':''),{obs:[posse.ref,posse.estadoSaida?'saiu '+posse.estadoSaida:'',posse.obs].filter(Boolean).join(' · '),funcId:f.id,funcNome:f.nome});return d;});
       fechar('inv-mod-ent');toast('Entregue a '+f.nome+' — agora anexe o termo assinado','tok');render(I.host);abrirFerr(id);
       window._invTermoPdf(id);
     }catch(e){toast('Erro: '+(e.message||e),'terr');if(btn){btn.disabled=false;btn.textContent='Confirmar entrega e gerar termo';}}
@@ -114650,7 +114743,7 @@ function _prodHorasSetFil(k,v){const f=window._prodHorasFil;f[k]=v||'';if(k==='m
   };
   window._invDevolver=function(id){
     const x=I.lista.find(y=>y.id===id);if(!x||!podeEditar()||!x.posse)return;
-    modal('inv-mod-dev','📥 Devolução de '+E(x.codigo),`<div style="font-size:.8rem;color:#334155">Estava com <b>${E(x.posse.funcNome)}</b> desde ${dBR(x.posse.desde)} (saiu ${E(x.posse.estadoSaida||'—')}).</div>
+    modal('inv-mod-dev','📥 Devolução de '+E(x.codigo),`<div style="font-size:.8rem;color:#334155">Estava com <b>${E(x.posse.funcNome)}</b> desde ${dHora(x.posse.desde,x.posse.desdeEm)} (saiu ${E(x.posse.estadoSaida||'—')}).</div>
       <label class="cmp2-lb">Como voltou? *</label><div class="cmp2-seg" id="inv-d-seg">${['Ok','Com defeito','Danificada'].map((t,i)=>`<button type="button"${i===0?' class="on"':''} data-v="${t}" onclick="document.querySelectorAll('#inv-d-seg button').forEach(b=>b.classList.remove('on'));this.classList.add('on')">${t}</button>`).join('')}</div>
       <div class="cmp2-hint">Com defeito ou danificada: a ferramenta vai direto para "Em manutenção".</div>
       <label class="cmp2-lb">Observações</label><input id="inv-d-obs" class="cmp2-in" style="text-transform:none" placeholder="Ex.: voltou sem o cabo terra">
@@ -114675,16 +114768,18 @@ function _prodHorasSetFil(k,v){const f=window._prodHorasFil;f[k]=v||'';if(k==='m
     doc.setFontSize(9);doc.setFont('helvetica','normal');doc.text('Cautela de ferramenta / equipamento',195,20,{align:'right'});
     y=32;doc.setDrawColor(200);doc.line(15,y-4,195,y-4);
     const bloco=(t,l)=>{doc.setFont('helvetica','bold');doc.setFontSize(9.5);doc.text(t,15,y);y+=5;doc.setFont('helvetica','normal');doc.setFontSize(9.5);l.forEach(([a,b])=>{if(!b)return;doc.setFont('helvetica','bold');doc.text(a+':',17,y);doc.setFont('helvetica','normal');const w=doc.splitTextToSize(String(b),140);doc.text(w,52,y);y+=5*w.length;});y+=3;};
-    bloco('COLABORADOR',[['Nome',p.funcNome],['Função',f.funcao||''],['Setor',f.departamento||'']]);
+    if(p.externo)bloco('INSTALADOR / PRESTADOR DE SERVIÇO',[['Nome',p.funcNome],['Empresa',p.extEmpresa||''],['Telefone',p.extTel||'']]);
+    else bloco('COLABORADOR',[['Nome',p.funcNome],['Função',f.funcao||''],['Setor',f.departamento||'']]);
     bloco('FERRAMENTA / EQUIPAMENTO',[['Código',x.codigo],['Descrição',x.descricao||catNome(x.categoria)],['Marca / modelo',[x.marca,x.modelo].filter(Boolean).join(' / ')],['Nº de série',x.serie],['Valor de referência',x.valor?R(x.valor):''],['Estado na entrega',p.estadoSaida],['Uso / obra',p.ref],['Devolução prevista',p.prevDev?dBR(p.prevDev):'Quando solicitada pela empresa'],['Observações',p.obs]]);
     doc.setFont('helvetica','bold');doc.text('DECLARAÇÃO',15,y);y+=5;doc.setFont('helvetica','normal');
     const cl=['Declaro ter recebido da GRANDA COMUNICAÇÃO VISUAL a ferramenta/equipamento descrito acima, em perfeitas condições de uso, para utilização exclusiva nas atividades da empresa.',
       'Comprometo-me a: (1) usá-lo somente para o trabalho e conforme as orientações de segurança; (2) zelar pela sua guarda e conservação; (3) não emprestá-lo nem retirá-lo da empresa ou da obra sem autorização; (4) comunicar imediatamente ao setor de Compras qualquer defeito, dano, perda ou furto; (5) devolvê-lo na data prevista, quando solicitado ou no meu desligamento da empresa.',
-      'Estou ciente de que, em caso de dano causado por dolo, ou por culpa (negligência, imprudência ou imperícia), bem como de extravio, o valor correspondente poderá ser descontado, nos termos do art. 462, § 1º, da CLT.'];
+      p.externo?'Estou ciente de que, em caso de dano causado por dolo ou culpa (negligência, imprudência ou imperícia), bem como de extravio, o valor correspondente poderá ser cobrado de mim ou da empresa que represento, inclusive por desconto nos valores a receber pelo serviço.':'Estou ciente de que, em caso de dano causado por dolo, ou por culpa (negligência, imprudência ou imperícia), bem como de extravio, o valor correspondente poderá ser descontado, nos termos do art. 462, § 1º, da CLT.'];
+    if(p.externo)cl[1]=cl[1].replace('no meu desligamento da empresa','ao término do serviço');
     cl.forEach(t=>{const w=doc.splitTextToSize(t,180);if(y+5*w.length>265){doc.addPage();y=20;}doc.text(w,15,y);y+=4.6*w.length+2.5;});
     y=Math.max(y+10,225);if(y>255){doc.addPage();y=40;}
     doc.text('Ponta Grossa/PR, '+dBR(p.desde)+'.',15,y);y+=22;
-    doc.line(15,y,95,y);doc.line(115,y,195,y);doc.setFontSize(8.5);doc.text(p.funcNome||'Colaborador',55,y+4.5,{align:'center'});doc.text('Responsável — Compras ('+(p.por||'')+')',155,y+4.5,{align:'center'});
+    doc.line(15,y,95,y);doc.line(115,y,195,y);doc.setFontSize(8.5);doc.text(p.funcNome||(p.externo?'Instalador':'Colaborador'),55,y+4.5,{align:'center'});doc.text('Responsável — Compras ('+(p.por||'')+')',155,y+4.5,{align:'center'});
     doc.setFontSize(7.5);doc.setTextColor(120);doc.text('Gerado pelo GCore em '+new Date().toLocaleString('pt-BR')+' · '+x.codigo,15,290);doc.setTextColor(0);
     const nome='Termo de responsabilidade '+x.codigo+' - '+(p.funcNome||'')+'.pdf';
     try{ver(doc.output('datauristring'),nome);}catch(e){doc.save(nome);}
@@ -114750,9 +114845,12 @@ function _prodHorasSetFil(k,v){const f=window._prodHorasFil;f[k]=v||'';if(k==='m
     const linhas=[...por.entries()].map(([k,l])=>{const f=funcPorId(k);return{k,f,nome:l[0].posse.funcNome,l,desl:desligado(f),val:l.reduce((s,x)=>s+num(x.valor),0),pend:l.filter(termoPend).length,atr:l.filter(devAtrasada).length};})
       .sort((a,b)=>(b.desl-a.desl)||a.nome.localeCompare(b.nome,'pt-BR'));
     const sel=I.funcSel;
-    const det=sel?(()=>{const g=linhas.find(r=>r.k===sel);if(!g)return'';return`<div class="cmp2-sec"><div class="cmp2-sech"><b>👷 ${E(g.nome)}${g.f&&g.f.funcao?' · '+E(g.f.funcao):''}</b>${podeEditar()&&!g.desl?`<button type="button" class="cmp2-b g" onclick="_invEntregarPara('${J(g.k)}')">📤 Entregar outra ferramenta</button>`:''}</div>
-      <div class="cmp2-tw"><table class="cmp2-t"><thead><tr><th>Código</th><th>Ferramenta</th><th>Desde</th><th>Termo</th><th class="n">Valor</th></tr></thead><tbody>${g.l.map(x=>`<tr style="cursor:pointer" onclick="_invAbrir('${J(x.id)}')"><td class="nw"><b>${E(x.codigo)}</b></td><td>${E(x.descricao||catNome(x.categoria))}${devAtrasada(x)?' <span class="cmp2-tag" style="background:#fee2e2;color:#b91c1c">⏰ atrasada</span>':''}</td><td class="nw">${dBR(x.posse.desde)}</td><td class="nw">${termoPend(x)?'<span style="color:#b45309;font-weight:800">📝 pendente</span>':'<span style="color:#15803d;font-weight:700">✅ assinado</span>'}</td><td class="n">${x.valor?R(x.valor):'—'}</td></tr>`).join('')}</tbody></table></div></div>`;})():'';
-    return(linhas.length?`<div class="cmp2-tw"><table class="cmp2-t"><thead><tr><th>Funcionário</th><th class="n">Ferramentas</th><th class="n">Valor sob responsabilidade</th><th>Pendências</th></tr></thead><tbody>${linhas.map(r=>`<tr style="cursor:pointer;${r.k===sel?'background:#eff6ff':''}" onclick="_invFuncVer('${J(r.k)}')"><td><b style="color:#0f172a">${E(r.nome)}</b>${r.desl?' <span class="cmp2-tag" style="background:#fee2e2;color:#b91c1c">⚠️ desligado — recolher</span>':''}<div style="font-size:.68rem;color:#64748b">${E((r.f&&[r.f.funcao,r.f.departamento].filter(Boolean).join(' · '))||'')}</div></td><td class="n">${r.l.length}</td><td class="n">${R(r.val)}</td><td>${[r.pend?`<span style="color:#b45309;font-weight:700">📝 ${r.pend} sem termo</span>`:'',r.atr?`<span style="color:#b91c1c;font-weight:700">⏰ ${r.atr} atrasada${r.atr>1?'s':''}</span>`:''].filter(Boolean).join(' · ')||'<span style="color:#94a3b8">—</span>'}</td></tr>`).join('')}</tbody></table></div>`:'<div class="cmp2-vz">Nenhuma ferramenta está com funcionário agora.</div>')+det;
+    const det=sel?(()=>{let g=linhas.find(r=>r.k===sel);const PS=passadasDe(sel);
+      if(!g){if(!PS.length)return'';const f0=funcPorId(sel);g={k:sel,f:f0,nome:PS[0].pa.funcNome||'—',l:[],desl:desligado(f0)};}
+      const tabPass=PS.length?`<div class="cmp2-sech" style="margin-top:14px"><b>📥 Já devolvidas</b><span class="cmp2-hint">${PS.length} ${PS.length===1?'devolução':'devoluções'}</span></div><div class="cmp2-tw"><table class="cmp2-t"><thead><tr><th>Código</th><th>Ferramenta</th><th>Entregue</th><th>Devolvida</th><th>Como voltou</th><th>Recebido por</th></tr></thead><tbody>${PS.map(({x,pa})=>`<tr style="cursor:pointer" onclick="_invAbrir('${J(x.id)}')"><td class="nw"><b>${E(x.codigo)}</b></td><td>${E(x.descricao||catNome(x.categoria))}${pa.obsVolta?`<div style="font-size:.68rem;color:#64748b">${E(pa.obsVolta)}</div>`:''}</td><td class="nw">${dHora(pa.desde,pa.desdeEm)}</td><td class="nw">${dHora(pa.ate,pa.ateEm)}</td><td class="nw">${E(pa.estadoVolta||'—')}</td><td class="nw">${E(pa.recebidoPor||'—')}</td></tr>`).join('')}</tbody></table></div>`:'';return`<div class="cmp2-sec"><div class="cmp2-sech"><b>👷 ${E(g.nome)}${g.f&&g.f.funcao?' · '+E(g.f.funcao):''}</b>${podeEditar()&&!g.desl?`<button type="button" class="cmp2-b g" onclick="_invEntregarPara('${J(g.k)}')">📤 Entregar outra ferramenta</button>`:''}</div>
+      ${g.l.length?'':'<div class="cmp2-hint" style="margin:4px 0 2px">Nenhuma ferramenta com esta pessoa agora.</div>'}<div class="cmp2-tw" style="${g.l.length?'':'display:none'}"><table class="cmp2-t"><thead><tr><th>Código</th><th>Ferramenta</th><th>Entregue</th><th>Termo</th><th class="n">Valor</th></tr></thead><tbody>${g.l.map(x=>`<tr style="cursor:pointer" onclick="_invAbrir('${J(x.id)}')"><td class="nw"><b>${E(x.codigo)}</b></td><td>${E(x.descricao||catNome(x.categoria))}${devAtrasada(x)?' <span class="cmp2-tag" style="background:#fee2e2;color:#b91c1c">⏰ atrasada</span>':''}</td><td class="nw">${dHora(x.posse.desde,x.posse.desdeEm)}</td><td class="nw">${termoPend(x)?'<span style="color:#b45309;font-weight:800">📝 pendente</span>':'<span style="color:#15803d;font-weight:700">✅ assinado</span>'}</td><td class="n">${x.valor?R(x.valor):'—'}</td></tr>`).join('')}</tbody></table></div>${tabPass}</div>`;})():'';
+    return(linhas.length?`<div class="cmp2-tw"><table class="cmp2-t"><thead><tr><th>Funcionário / instalador</th><th class="n">Ferramentas</th><th class="n">Valor sob responsabilidade</th><th>Pendências</th></tr></thead><tbody>${linhas.map(r=>`<tr style="cursor:pointer;${r.k===sel?'background:#eff6ff':''}" onclick="_invFuncVer('${J(r.k)}')"><td><b style="color:#0f172a">${E(r.nome)}</b>${r.l[0].posse.externo?' <span class="cmp2-tag" style="background:#fef3c7;color:#92400e">instalador de fora</span>':''}${r.desl?' <span class="cmp2-tag" style="background:#fee2e2;color:#b91c1c">⚠️ desligado — recolher</span>':''}<div style="font-size:.68rem;color:#64748b">${E((r.f&&[r.f.funcao,r.f.departamento].filter(Boolean).join(' · '))||'')}</div></td><td class="n">${r.l.length}</td><td class="n">${R(r.val)}</td><td>${[r.pend?`<span style="color:#b45309;font-weight:700">📝 ${r.pend} sem termo</span>`:'',r.atr?`<span style="color:#b91c1c;font-weight:700">⏰ ${r.atr} atrasada${r.atr>1?'s':''}</span>`:''].filter(Boolean).join(' · ')||'<span style="color:#94a3b8">—</span>'}</td></tr>`).join('')}</tbody></table></div>`:'<div class="cmp2-vz">Nenhuma ferramenta está com funcionário agora.</div>')+(()=>{const ja=new Map();(I.lista||[]).forEach(x=>(Array.isArray(x.posseAnteriores)?x.posseAnteriores:[]).forEach(pa=>{const k=pa&&(pa.funcId||pa.funcNome);if(k&&!por.has(k)&&!ja.has(k))ja.set(k,pa.funcNome||'—');}));
+      return ja.size?`<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px"><span class="cmp2-hint" style="margin:0">Já devolveram tudo:</span>${[...ja.entries()].sort((a,b)=>a[1].localeCompare(b[1],'pt-BR')).map(([k,n])=>`<button type="button" onclick="_invFuncVer('${J(k)}')" style="font-family:inherit;font-size:.72rem;font-weight:700;border-radius:999px;padding:4px 10px;cursor:pointer;${k===sel?'background:#1a2b5e;color:#fff;border:1px solid #1a2b5e':'background:#fff;color:#334155;border:1px solid #e2e8f0'}">${E(n)}</button>`).join('')}</div>`:'';})()+det;
   }
   window._invFuncVer=function(k){I.aba='func';I.funcSel=k;render(I.host);};
   window._invEntregarPara=function(funcId){
@@ -115480,52 +115578,269 @@ function _prodHorasSetFil(k,v){const f=window._prodHorasFil;f[k]=v||'';if(k==='m
     return{porSetor,ef,sugerido:!c,map};
   }
   window._prodCapEquipe=equipe;
+  // ── 2026-12-15 (Clabonde): painel redesenhado — pedidos em risco + quantas horas a mais, reforços (terceiro /
+  // hora extra), semanas, ausências do RH, estimativa dos itens sem tempo, carga esperando projeto/material.
+  // Regras dos números:
+  // • Capacidade do dia (por setor) = soma das h/dia de quem está no setor e NÃO está afastado no RH naquele dia
+  //   (férias, atestado etc. em f.afastamentos) + reforços ativos (cfg.prodReforcos) naquele dia. Só dias úteis
+  //   (_isDiaUtil: fim de semana e feriados cadastrados fora). Hoje conta como dia inteiro.
+  // • Em risco: em cada setor os pedidos entram em fila pelo prazo da etapa Produzir (o mais urgente primeiro). Se a
+  //   carga acumulada até um pedido passa das horas que o setor tem de hoje até o prazo dele, o pedido está em risco
+  //   naquele setor. "Faltam" = quanto do tempo DESTE pedido fica pra depois do prazo. Só conta tempo informado.
+  // • Reforço sugerido = maior (excesso ÷ dias úteis até o prazo) entre os pedidos do setor → h/dia a mais de hoje até
+  //   o último prazo em risco. Nunca mostra data "prevista" ao lado do prazo (regra do Clabonde).
+  // • Estimativa dos sem tempo = mediana do tempo cheio dos itens que já tiveram tempo informado no setor (mín. 3).
+  //   Aparece só como "~" e não entra no cálculo de risco.
   const cor=d=>d==null?'#94a3b8':d<=3?'#16a34a':d<=7?'#d97706':'#dc2626';
+  const R1=n=>(Math.round(n*10)/10).toLocaleString('pt-BR');
+  const podeEd=()=>{try{return _getUserCat().isAdm||_isSetorUser('PRODUÇÃO');}catch(e){return false;}};
+  const LBL=k=>((PROD_SETORES_ITEM.find(s=>s.key===k)||{}).label||k);
+  const iso=d=>fmtISOLocal(d);
+  let CTX=null,capC={};
+  const duC={};
+  function diasUteis(n){
+    const hoje=_hojeIso(),ck=hoje+'|'+n;if(duC[ck])return duC[ck];
+    const out=[],d=new Date(hoje+'T12:00:00');let g=0;
+    while(out.length<n&&g<n*3+40){const s=iso(d);let u;try{u=_isDiaUtil(s);}catch(e){const w=d.getDay();u=w!==0&&w!==6;}if(u)out.push(s);d.setDate(d.getDate()+1);g++;}
+    return duC[ck]=out;
+  }
+  const HOR=260;
+  const ausente=(f,s)=>(f.afastamentos||[]).some(a=>a&&a.dataInicio&&a.dataInicio<=s&&(a.dataFim||a.dataInicio)>=s);
+  const refsTodos=()=>Object.entries(cfg.prodReforcos||{}).map(([id,r])=>Object.assign({},r,{id})).filter(r=>r&&!r.excluido&&r.setor&&r.de&&r.ate);
+  const refDia=(k,s)=>(CTX?CTX.refs:refsTodos()).reduce((t,r)=>t+(r.setor===k&&r.de<=s&&r.ate>=s?(Number(r.hDia)||0):0),0);
+  function cap(k,s){const kk=k+'|'+s;if(capC[kk]!=null)return capC[kk];let h=0;((CTX&&CTX.ppl[k])||[]).forEach(o=>{if(!ausente(o.f,s))h+=o.hd;});h+=refDia(k,s);return capC[kk]=h;}
+  function capAte(k,P){let t=0;for(const d of diasUteis(HOR)){if(d>P)break;t+=cap(k,d);}return t;}
+  function nDias(P){let n=0;for(const d of diasUteis(HOR)){if(d>P)break;n++;}return n;}
+  function fila(k,L){
+    if(!(L>0))return{d:0,fim:null};const ds=diasUteis(HOR);let acc=0;
+    for(let i=0;i<ds.length;i++){const c=cap(k,ds[i]);if(c<=0)continue;if(acc+c>=L-1e-9)return{d:i+(L-acc)/c,fim:ds[i]};acc+=c;}
+    return{d:null,fim:null,semCap:acc<=0};
+  }
+  function medias(){
+    const s={};(typeof pedidos!=='undefined'?pedidos:[]).forEach(p=>{(p&&p.itensProducao||[]).forEach(it=>{const hf=it&&it.horasFalta;if(!hf)return;
+      Object.entries(hf).forEach(([k,v])=>{const h=Number(v&&v.h),pc=Math.min(99,Math.max(0,Number(v&&v.pct)||0));if(h>0)(s[k]=s[k]||[]).push(h*100/(100-pc));});});});
+    const m={};Object.entries(s).forEach(([k,a])=>{if(a.length>=3){const o=a.slice().sort((x,y)=>x-y);m[k]=o.length%2?o[(o.length-1)/2]:(o[o.length/2-1]+o[o.length/2])/2;}});return m;
+  }
+  function bloqueado(p){try{const i=_prodInfo(p,_hojeIso());return!!(i&&i.ok&&i.subs.some(s=>s.key!=='producao'&&!s.feito));}catch(e){return false;}}
+  function calc(){
+    capC={};const hoje=_hojeIso(),eq=window._prodCapEquipe(),ef=eq.ef;
+    const ppl={};PROD_SETORES_ITEM.forEach(st=>{ppl[st.key]=(((eq.porSetor[st.key]||{}).pessoas)||[]).map(f=>({f,hd:horasDia(f)*ef/Math.max(1,(eq.map[f.id]||[]).length)}));});
+    CTX={ppl,refs:refsTodos()};
+    const dia0=diasUteis(1)[0]||hoje;
+    const RF=_prodHorasResumo(true),RA=_prodHorasResumo(false),MED=medias();
+    const linhas=RF.map(x=>{const k=x.st.key,p=ppl[k]||[];
+      const est=MED[k]?x.semTempo.reduce((s,g)=>s+MED[k]*(100-g.v)/100,0):0;
+      const terc=k==='terceirizacao';const fl=terc?{d:null}:fila(k,x.horas),fl2=(!terc&&est>0)?fila(k,x.horas+est):null;
+      return{x,k,p,terc,est,fl,fl2,aus:p.filter(o=>ausente(o.f,dia0)).length,ref:refDia(k,dia0),hDia:terc?0:cap(k,dia0)};});
+    // risco (sempre sobre TODOS os pedidos em aberto, sem o filtro de prazo: a fila precisa de tudo que vem antes)
+    const porPed={},sug=[];
+    RA.forEach(x=>{const k=x.st.key;if(k==='terceirizacao')return;
+      const g={};x.comTempo.forEach(r=>{if(!(r.r>0))return;const o=g[r.p.id]=g[r.p.id]||{p:r.p,prazo:r.prazo,h:0};o.h+=r.r;});
+      const fl=Object.values(g).sort((a,b)=>String(a.prazo||'9999').localeCompare(String(b.prazo||'9999')));
+      let cum=0,need=0,ate='',total=0,semEq=!(ppl[k]||[]).length&&!CTX.refs.some(r=>r.setor===k&&r.ate>=hoje);
+      fl.forEach(o=>{cum+=o.h;total+=o.h;if(!o.prazo)return;const over=cum-capAte(k,o.prazo);if(over<=0.05)return;
+        const pp=porPed[o.p.id]=porPed[o.p.id]||{p:o.p,prazo:o.prazo,atras:o.prazo<hoje,set:[]};pp.set.push({k,h:Math.min(o.h,over)});
+        const n=nDias(o.prazo);if(n>0&&over/n>need){need=over/n;ate=o.prazo;}});
+      if(semEq&&fl.length){sug.push({k,semEq:true});}
+      else if(need>0.05){
+        const pe=ppl[k]||[],hdP=pe.length?pe.reduce((s,o)=>s+o.hd,0)/pe.length:8.8*ef;const nd=nDias(ate),precisa=need*nd;
+        let rem=null;RA.forEach(y=>{const s=y.st.key;if(s===k||s==='terceirizacao'||!(ppl[s]||[]).length)return;const folga=capAte(s,ate)-y.horas;if(folga>=precisa&&(!rem||folga>rem.folga))rem={s,folga};});
+        sug.push({k,hDia:need,ate,pessoas:Math.max(1,Math.ceil(need/hdP-0.05)),extraPP:pe.length?need/pe.length:null,rem});}
+    });
+    const riscos=Object.values(porPed).sort((a,b)=>String(a.prazo).localeCompare(String(b.prazo)));
+    // semanas (o que vence em cada semana × horas da equipe)
+    const seg=(()=>{const d=new Date(hoje+'T12:00:00');const w=d.getDay();d.setDate(d.getDate()-(w===0?6:w-1));return d;})();
+    const sems=[];for(let i=0;i<6;i++){const a=new Date(seg);a.setDate(a.getDate()+i*7);const b=new Date(a);b.setDate(b.getDate()+6);sems.push({ini:iso(a),fim:iso(b)});}
+    const semTempoTot=RA.reduce((s,x)=>s+(x.st.key==='terceirizacao'?0:x.semTempo.length),0);
+    // carga esperando projeto / material
+    let blq=0;const bc={};RF.forEach(x=>x.comTempo.forEach(r=>{if(!(r.r>0))return;if(bc[r.p.id]==null)bc[r.p.id]=bloqueado(r.p);if(bc[r.p.id])blq+=r.r;}));
+    return{hoje,eq,ef,ppl,dia0,RF,RA,linhas,riscos,sug,sems,semTempoTot,blq};
+  }
+  function semanaDados(M,filtro){
+    const ks=filtro?[filtro]:PROD_SETORES_ITEM.map(s=>s.key).filter(k=>k!=='terceirizacao');
+    let atras=0;const ws=M.sems.map(w=>({w,carga:0,cap:0}));
+    M.RA.forEach(x=>{if(!ks.includes(x.st.key))return;x.comTempo.forEach(r=>{if(!r.prazo||!(r.r>0))return;if(r.prazo<M.hoje){atras+=r.r;return;}const o=ws.find(z=>r.prazo>=z.w.ini&&r.prazo<=z.w.fim);if(o)o.carga+=r.r;});});
+    ws.forEach(o=>{diasUteis(HOR).forEach(d=>{if(d>=o.w.ini&&d<=o.w.fim)ks.forEach(k=>{o.cap+=cap(k,d);});});});
+    return{atras,ws};
+  }
+  const ROT=(a,b)=>{const[ya,ma,da]=a.split('-'),[yb,mb,db]=b.split('-');return ma===mb?`${da} a ${db}/${mb}`:`${da}/${ma} a ${db}/${mb}`;};
+  window._pcapTab=window._pcapTab||'setores';if(!('_pcapSemSet' in window))window._pcapSemSet=null;
+  window._pcapSetTab=function(t){window._pcapTab=t;renderProdHoras();};
+  window._pcapSetSem=function(k){window._pcapSemSet=k||'';renderProdHoras();};
+  window._pcapAbrirSetor=function(k){try{_prodHorasAberto=k;}catch(e){}renderProdHoras();setTimeout(()=>{const b=document.getElementById('prod-horas-body');const l=b&&b.lastElementChild;if(l&&l.scrollIntoView)l.scrollIntoView({behavior:'smooth',block:'start'});},60);};
+  const chip=(t,bg,c)=>`<span style="font-size:.64rem;font-weight:800;background:${bg};color:${c};border-radius:999px;padding:2px 8px;white-space:nowrap">${t}</span>`;
+  function vSetores(M){
+    const maxD=Math.max(5,...M.linhas.map(r=>{const d=r.fl2&&r.fl2.d!=null?r.fl2.d:r.fl.d;return d==null?0:Math.min(d,30);}));
+    const L=r=>{if(!(r.x.horas>0||r.p.length||r.ref>0||r.x.semTempo.length))return'';
+      const d=r.fl.d,semEq=!r.terc&&r.x.horas>0&&d==null;const pct=semEq?100:(d==null?0:Math.min(100,d/maxD*100));
+      const pct2=r.fl2&&r.fl2.d!=null&&d!=null?Math.max(0,Math.min(100,r.fl2.d/maxD*100)-pct):0;
+      const dir=r.terc?'<span style="font-size:.7rem;color:#64748b;font-weight:700">tempo do fornecedor</span>'
+        :r.x.horas>0?(semEq?'<span style="font-size:.74rem;font-weight:800;color:#dc2626">sem equipe</span>':`<div style="font-size:.9rem;font-weight:900;color:${cor(d)}">${R1(d)} ${d>=0.95&&d<1.05?'dia':'dias'}</div><div style="font-size:.64rem;color:#64748b">termina ${fmtD(r.fl.fim)}</div>`)
+        :'<span style="font-size:.72rem;color:#16a34a;font-weight:800">livre</span>';
+      return`<div onclick="_pcapAbrirSetor('${r.k}')" title="Ver os itens deste setor, do prazo mais curto ao mais longo" style="display:grid;grid-template-columns:170px 1fr 110px;gap:12px;align-items:center;padding:8px 6px;border-bottom:1px solid #f1f5f9;cursor:pointer;border-radius:8px" onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background=''">
+        <div style="min-width:0"><div style="font-size:.76rem;font-weight:800;color:#0f172a;white-space:nowrap">${E(r.x.st.label)}</div>
+          <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-top:2px"><span style="font-size:.66rem;color:#64748b;white-space:nowrap" title="${E(r.p.map(o=>o.f.nome).join(', '))}">${r.terc?'—':r.p.length+' '+_plural(r.p.length,'pessoa','pessoas')+' · '+H(r.hDia)+'/dia'}</span>${r.ref>0?chip('+'+H(r.ref)+' reforço','#dcfce7','#15803d'):''}${r.aus?chip(r.aus+' '+_plural(r.aus,'ausente','ausentes'),'#fef3c7','#92400e'):''}</div></div>
+        <div style="position:relative;height:24px;background:#f1f5f9;border-radius:999px;overflow:hidden">
+          <div style="position:absolute;top:0;bottom:0;left:0;width:${pct}%;background:${semEq?'repeating-linear-gradient(45deg,#fecaca,#fecaca 6px,#fee2e2 6px,#fee2e2 12px)':cor(d)};border-radius:999px"></div>
+          ${pct2>0?`<div title="Estimativa dos itens sem tempo" style="position:absolute;top:0;bottom:0;left:${pct}%;width:${pct2}%;background:repeating-linear-gradient(45deg,#cbd5e1,#cbd5e1 5px,#e2e8f0 5px,#e2e8f0 10px);border-radius:0 999px 999px 0"></div>`:''}
+          <div style="position:absolute;inset:0;display:flex;align-items:center;gap:6px;padding:0 6px;font-size:.7rem;font-weight:800;color:#0f172a;white-space:nowrap"><span style="background:rgba(255,255,255,.92);border-radius:999px;padding:1px 8px">${H(r.x.horas)}</span>${r.x.semTempo.length?`<span style="font-weight:700;color:#475569;background:rgba(255,255,255,.92);border-radius:999px;padding:1px 8px">+ ${r.x.semTempo.length} sem tempo${r.est>0?' (~'+H(r.est)+')':''}</span>`:''}</div></div>
+        <div style="text-align:right">${dir}</div></div>`;};
+    const h=M.linhas.map(L).join('');
+    return`${h||'<div style="font-size:.78rem;color:#94a3b8;padding:14px 0;text-align:center">Nenhum setor com carga ou equipe.</div>'}
+      <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:.64rem;color:#94a3b8;padding:8px 6px 2px"><span>🟢 até 3 dias</span><span>🟡 até 7</span><span>🔴 mais de 7</span><span>▨ estimativa dos sem tempo</span><span style="margin-left:auto">clique no setor para ver o que fazer primeiro</span></div>`;
+  }
+  function vRisco(M){
+    const pe=podeEd();
+    const cards=M.sug.map(s=>s.semEq?`<div style="flex:1 1 220px;max-width:320px;border:1px solid #fecaca;background:#fff7f7;border-radius:12px;padding:12px 14px"><div style="font-size:.7rem;font-weight:900;color:#991b1b;letter-spacing:.03em">${E(LBL(s.k))}</div><div style="font-size:1.1rem;font-weight:900;color:#0f172a;margin-top:4px">Sem equipe</div><div style="font-size:.72rem;color:#475569;margin-top:2px">ninguém ligado a este setor</div>${pe?`<button type="button" onclick="prodCapEditar()" style="margin-top:10px;background:#991b1b;color:#fff;border:none;border-radius:8px;padding:7px 12px;font-weight:800;font-size:.72rem;cursor:pointer">Ligar equipe</button>`:''}</div>`:`<div style="flex:1 1 220px;max-width:320px;border:1px solid #fecaca;background:#fff7f7;border-radius:12px;padding:12px 14px">
+        <div style="font-size:.7rem;font-weight:900;color:#991b1b;letter-spacing:.03em">${E(LBL(s.k))}</div>
+        <div style="font-size:1.35rem;font-weight:900;color:#0f172a;margin-top:2px;white-space:nowrap">+${H(s.hDia)}/dia</div>
+        <div style="font-size:.72rem;color:#475569;margin-top:2px">até ${fmtD(s.ate)} · ≈ ${s.pessoas} ${_plural(s.pessoas,'pessoa','pessoas')} a mais</div>
+        ${s.extraPP!=null&&s.extraPP<=2?`<div style="font-size:.7rem;color:#64748b;margin-top:2px">ou ${H(s.extraPP)} de hora extra por pessoa</div>`:''}
+        ${s.rem?`<div style="font-size:.7rem;color:#64748b;margin-top:2px">ou remanejar de <b>${E(LBL(s.rem.s))}</b>, que tem folga</div>`:''}
+        ${pe?`<button type="button" onclick="prodRefNovo('${s.k}','${s.ate}',${Math.ceil(s.hDia*2)/2})" style="margin-top:10px;background:#0f766e;color:#fff;border:none;border-radius:8px;padding:7px 12px;font-weight:800;font-size:.72rem;cursor:pointer">➕ Registrar reforço</button>`:''}</div>`).join('');
+    const linhas=M.riscos.map(r=>{const tot=r.set.reduce((s,x)=>s+x.h,0);return`<tr onclick="prodAbrirChecklist('${r.p.id}')" style="cursor:pointer;border-bottom:1px solid #f1f5f9" title="Abrir o pedido">
+        <td style="padding:9px 10px;font-weight:700;color:#0f172a">${E(_pedNome(r.p))}</td>
+        <td style="padding:9px 10px;white-space:nowrap">${fmtD(r.prazo)}${r.atras?' '+chip('atrasado','#fee2e2','#b91c1c'):''}</td>
+        <td style="padding:9px 10px"><div style="display:flex;gap:4px;flex-wrap:wrap">${r.set.slice().sort((a,b)=>b.h-a.h).slice(0,3).map(x=>chip(E(LBL(x.k))+' · '+H(x.h),'#fee2e2','#991b1b')).join('')}${r.set.length>3?chip('+'+(r.set.length-3),'#f1f5f9','#475569'):''}</div></td>
+        <td style="padding:9px 10px;text-align:right;font-weight:900;color:#b91c1c;white-space:nowrap">${H(tot)}</td></tr>`;}).join('');
+    const th='padding:7px 10px;font-size:.64rem;color:#64748b;text-transform:uppercase;text-align:left;position:sticky;top:0;background:#f8fafc';
+    return M.riscos.length?`${cards?`<div style="font-size:.72rem;font-weight:800;color:#0f172a;margin:4px 0 8px">O que precisa para entregar tudo no prazo</div><div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">${cards}</div>`:''}
+      <div style="max-height:420px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:10px"><table style="width:100%;border-collapse:collapse;font-size:.78rem"><thead><tr><th style="${th}">Pedido</th><th style="${th}">Prazo da produção</th><th style="${th}">Setor que segura</th><th style="${th};text-align:right;white-space:nowrap">Fica de fora</th></tr></thead><tbody>${linhas}</tbody></table></div>
+      <div style="font-size:.64rem;color:#94a3b8;margin-top:6px">"Fica de fora" = horas do pedido que não cabem até o prazo com a equipe de hoje.${M.semTempoTot?` ${M.semTempoTot} ${_plural(M.semTempoTot,'item sem tempo não entra','itens sem tempo não entram')} nesta conta.`:''}</div>`
+      :`<div style="text-align:center;padding:26px 10px"><div style="font-size:2rem">✅</div><div style="font-size:.9rem;font-weight:900;color:#15803d;margin-top:4px">Tudo cabe nos prazos com a equipe atual</div>${M.semTempoTot?`<div style="font-size:.72rem;color:#92400e;margin-top:6px">Mas ${M.semTempoTot} ${_plural(M.semTempoTot,'item ainda está','itens ainda estão')} sem tempo — informe para a conta ficar completa.</div>`:''}</div>`;
+  }
+  function vSemanas(M){
+    let sel=window._pcapSemSet;if(sel==null){const g=M.linhas.filter(r=>!r.terc&&r.x.horas>0&&r.fl.d!=null).sort((a,b)=>b.fl.d-a.fl.d)[0];sel=g?g.k:'';}const S=semanaDados(M,sel);
+    const ks=M.RA.filter(x=>x.st.key!=='terceirizacao'&&(x.horas>0||(M.ppl[x.st.key]||[]).length)).map(x=>x.st.key);
+    const ch=(k,t)=>`<button type="button" onclick="_pcapSetSem('${k}')" style="font-family:inherit;font-size:.68rem;font-weight:800;border-radius:999px;padding:4px 10px;cursor:pointer;white-space:nowrap;${sel===k?'background:#1e3a8a;color:#fff;border:1px solid #1e3a8a':'background:#fff;color:#475569;border:1px solid #e2e8f0'}">${t}</button>`;
+    const mx=Math.max(1,...S.ws.map(o=>Math.max(o.carga,o.cap)),S.atras);
+    const row=(rot,carga,capH,sub)=>{const over=carga>capH+0.05;const c=carga<=0?'#cbd5e1':over?'#dc2626':'#16a34a';
+      return`<div style="display:grid;grid-template-columns:110px 1fr 150px;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid #f1f5f9">
+        <div><div style="font-size:.76rem;font-weight:800;color:#0f172a;white-space:nowrap">${rot}</div>${sub?`<div style="font-size:.62rem;color:#94a3b8">${sub}</div>`:''}</div>
+        <div style="position:relative;height:22px">${capH>0?`<div title="Horas da equipe" style="position:absolute;top:0;bottom:0;left:0;width:${capH/mx*100}%;background:#e2e8f0;border-radius:6px"></div>`:''}
+          <div title="Carga que vence" style="position:absolute;top:5px;bottom:5px;left:0;width:${Math.max(carga>0?1:0,carga/mx*100)}%;background:${c};border-radius:4px"></div></div>
+        <div style="text-align:right;font-size:.72rem;white-space:nowrap"><b style="color:${over?'#b91c1c':'#0f172a'}">${H(carga)}</b><span style="color:#94a3b8"> de ${H(capH)}</span>${over?` <span style="color:#b91c1c;font-weight:800">· faltam ${H(carga-capH)}</span>`:(capH-carga>0.05&&carga>0?` <span style="color:#15803d;font-weight:700">· folga</span>`:'')}</div></div>`;};
+    return`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${ch('','Fábrica toda')}${ks.map(k=>ch(k,E(LBL(k)))).join('')}</div>
+      ${S.atras>0?`<div style="display:grid;grid-template-columns:110px 1fr 150px;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid #f1f5f9"><div style="font-size:.76rem;font-weight:800;color:#b91c1c">Atrasado</div><div style="height:12px;width:${S.atras/mx*100}%;background:#dc2626;border-radius:4px"></div><div style="text-align:right;font-size:.72rem;font-weight:800;color:#b91c1c">${H(S.atras)}</div></div>`:''}
+      ${S.ws.map((o,i)=>row(ROT(o.w.ini,o.w.fim),o.carga,o.cap,i===0?'esta semana':'')).join('')}
+      <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:.64rem;color:#94a3b8;padding:8px 0 2px"><span><span style="display:inline-block;width:14px;height:8px;background:#e2e8f0;border-radius:2px;vertical-align:middle"></span> horas da equipe na semana</span><span><span style="display:inline-block;width:14px;height:4px;background:#16a34a;border-radius:2px;vertical-align:middle"></span> carga que vence na semana</span><span style="margin-left:auto">semana com folga = dá para adiantar a próxima</span></div>`;
+  }
+  function vReforcos(M){
+    const pe=podeEd(),hoje=M.hoje;const L=refsTodos().sort((a,b)=>String(b.de).localeCompare(String(a.de)));
+    const ativos=L.filter(r=>r.ate>=hoje),enc=L.filter(r=>r.ate<hoje);
+    const card=r=>{const n=nDiasEntre(r.de,r.ate),tot=n*(Number(r.hDia)||0),custo=Number(r.custoH)>0?tot*Number(r.custoH):0;const agora=r.de<=hoje&&r.ate>=hoje;
+      const ped=r.pedidoId&&(typeof pedidos!=='undefined')?pedidos.find(p=>p.id===r.pedidoId):null;
+      return`<div style="display:flex;gap:12px;align-items:center;padding:10px 12px;border:1px solid #e2e8f0;border-radius:12px;background:${r.ate<hoje?'#f8fafc':'#fff'};${r.ate<hoje?'opacity:.7':''}">
+        <div style="font-size:1.4rem">${r.tipo==='extra'?'⏰':'🧑‍🔧'}</div>
+        <div style="flex:1;min-width:0"><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><b style="font-size:.8rem;color:#0f172a">${E(r.nome||(r.tipo==='extra'?'Hora extra da equipe':'Terceiro'))}</b>${chip(E(LBL(r.setor)),'#e0e7ff','#1e3a8a')}${agora?chip('ativo agora','#dcfce7','#15803d'):r.de>hoje?chip('começa '+fmtD(r.de),'#f1f5f9','#475569'):''}</div>
+          <div style="font-size:.7rem;color:#64748b;margin-top:2px">${fmtD(r.de)} a ${fmtD(r.ate)} · +${H(Number(r.hDia)||0)}/dia · ${H(tot)} no total${custo?' · '+fmtR(custo):''}${ped?' · '+E(_pedNome(ped)):''}</div></div>
+        ${pe?`<button type="button" onclick="prodRefAbrir('${E(r.id)}')" title="Editar" style="border:1px solid #e2e8f0;background:#fff;border-radius:8px;width:32px;height:32px;cursor:pointer">✏️</button>`:''}</div>`;};
+    const custoAtivo=ativos.reduce((s,r)=>s+(Number(r.custoH)>0?nDiasEntre(r.de,r.ate)*(Number(r.hDia)||0)*Number(r.custoH):0),0);
+    return`<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px"><div style="font-size:.74rem;color:#475569">Terceiros, temporários e hora extra entram como horas a mais no setor, só nos dias do período.</div>
+        ${pe?`<button type="button" onclick="prodRefNovo()" style="margin-left:auto;background:#0f766e;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-weight:800;font-size:.74rem;cursor:pointer">➕ Novo reforço</button>`:''}</div>
+      ${ativos.length?`<div style="display:flex;flex-direction:column;gap:8px">${ativos.map(card).join('')}</div>${custoAtivo?`<div style="text-align:right;font-size:.74rem;color:#475569;margin-top:8px">Custo dos reforços ativos e futuros: <b style="color:#0f172a">${fmtR(custoAtivo)}</b></div>`:''}`
+        :'<div style="text-align:center;padding:22px 10px;color:#94a3b8;font-size:.8rem">Nenhum reforço ativo.</div>'}
+      ${enc.length?`<details style="margin-top:12px"><summary style="cursor:pointer;font-size:.72rem;font-weight:700;color:#64748b">Encerrados (${enc.length})</summary><div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">${enc.map(card).join('')}</div></details>`:''}`;
+  }
+  function nDiasEntre(a,b){let n=0;const d=new Date(a+'T12:00:00');let g=0;while(iso(d)<=b&&g<800){const s=iso(d);let u;try{u=_isDiaUtil(s);}catch(e){const w=d.getDay();u=w!==0&&w!==6;}if(u)n++;d.setDate(d.getDate()+1);g++;}return n;}
   function painel(){
-    const R=_prodHorasResumo(true),eq=equipe(),hoje=_hojeIso();
-    const rows=R.map(x=>{const cap=eq.porSetor[x.st.key]||{pessoas:[],h:0};const d=cap.h>0?x.horas/cap.h:null;return{x,cap,d};});
-    const carga=R.reduce((s,x)=>s+x.horas,0),capT=rows.reduce((s,r)=>s+r.cap.h,0),pess=new Set(Object.keys(eq.map)).size;
-    const comD=rows.filter(r=>r.x.horas>0);const fin=comD.filter(r=>r.d!=null);const fila=fin.length?Math.max(...fin.map(r=>r.d)):0;
-    const gg=comD.filter(r=>r.d!=null).sort((a,b)=>b.d-a.d)[0];const semCap=comD.filter(r=>r.d==null);
-    const fim=isFinite(fila)&&fila>0?addDU(hoje,Math.ceil(fila)):null;
-    const kpi=(t,v,s,c)=>`<div style="flex:1 1 180px;background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:12px 14px;border-top:4px solid ${c}"><div style="font-size:.66rem;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:.04em">${t}</div><div style="font-size:1.5rem;font-weight:900;color:#0f172a;margin-top:2px;white-space:nowrap">${v}</div><div style="font-size:.7rem;color:#64748b;margin-top:1px">${s}</div></div>`;
-    const maxD=Math.max(5,...rows.map(r=>r.d==null?0:Math.min(r.d,30)));
-    const linha=r=>{const ativo=r.x.horas>0||r.cap.pessoas.length;if(!ativo)return'';const pct=r.d==null?100:Math.min(100,r.d/maxD*100);
-      return`<div style="display:grid;grid-template-columns:150px 1fr 130px;gap:12px;align-items:center;padding:7px 0;border-bottom:1px solid #f1f5f9">
-        <div><div style="font-size:.74rem;font-weight:800;color:#0f172a">${E(r.x.st.label)}</div><div style="font-size:.66rem;color:#64748b" title="${E(r.cap.pessoas.map(f=>f.nome).join(', '))}">${r.cap.pessoas.length} ${_plural(r.cap.pessoas.length,'pessoa','pessoas')} · ${H(r.cap.h)}/dia</div></div>
-        <div style="position:relative;height:22px;background:#f1f5f9;border-radius:999px;overflow:hidden"><div style="position:absolute;inset:0 auto 0 0;width:${pct}%;background:${r.d==null&&r.x.horas>0?'repeating-linear-gradient(45deg,#fecaca,#fecaca 6px,#fee2e2 6px,#fee2e2 12px)':cor(r.d)};border-radius:999px;opacity:.9"></div>
-          <div style="position:absolute;inset:0;display:flex;align-items:center;padding:0 10px;font-size:.7rem;font-weight:800;color:#0f172a;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 2px #fff">${H(r.x.horas)} de carga${r.x.semTempo.length?` <span style="font-weight:600;color:#92400e;margin-left:6px">+ ${r.x.semTempo.length} sem tempo</span>`:''}</div></div>
-        <div style="text-align:right">${r.x.horas>0?(r.d==null?'<span style="font-size:.72rem;font-weight:800;color:#dc2626">sem equipe</span>':`<div style="font-size:.86rem;font-weight:900;color:${cor(r.d)}">${(Math.round(r.d*10)/10).toLocaleString('pt-BR')} ${r.d>=0.95&&r.d<1.05?'dia':'dias'}</div><div style="font-size:.64rem;color:#64748b">termina ${fmtD(addDU(hoje,Math.max(1,Math.ceil(r.d))))}</div>`):'<span style="font-size:.7rem;color:#16a34a;font-weight:700">livre</span>'}</div></div>`;};
-    const podeEd=(()=>{try{return _getUserCat().isAdm||_isSetorUser('PRODUÇÃO');}catch(e){return false;}})();
+    const M=calc(),pess=new Set(Object.keys(M.eq.map)).size,tab=window._pcapTab;window._pcapUltimas=M.linhas;
+    const vis=M.linhas.filter(r=>!r.terc);
+    const capT=vis.reduce((s,r)=>s+r.hDia,0),refT=vis.reduce((s,r)=>s+r.ref,0),carga=M.RF.reduce((s,x)=>s+x.horas,0);
+    const nCom=M.RF.reduce((s,x)=>s+x.comTempo.length,0),nSem=M.RF.reduce((s,x)=>s+x.semTempo.length,0),cob=nCom+nSem?Math.round(nCom/(nCom+nSem)*100):100;
+    const est=M.linhas.reduce((s,r)=>s+r.est,0);
+    const gg=vis.filter(r=>r.x.horas>0&&r.fl.d!=null).sort((a,b)=>b.fl.d-a.fl.d)[0];
+    const semCap=vis.filter(r=>r.x.horas>0&&r.fl.d==null);
+    const kpi=(t,v,s,c,vc)=>`<div style="flex:1 1 180px;background:#fff;border-radius:14px;padding:12px 14px;border-top:4px solid ${c}"><div style="font-size:.64rem;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:.04em">${t}</div><div style="font-size:1.55rem;font-weight:900;color:${vc||'#0f172a'};margin-top:2px;white-space:nowrap">${v}</div><div style="font-size:.7rem;color:#64748b;margin-top:1px">${s}</div></div>`;
+    const nR=M.riscos.length;
+    const tb=(k,t,n)=>`<button type="button" onclick="_pcapSetTab('${k}')" style="font-family:inherit;background:none;border:none;border-bottom:2.5px solid ${tab===k?'#1e3a8a':'transparent'};color:${tab===k?'#1e3a8a':'#64748b'};font-weight:800;font-size:.78rem;padding:8px 4px;margin-right:16px;cursor:pointer;white-space:nowrap">${t}${n?` <span style="background:${k==='risco'?'#dc2626':'#1e3a8a'};color:#fff;border-radius:999px;padding:1px 7px;font-size:.64rem">${n}</span>`:''}</button>`;
+    const nRef=refsTodos().filter(r=>r.ate>=M.hoje).length;
+    const corpo=tab==='risco'?vRisco(M):tab==='semanas'?vSemanas(M):tab==='reforcos'?vReforcos(M):vSetores(M);
+    const pe=podeEd();
     return`<div style="background:linear-gradient(135deg,#0f172a,#1e3a8a);border-radius:16px;padding:16px 18px;margin-bottom:14px;color:#fff">
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px"><div style="font-size:1.02rem;font-weight:900">🏭 Capacidade da fábrica × horas a produzir</div>
-        <span style="font-size:.72rem;color:#c7d2fe">${pess} ${_plural(pess,'pessoa','pessoas')} na produção · eficiência ${Math.round(eq.ef*100)}% · jornada do RH</span>
-        ${podeEd?`<button type="button" onclick="prodCapEditar()" style="margin-left:auto;background:#fff;color:#1e3a8a;border:none;border-radius:10px;padding:7px 12px;font-weight:800;font-size:.76rem;cursor:pointer">⚙️ Equipe por setor</button>`:''}</div>
-      ${eq.sugerido?`<div style="background:#fef3c7;color:#92400e;border-radius:10px;padding:8px 12px;font-size:.74rem;margin-bottom:10px">💡 Equipe sugerida pela função/departamento no RH — confira em <b>⚙️ Equipe por setor</b> e salve.</div>`:''}
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px"><div style="font-size:1.02rem;font-weight:900">🏭 Capacidade da fábrica</div>
+        <span style="font-size:.72rem;color:#c7d2fe">${pess} ${_plural(pess,'pessoa','pessoas')} · eficiência ${Math.round(M.ef*100)}%</span>
+        ${pe?`<div style="margin-left:auto;display:flex;gap:8px"><button type="button" onclick="prodRefNovo()" style="background:#14b8a6;color:#fff;border:none;border-radius:10px;padding:7px 12px;font-weight:800;font-size:.76rem;cursor:pointer">👷 Reforço</button><button type="button" onclick="prodCapEditar()" style="background:#fff;color:#1e3a8a;border:none;border-radius:10px;padding:7px 12px;font-weight:800;font-size:.76rem;cursor:pointer">⚙️ Equipe por setor</button></div>`:''}</div>
+      ${M.eq.sugerido?`<div style="background:#fef3c7;color:#92400e;border-radius:10px;padding:7px 12px;font-size:.74rem;margin-bottom:10px">💡 Equipe sugerida pelo RH — confira em <b>⚙️ Equipe por setor</b> e salve.</div>`:''}
       <div style="display:flex;gap:10px;flex-wrap:wrap;color:#0f172a">
-        ${kpi('Horas produtivas por dia',H(capT),pess+' '+_plural(pess,'colaborador','colaboradores')+' × jornada × '+Math.round(eq.ef*100)+'%','#16a34a')}
-        ${kpi('Carga em aberto',H(carga),'tempo informado nos setores ainda não 100%','#0891b2')}
-        ${kpi('Fila da fábrica',fila>0?(Math.round(fila*10)/10).toLocaleString('pt-BR')+' dias úteis':'—',fila>0?(fim?'termina em '+fmtD(fim)+' (pelo setor mais carregado)'+(semCap.length?' · sem contar setor sem equipe':''):''):(semCap.length?'tem setor com carga e sem ninguém':'sem carga'),'#7c3aed')}
-        ${kpi('Gargalo',gg?E(gg.x.st.label):'—',gg?(Math.round(gg.d*10)/10).toLocaleString('pt-BR')+' dias de fila · '+H(gg.x.horas)+' pra '+H(gg.cap.h)+'/dia':'nenhum setor travado','#dc2626')}
+        ${kpi('Horas por dia',H(capT),refT>0?`+${H(refT)} de reforço hoje`:pess+' '+_plural(pess,'colaborador','colaboradores')+' × jornada do RH','#16a34a')}
+        ${kpi('Carga em aberto',H(carga),`${cob}% dos itens com tempo${M.blq>0.05?'<br>'+H(M.blq)+' esperando projeto/material':''}`,'#0891b2')}
+        ${kpi('Pedidos em risco',nR?String(nR):'0',nR?`${M.sug.length} ${_plural(M.sug.length,'setor precisa','setores precisam')} de reforço`:'tudo cabe nos prazos','#dc2626',nR?'#b91c1c':'#15803d')}
+        ${kpi('Gargalo',gg?E(gg.x.st.label):'—',gg?R1(gg.fl.d)+' dias de fila':'nenhum setor travado','#7c3aed')}
       </div>
-      ${semCap.length?`<div style="margin-top:10px;background:#fee2e2;color:#991b1b;border-radius:10px;padding:8px 12px;font-size:.74rem">⛔ Carga sem ninguém no setor: ${semCap.map(r=>'<b>'+E(r.x.st.label)+'</b> ('+H(r.x.horas)+')').join(', ')} — ligue colaboradores em ⚙️ Equipe por setor${semCap.some(r=>r.x.st.key==='terceirizacao')?' (terceirização não precisa de equipe: é o tempo do fornecedor)':''}.</div>`:''}
-      <div style="background:#fff;border-radius:12px;padding:8px 14px;margin-top:12px;color:#0f172a">
-        <div style="display:flex;gap:14px;font-size:.66rem;color:#64748b;padding:4px 0 6px;flex-wrap:wrap"><b style="color:#0f172a">Dias de fila por setor</b><span>🟢 até 3 dias</span><span>🟡 até 7</span><span>🔴 mais de 7</span><span style="margin-left:auto">dias = carga ÷ horas/dia do setor</span></div>
-        ${rows.map(linha).join('')||'<div style="font-size:.76rem;color:#94a3b8;padding:8px 0">Nenhum setor com carga ou equipe.</div>'}
+      ${semCap.length?`<div style="margin-top:10px;background:#fee2e2;color:#991b1b;border-radius:10px;padding:7px 12px;font-size:.74rem;display:flex;gap:8px;align-items:center;flex-wrap:wrap">⛔ Carga sem equipe: <b>${semCap.map(r=>E(r.x.st.label)).join(' · ')}</b>${pe?`<button type="button" onclick="prodCapEditar()" style="margin-left:auto;background:#991b1b;color:#fff;border:none;border-radius:8px;padding:4px 10px;font-weight:800;font-size:.7rem;cursor:pointer">Ligar equipe</button>`:''}</div>`:''}
+      <div style="background:#fff;border-radius:12px;padding:4px 14px 10px;margin-top:12px;color:#0f172a">
+        <div style="display:flex;flex-wrap:wrap;border-bottom:1px solid #e2e8f0;margin-bottom:8px">${tb('setores','Setores')}${tb('risco','⚠️ Em risco',nR)}${tb('semanas','📅 Semanas')}${tb('reforcos','👷 Reforços',nRef)}</div>
+        ${corpo}
       </div></div>`;
   }
   const _r=renderProdHoras;
   renderProdHoras=function(){
     const r=_r.apply(this,arguments);
     try{const el=document.getElementById('prod-horas-body');if(!el||!_isSetorUser('PRODUÇÃO'))return r;
-      const d=document.createElement('div');d.innerHTML=painel();const fb=document.getElementById('prod-horas-filtro');if(fb&&fb.parentNode===el)fb.after(d);else el.insertBefore(d,el.firstChild);
-      // cartões dos setores: pessoas · h/dia · dias
-      const eq=equipe(),R=_prodHorasResumo(true);
-      el.querySelectorAll('button[onclick^="_prodHorasAbrir("]').forEach(b=>{const k=(b.getAttribute('onclick').match(/_prodHorasAbrir\('([^']+)'\)/)||[])[1];const cap=eq.porSetor[k];const x=R.find(y=>y.st.key===k);if(!cap||!x)return;
-        const dd=cap.h>0?x.horas/cap.h:null;const t=document.createElement('div');t.style.cssText='font-size:.66rem;font-weight:700;margin-top:4px;color:'+(x.horas>0?cor(dd):'#64748b');
-        t.textContent=cap.pessoas.length?cap.pessoas.length+' '+_plural(cap.pessoas.length,'pessoa','pessoas')+' · '+H(cap.h)+'/dia'+(x.horas>0&&dd!=null?' · '+(Math.round(dd*10)/10).toLocaleString('pt-BR')+' dias':''):(x.horas>0?'sem equipe':'');if(t.textContent)b.appendChild(t);});
+      const d=document.createElement('div');d.id='prod-cap-painel';d.innerHTML=painel();const fb=document.getElementById('prod-horas-filtro');if(fb&&fb.parentNode===el)fb.after(d);else el.insertBefore(d,el.firstChild);
+      // cartões dos setores: pessoas · h/dia · dias (mesma conta das barras)
+      el.querySelectorAll('button[onclick^="_prodHorasAbrir("]').forEach(b=>{const k=(b.getAttribute('onclick').match(/_prodHorasAbrir\('([^']+)'\)/)||[])[1];const L=CTX&&window._pcapUltimas?window._pcapUltimas.find(z=>z.k===k):null;if(!L||L.terc)return;
+        const dd=L.fl.d;const t=document.createElement('div');t.style.cssText='font-size:.66rem;font-weight:700;margin-top:4px;color:'+(L.x.horas>0?cor(dd):'#64748b');
+        t.textContent=L.p.length?L.p.length+' '+_plural(L.p.length,'pessoa','pessoas')+' · '+H(L.hDia)+'/dia'+(L.x.horas>0&&dd!=null?' · '+R1(dd)+' '+(dd>=0.95&&dd<1.05?'dia':'dias'):''):(L.x.horas>0?'sem equipe':'');if(t.textContent)b.appendChild(t);});
     }catch(e){console.warn('capacidade da fábrica',e);}
     return r;
+  };
+  // ── reforços: terceiro / temporário / hora extra (cfg.prodReforcos = {id:{tipo,setor,nome,de,ate,hDia,custoH,pedidoId,obs,em,por}}) ──
+  let rr=null;
+  window.prodRefNovo=function(setor,ate,h){const hoje=_hojeIso();rr={id:'',tipo:'terceiro',setor:setor||'',nome:'',de:hoje,ate:ate||hoje,hDia:h?String(h).replace('.',','):'',custoH:'',pedidoId:'',obs:''};refDesenhar();};
+  window.prodRefAbrir=function(id){const r=(cfg.prodReforcos||{})[id];if(!r)return;rr=Object.assign({},r,{id,hDia:String(r.hDia||'').replace('.',','),custoH:r.custoH?String(r.custoH).replace('.',','):''});rr.conf=false;refDesenhar();};
+  window._prodRefSet=function(k,v){if(!rr)return;rr[k]=v;if(k==='tipo'||k==='del')refDesenhar();else refResumo();};
+  const num=v=>{let t=String(v==null?'':v).replace(/[R$\s]/g,'');if(t.includes(','))t=t.replace(/\./g,'').replace(',','.');const n=parseFloat(t);return isFinite(n)?n:NaN;};
+  const numH=v=>{const n=parseFloat(String(v==null?'':v).replace(',','.'));return isFinite(n)?n:NaN;};
+  function refResumo(){const el=document.getElementById('prodref-res');if(!el||!rr)return;const h=numH(rr.hDia),n=rr.de&&rr.ate&&rr.de<=rr.ate?nDiasEntre(rr.de,rr.ate):0,c=num(rr.custoH);
+    el.innerHTML=h>0&&n>0?`<b>${n} ${_plural(n,'dia útil','dias úteis')}</b> × ${H(h)} = <b>${H(n*h)}</b> a mais em ${E(LBL(rr.setor)||'—')}${c>0?` · custo <b>${fmtR(n*h*c)}</b>`:''}`:'<span style="color:#94a3b8">Preencha o período e as horas por dia.</span>';}
+  function refDesenhar(){
+    let m=document.getElementById('mo-prodref');if(!m){m=document.createElement('div');m.id='mo-prodref';m.style.cssText='position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:10040;display:flex;align-items:center;justify-content:center;padding:16px';document.body.appendChild(m);}
+    const sets=PROD_SETORES_ITEM.filter(s=>s.key!=='terceirizacao');
+    let peds=[];try{peds=_lpPedidosElegiveis().filter(p=>p&&!(p.lpBaixas&&p.lpBaixas.producao)).sort((a,b)=>_pedNome(a).localeCompare(_pedNome(b),'pt-BR'));}catch(e){}
+    const lb='display:block;font-size:.7rem;font-weight:800;color:#334155;margin-bottom:4px';const inp='width:100%;box-sizing:border-box;padding:8px 10px;border:1.5px solid #e2e8f0;border-radius:8px;font-size:.82rem;font-family:inherit';
+    const tbt=(k,t)=>`<button type="button" onclick="_prodRefSet('tipo','${k}')" style="flex:1;font-family:inherit;padding:10px;border-radius:10px;cursor:pointer;font-weight:800;font-size:.78rem;${rr.tipo===k?'background:#1e3a8a;color:#fff;border:2px solid #1e3a8a':'background:#fff;color:#475569;border:2px solid #e2e8f0'}">${t}</button>`;
+    m.innerHTML=`<div style="background:#fff;border-radius:16px;width:min(520px,100%);max-height:92vh;overflow-y:auto;box-shadow:0 24px 60px rgba(0,0,0,.3)">
+      <div style="padding:16px 20px;border-bottom:1px solid #e2e8f0;display:flex;align-items:center;gap:10px"><div style="flex:1;font-size:1rem;font-weight:900;color:#0f172a">👷 ${rr.id?'Editar reforço':'Novo reforço na produção'}</div><button type="button" onclick="document.getElementById('mo-prodref').remove()" style="border:none;background:#f1f5f9;border-radius:8px;width:32px;height:32px;cursor:pointer">✕</button></div>
+      <div style="padding:16px 20px;display:flex;flex-direction:column;gap:12px">
+        <div style="display:flex;gap:8px">${tbt('terceiro','🧑‍🔧 Terceiro / temporário')}${tbt('extra','⏰ Hora extra da equipe')}</div>
+        <div><label style="${lb}">Setor</label><select onchange="_prodRefSet('setor',this.value)" style="${inp}"><option value="">Escolha o setor</option>${sets.map(s=>`<option value="${s.key}" ${rr.setor===s.key?'selected':''}>${E(s.label)}</option>`).join('')}</select></div>
+        <div><label style="${lb}">${rr.tipo==='extra'?'Quem vai fazer (opcional)':'Nome ou empresa'}</label><input type="text" value="${E(rr.nome)}" oninput="_prodRefSet('nome',this.value)" placeholder="${rr.tipo==='extra'?'Ex.: equipe da pintura':'Ex.: João / Serralheria Silva'}" style="${inp}"></div>
+        <div style="display:flex;gap:10px"><div style="flex:1"><label style="${lb}">De</label><input type="date" value="${rr.de}" onchange="_prodRefSet('de',this.value)" style="${inp}"></div><div style="flex:1"><label style="${lb}">Até</label><input type="date" value="${rr.ate}" onchange="_prodRefSet('ate',this.value)" style="${inp}"></div></div>
+        <div style="display:flex;gap:10px"><div style="flex:1"><label style="${lb}">Horas a mais por dia</label><input type="text" inputmode="decimal" value="${E(rr.hDia)}" oninput="_prodRefSet('hDia',this.value)" placeholder="Ex.: 8" style="${inp}"></div><div style="flex:1"><label style="${lb}">Custo por hora (opcional)</label><input type="text" inputmode="decimal" value="${E(rr.custoH)}" oninput="_prodRefSet('custoH',this.value)" placeholder="R$" style="${inp}"></div></div>
+        <div><label style="${lb}">Para um pedido específico? (opcional)</label><select onchange="_prodRefSet('pedidoId',this.value)" style="${inp}"><option value="">Não, para o setor</option>${peds.map(p=>`<option value="${E(p.id)}" ${rr.pedidoId===p.id?'selected':''}>${E(_pedNome(p))}</option>`).join('')}</select></div>
+        <div><label style="${lb}">Observação (opcional)</label><input type="text" value="${E(rr.obs||'')}" oninput="_prodRefSet('obs',this.value)" style="${inp}"></div>
+        <div id="prodref-res" style="background:#f0fdfa;border-radius:10px;padding:10px 12px;font-size:.78rem;color:#134e4a"></div>
+      </div>
+      <div style="padding:12px 20px;border-top:1px solid #e2e8f0;display:flex;gap:10px;align-items:center">
+        ${rr.id?(rr.del?`<button type="button" onclick="_prodRefExcluir()" style="background:#dc2626;color:#fff;border:none;border-radius:10px;padding:10px 14px;font-weight:800;cursor:pointer">Confirmar: excluir este reforço</button><button type="button" onclick="_prodRefSet('del',false)" style="background:none;border:none;color:#64748b;cursor:pointer;font-weight:700">Cancelar</button>`:`<button type="button" onclick="_prodRefSet('del',true)" style="background:#fff;color:#dc2626;border:1.5px solid #fecaca;border-radius:10px;padding:9px 14px;font-weight:800;cursor:pointer">🗑️ Excluir</button>`):''}
+        <button type="button" onclick="_prodRefSalvar()" style="margin-left:auto;background:#0f766e;color:#fff;border:none;border-radius:10px;padding:10px 18px;font-weight:800;cursor:pointer">Salvar reforço</button></div></div>`;
+    refResumo();
+  }
+  async function gravar(id,v){
+    cfg.prodReforcos=Object.assign({},cfg.prodReforcos||{});cfg.prodReforcos[id]=v;
+    if(window._fbUpdateCfgField)await window._fbUpdateCfgField(['prodReforcos',id],v);else if(window._fbSaveCfg)await window._fbSaveCfg(cfg);
+    try{localStorage.setItem('gcore_cfg',JSON.stringify(cfg));}catch(e){}
+  }
+  window._prodRefSalvar=async function(){
+    if(!rr)return;const h=numH(rr.hDia),c=String(rr.custoH||'').trim()?num(rr.custoH):0;
+    if(!rr.setor){toast('Escolha o setor.','terr');return;}
+    if(rr.tipo!=='extra'&&!String(rr.nome||'').trim()){toast('Informe o nome ou a empresa do terceiro.','terr');return;}
+    if(!rr.de||!rr.ate||rr.de>rr.ate){toast('Confira as datas: "De" não pode ser depois de "Até".','terr');return;}
+    if(!(h>0)||h>200){toast('Informe as horas a mais por dia (ex.: 8 ou 2,5).','terr');return;}
+    if(isNaN(c)||c<0){toast('Custo por hora inválido.','terr');return;}
+    const id=rr.id||('ref'+Date.now().toString(36)+Math.random().toString(36).slice(2,6));const ant=(cfg.prodReforcos||{})[id]||{};
+    const v={tipo:rr.tipo==='extra'?'extra':'terceiro',setor:rr.setor,nome:String(rr.nome||'').trim(),de:rr.de,ate:rr.ate,hDia:Math.round(h*10)/10,custoH:Math.round(c*100)/100,pedidoId:rr.pedidoId||'',obs:String(rr.obs||'').trim(),
+      criadoEm:ant.criadoEm||new Date().toISOString(),criadoPor:ant.criadoPor||((usuarioLogado&&usuarioLogado.nomeExibicao)||'—'),em:new Date().toISOString(),por:(usuarioLogado&&usuarioLogado.nomeExibicao)||'—'};
+    try{await gravar(id,v);}catch(e){toast('Não consegui salvar: '+(e.message||e),'terr');return;}
+    const m=document.getElementById('mo-prodref');if(m)m.remove();rr=null;toast('✅ Reforço salvo','tok');renderProdHoras();
+  };
+  window._prodRefExcluir=async function(){
+    if(!rr||!rr.id)return;const ant=(cfg.prodReforcos||{})[rr.id];if(!ant)return;
+    const v=Object.assign({},ant,{excluido:true,excluidoEm:new Date().toISOString(),excluidoPor:(usuarioLogado&&usuarioLogado.nomeExibicao)||'—'});
+    try{await gravar(rr.id,v);}catch(e){toast('Não consegui excluir: '+(e.message||e),'terr');return;}
+    const m=document.getElementById('mo-prodref');if(m)m.remove();rr=null;toast('Reforço excluído','tok');renderProdHoras();
   };
   // ── janela: equipe por setor ──
   let rasc=null;
@@ -115566,5 +115881,194 @@ function _prodHorasSetFil(k,v){const f=window._prodHorasFil;f[k]=v||'';if(k==='m
   };
 })();
 </script>
+<script>
+// ── HORAS PRODUTIVAS POR ETAPA NO CADASTRO DO PRODUTO (2026-12-15, Clabonde) ─────────────────────────────────────────
+// "Deixar todas as etapas que tem hoje em produção no produto; quem cadastra define quais etapas o produto tem e é
+// obrigatório dizer hora por etapa — não consegue cadastrar um produto sem dizer as etapas, e pra dizer as etapas tem que
+// ter horas úteis por etapa. Dos produtos que já estão cadastrados permitir colocar depois; produtos novos seguem a regra."
+// "São horas produtivas mesmo, e não por metro."
+// • Produto: p.horasSetor={setor:h} (horas produtivas POR UNIDADE, só das etapas de produção marcadas — PROD_SETORES_ITEM).
+//   Produto criado a partir de hoje (produto novo, variação, componente) ganha p.regraHoras=true e só salva com todas as
+//   horas preenchidas. Produto antigo: pode salvar sem horas e aparece "⏱ sem horas por etapa" na lista.
+// • Produto final (kit) não tem horas próprias: soma as dos componentes × quantidade de cada um.
+// • Produção: quando o item do pedido ainda não tem tempo informado pela Produção, o tempo vem do caderno:
+//   horas do produto × quantidade × (100 − % do setor) ÷ 100. Ligação item → produto: a FP do pedido (itpId/produtoId,
+//   inclusive kit que vira um item por componente, com a quantidade da FP); sem FP, o código do produto (ou o código do
+//   cliente) escrito na descrição do item da OS. Tempo informado na Produção sempre vale mais que o do caderno.
+(function(){
+  'use strict';
+  if(typeof _prodEtapaChipsHtml!=='function'||typeof PROD_SETORES_ITEM==='undefined')return;
+  // Terceirização e Impressão 3D (etapas novas da Produção, 14/12) entram também na ordem dos setores do produto/FP —
+  // antes eram marcadas no produto mas sumiam da ficha e da FP porque não estavam nesta lista.
+  try{const O=window._prodSetoresOrdemFp;if(Array.isArray(O)){const i=O.indexOf('acabamento');['terceirizacao','impressao3d'].forEach((k,j)=>{if(!O.includes(k))O.splice(i>=0?i+1+j:O.length,0,k);});}}catch(e){}
+  const E=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  const H=h=>{try{return _prodHorasTxt(h);}catch(e){return String(h)+' h';}};
+  const numH=v=>{const n=parseFloat(String(v==null?'':v).trim().replace(',','.'));return isFinite(n)?n:NaN;};
+  const ehKit=p=>{try{return window._prodEhKit?window._prodEhKit(p):!!(p&&(p.componentes||[]).length);}catch(e){return false;}};
+  const LBL=k=>((PROD_SETORES_ITEM.find(s=>s.key===k)||{}).label||k);
+  const salvarCfg=()=>{if(window._fbSaveCfg)window._fbSaveCfg(cfg);try{localStorage.setItem('gcore_cfg',JSON.stringify(cfg));}catch(e){}};
+  // horas do produto por setor (kit = soma dos componentes × qtd)
+  function horasDoProduto(p,prof){
+    if(!p||(prof||0)>4)return{};
+    if(ehKit(p)){const o={};let cs=[];try{cs=window._kitComps?window._kitComps(p):[];}catch(e){}
+      cs.forEach(c=>{const h=horasDoProduto(c.p,(prof||0)+1);Object.keys(h).forEach(k=>{o[k]=(o[k]||0)+h[k]*(c.qtd||1);});});return o;}
+    const o={},hs=p.horasSetor||{};(p.etapasProducao||[]).forEach(k=>{const h=Number(hs[k]);if(h>0)o[k]=h;});return o;
+  }
+  window._prodHorasDoProduto=horasDoProduto;
+  function faltaHoras(p){if(!p||ehKit(p))return[];const hs=p.horasSetor||{};return(p.etapasProducao||[]).filter(k=>PROD_SETORES_ITEM.some(s=>s.key===k)&&!(Number(hs[k])>0));}
+  window._prodFaltaHoras=faltaHoras;
+
+  // ── 1) chips de etapas + horas por etapa (mesmo componente em todo cadastro) ──
+  const _chips=_prodEtapaChipsHtml;
+  _prodEtapaChipsHtml=function(sel,extras,horas){
+    const h0=_chips.apply(this,arguments);
+    let dono=null;try{dono=(typeof getProdutos==='function'?getProdutos():[]).find(x=>x&&x.etapasProducao===sel)||null;}catch(e){}
+    const kit=dono&&ehKit(dono);
+    const hs=horas||(dono&&dono.horasSetor)||{};const s=new Set(sel||[]);
+    if(kit){const hk=horasDoProduto(dono);const t=Object.keys(hk);
+      return h0+`<div style="margin-top:8px;font-size:.7rem;color:#475569">⏱ Produto final: as horas vêm dos componentes${t.length?' — '+t.map(k=>E(LBL(k))+' '+H(hk[k])).join(' · '):''}.</div>`;}
+    const linhas=PROD_SETORES_ITEM.map(e=>`<label data-hrow="${e.key}" style="display:${s.has(e.key)?'flex':'none'};align-items:center;gap:6px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:5px 8px">
+        <span style="font-size:.68rem;font-weight:800;color:#1a2b5e;white-space:nowrap">${E(e.label)}</span>
+        <input data-hset="${e.key}" type="text" inputmode="decimal" value="${Number(hs[e.key])>0?String(hs[e.key]).replace('.',','):''}" placeholder="0" oninput="this.style.borderColor='#cbd5e1'" style="width:58px;padding:4px 6px;border:1.5px solid #cbd5e1;border-radius:6px;font-size:.76rem;font-family:inherit;text-align:right">
+        <span style="font-size:.68rem;color:#64748b">h</span></label>`).join('');
+    return h0+`<div data-hbox="1" style="margin-top:10px;display:${s.size&&[...s].some(k=>PROD_SETORES_ITEM.some(e=>e.key===k))?'block':'none'}">
+        <div style="font-size:.7rem;font-weight:800;color:#334155;margin-bottom:5px">⏱ Horas produtivas por unidade em cada etapa *</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px">${linhas}</div></div>`;
+  };
+  // mostrar/esconder a hora quando marca/desmarca a etapa
+  if(typeof _prodEtapaToggle==='function'){
+    const _tg=_prodEtapaToggle;
+    _prodEtapaToggle=function(b){
+      const r=_tg.apply(this,arguments);
+      try{const box=b&&b.parentElement;const k=b.getAttribute('data-etapa');const on=b.getAttribute('data-on')==='1';
+        const row=box&&box.querySelector('[data-hrow="'+k+'"]');if(row)row.style.display=on?'flex':'none';
+        const hb=box&&box.querySelector('[data-hbox]');if(hb)hb.style.display=box.querySelector('[data-etapa][data-on="1"]')?'block':'none';
+        if(on&&row){const i=row.querySelector('input');if(i&&!i.value)setTimeout(()=>{try{i.focus();}catch(e){}},0);}}catch(e){}
+      return r;};
+  }
+  // lê e confere: obrigatoria → toda etapa marcada precisa de hora > 0
+  function lerHoras(boxId,obrigatoria){
+    const box=document.getElementById(boxId);if(!box)return{ok:true,horas:null};
+    const ks=[...box.querySelectorAll('[data-etapa][data-on="1"]')].map(b=>b.getAttribute('data-etapa'));
+    const horas={},faltam=[],invalidas=[];
+    ks.forEach(k=>{const inp=box.querySelector('[data-hset="'+k+'"]');if(!inp)return;const t=String(inp.value||'').trim();const h=numH(t);
+      if(!t){if(obrigatoria){faltam.push(k);inp.style.borderColor='#dc2626';}return;}
+      if(!(h>0)||h>500){invalidas.push(k);inp.style.borderColor='#dc2626';return;}
+      horas[k]=Math.round(h*100)/100;});
+    if(invalidas.length){toast('Hora inválida em '+invalidas.map(LBL).join(', ')+' — use número (ex.: 2 ou 1,5).','terr');return{ok:false};}
+    if(faltam.length){toast('Informe as horas produtivas de: '+faltam.map(LBL).join(', ')+'.','terr');try{box.scrollIntoView({behavior:'smooth',block:'center'});}catch(e){}return{ok:false};}
+    return{ok:true,horas,temBox:!!box.querySelector('[data-hset]')};
+  }
+  window._prodHorasLidas=lerHoras;
+  const txtHoras=h=>{const ks=Object.keys(h||{});return ks.length?ks.map(k=>LBL(k)+' '+String(h[k]).replace('.',',')+' h').join(', '):'—';};
+
+  // ── 2) produto novo / variação / componente: obrigatório ──
+  function exigirNovo(fnNome,boxId){
+    const o=window[fnNome];if(typeof o!=='function')return;
+    const w=async function(){
+      const box=document.getElementById(boxId);
+      if(box&&box.querySelector('[data-hset]')){
+        const temEtapa=!!box.querySelector('[data-etapa][data-on="1"]');
+        if(!temEtapa&&!box.querySelector('[data-fpx][data-on="1"]')){toast('Marque as etapas de produção do produto e as horas de cada uma.','terr');return;}
+        const L=lerHoras(boxId,true);if(!L.ok)return;
+        const n0=getProdutos().length;const r=await o.apply(this,arguments);
+        try{const P=getProdutos();if(P.length>n0){const n=P[P.length-1];n.horasSetor=Object.assign({},L.horas);n.regraHoras=true;salvarCfg();try{if(typeof _pfRenderEtapas==='function'&&getProdutos()[_pfIdx]===n)_pfRenderEtapas(n);}catch(e){}}}catch(e){console.warn('horas do produto novo',e);}
+        return r;
+      }
+      return o.apply(this,arguments);
+    };
+    window[fnNome]=w;
+  }
+  exigirNovo('_prodNovoProjetos','prodnovo-etapas');
+  exigirNovo('_pfNovaVarCriar','pfnv-etapas');
+  exigirNovo('_compCriarPeca','cpn-setores');
+
+  // ── 3) editar setores do produto (ficha) e "Definir setores" da FP: antigos podem ficar sem; novos não ──
+  if(typeof _pfSalvarEtapas==='function'){
+    const _se=_pfSalvarEtapas;
+    _pfSalvarEtapas=function(){
+      const p=getProdutos()[_pfIdx];
+      if(p&&!ehKit(p)){const L=lerHoras('pf-etapas-box',!!p.regraHoras);if(!L.ok)return;
+        if(L.horas){const ant=txtHoras(p.horasSetor);p.horasSetor=L.horas;const dep=txtHoras(L.horas);if(ant!==dep){try{_prodHist(p.id,'Alterou as horas por etapa',ant+' → '+dep);}catch(e){}}}}
+      return _se.apply(this,arguments);
+    };
+  }
+  if(typeof window._fpPkSalvarSet==='function'){
+    const _ps=window._fpPkSalvarSet;
+    window._fpPkSalvarSet=function(id){
+      const p=getProdutos().find(x=>x&&String(x.id)===String(id));
+      if(p&&!ehKit(p)){const L=lerHoras('fpk-set-'+id,!!p.regraHoras);if(!L.ok)return;if(L.horas){const ant=txtHoras(p.horasSetor);p.horasSetor=L.horas;if(ant!==txtHoras(L.horas)){try{_prodHist(p.id,'Alterou as horas por etapa',ant+' → '+txtHoras(L.horas));}catch(e){}}}}
+      return _ps.apply(this,arguments);
+    };
+  }
+  // ficha (sem editar): mostra as horas embaixo das etapas
+  if(typeof _pfRenderEtapas==='function'){
+    const _re=_pfRenderEtapas;
+    _pfRenderEtapas=function(p){
+      const r=_re.apply(this,arguments);
+      try{if(typeof _pfEditEtapas!=='undefined'&&_pfEditEtapas)return r;const el=document.getElementById('pf-etapas');if(!el||!p)return r;
+        const hk=horasDoProduto(p),ks=Object.keys(hk),falta=faltaHoras(p);if(!(p.etapasProducao||[]).length)return r;
+        const tot=ks.reduce((s,k)=>s+hk[k],0);
+        const d=document.createElement('div');d.style.cssText='margin-top:8px';
+        d.innerHTML=(ks.length?`<div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center"><span style="font-size:.68rem;font-weight:800;color:#64748b">⏱</span>${ks.map(k=>`<span style="font-size:.68rem;font-weight:700;background:#ecfeff;color:#0e7490;border-radius:999px;padding:2px 9px;white-space:nowrap">${E(LBL(k))} · ${H(hk[k])}</span>`).join('')}<span style="font-size:.68rem;font-weight:800;color:#0f172a;margin-left:4px;white-space:nowrap">Total ${H(tot)} por unidade${ehKit(p)?' (soma dos componentes)':''}</span></div>`:'')
+          +(falta.length?`<div style="font-size:.7rem;font-weight:700;color:#b45309;margin-top:4px">⏱ Falta informar as horas de ${falta.map(k=>E(LBL(k))).join(', ')} — clique em ✏️ Editar setores.</div>`:'');
+        const btn=el.querySelector('button[onclick*="_pfEditEtapas=true"]');const alvo=btn?btn.parentElement:null;if(alvo&&alvo.parentElement===el)el.insertBefore(d,alvo);else el.appendChild(d);
+      }catch(e){console.warn('horas na ficha',e);}
+      return r;
+    };
+  }
+  // lista de produtos: aviso discreto quando falta hora
+  if(typeof _prodEtapasMini==='function'){
+    const _mi=_prodEtapasMini;
+    _prodEtapasMini=function(p){const r=_mi.apply(this,arguments);if(r)return r;try{if(faltaHoras(p).length)return`<div style="font-size:.64rem;font-weight:700;color:#b45309;margin-top:1px">⏱ sem horas por etapa</div>`;}catch(e){}return r;};
+  }
+
+  // ── 4) Produção: tempo do caderno quando a Produção ainda não informou ──
+  let idx=null,idxEm=0;
+  const qtdN=v=>{const n=parseFloat(String(v==null?'':v).replace(/\s/g,'').replace(/\.(?=\d{3}(\D|$))/g,'').replace(',','.'));return n>0?n:1;};
+  const norm=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().replace(/[^A-Z0-9.]+/g,' ').trim();
+  function indice(){
+    const agora=Date.now();if(idx&&agora-idxEm<2000)return idx;
+    const m=new Map(),prods=(typeof getProdutos==='function'?getProdutos():[]).filter(x=>x&&!x.inativo&&!x.revisao),porId=new Map(prods.map(x=>[String(x.id),x]));
+    (typeof pedidos!=='undefined'?pedidos:[]).forEach(p=>{
+      const fp=p&&p.fp;const ligados={};
+      if(fp&&Array.isArray(fp.itens))fp.itens.forEach(fi=>{if(!fi||!fi.itpId||!fi.produtoId)return;const pr=porId.get(String(fi.produtoId));if(!pr)return;(ligados[fi.itpId]=ligados[fi.itpId]||[]).push({prod:pr,qtd:qtdN(fi.qtd)});});
+      (p&&p.itensProducao||[]).forEach(it=>{if(!it||!it.id)return;
+        if(ligados[it.id]){m.set(it.id,ligados[it.id]);return;}
+        if(it.produtoId&&porId.get(String(it.produtoId))){m.set(it.id,[{prod:porId.get(String(it.produtoId)),qtd:qtdN(it.qtd)}]);return;}
+        const t=' '+norm(it.nome)+' ';let best=null;
+        prods.forEach(x=>{if(x.codigo&&norm(x.codigo).length>=3&&t.includes(' '+norm(x.codigo)+' '))best=best||x;else if(x.codigoCliente&&norm(x.codigoCliente).length>=3&&t.includes(' '+norm(x.codigoCliente)+' '))best=best||x;});
+        if(best)m.set(it.id,[{prod:best,qtd:qtdN(it.qtd)}]);});
+    });
+    idx=m;idxEm=agora;return m;
+  }
+  function horasCaderno(it,key){
+    if(!it||!it.id)return null;const l=indice().get(it.id);if(!l)return null;
+    let h=0,tem=false;l.forEach(o=>{const hp=horasDoProduto(o.prod)[key];if(hp>0){h+=hp*o.qtd;tem=true;}});
+    return tem?{h,prods:l}:null;
+  }
+  window._prodHorasCaderno=horasCaderno;
+  if(typeof _prodHorasRest==='function'){
+    const _hr=_prodHorasRest;
+    _prodHorasRest=function(it,key){
+      const r=_hr.apply(this,arguments);if(r!=null)return r;
+      try{if(!it||_prodItemSetorNA(it,key))return null;const c=horasCaderno(it,key);if(!c)return null;const v=_prodItemSetorValor(it,key);if(v>=100)return 0;
+        return Math.round(c.h*(100-v)/100*10)/10;}catch(e){return null;}
+    };
+  }
+  window._prodHorasFonte=function(it,key){try{if(it&&it.horasFalta&&it.horasFalta[key])return'informado';return horasCaderno(it,key)?'caderno':'';}catch(e){return'';}};
+  if(typeof _prodHorasCampoHtml==='function'){
+    const _ch=_prodHorasCampoHtml;
+    _prodHorasCampoHtml=function(pedidoId,it,key){
+      const h=_ch.apply(this,arguments);
+      try{if(it&&it.horasFalta&&it.horasFalta[key])return h;const c=horasCaderno(it,key);if(!c)return h;
+        const nome=c.prods.length===1?c.prods[0].prod.nome:c.prods.length+' componentes';
+        const info=`<span style="font-size:.68rem;color:#0e7490">Vem do caderno (${E(String(nome||'').slice(0,60))}): ${H(c.h)} no total · corrija se este pedido for diferente</span>`;
+        const i=h.lastIndexOf('</div>');return i>0?h.slice(0,i)+info+h.slice(i):h;}catch(e){return h;}
+    };
+  }
+})();
+</script>
+
 </body>
 </html>
