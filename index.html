@@ -40909,7 +40909,32 @@ function _prodNormLetraCaixa(p){
   try{
     if(!p||!Array.isArray(p.itensProducao)||!p.itensProducao.length)return;
     const em=p.emissaoEm?(_normPrazoIso(p.emissaoEm)||''):'';
-    if(em&&em>=PROD_LETRA_CAIXA_DESDE)return;
+    // FIX 2026-12-15 (Clabonde: "por que nas etapas de produção sempre vem bloqueado plasma e letra caixa?"):
+    // o rascunho do Conselho de Pedidos ainda não tem emissaoEm (só é carimbada no clique de Emitir), mas já tem
+    // itensProducao — então esta regra de "pedido antigo" caía nele e gravava PLASMA/LETRA CAIXA como N/A. Na emissão
+    // o N/A já existia e nunca mais saía: todo pedido novo nascia com os dois bloqueados. Não era o usuário.
+    // Agora: rascunho e pedido emitido a partir de 02/10 NUNCA recebem esse N/A automático, e o N/A que ficou gravado
+    // por engano é desfeito (só em memória — vai para o banco na próxima vez que o pedido for salvo). N/A marcado por
+    // alguém da Produção fica: toda marcação manual deixa no histórico "PLASMA → N/A (não se aplica)".
+    // Não mexe em pedido com produção já baixada nem em item que já está 100% (não reabre nada pronto).
+    if(p.conselhoStatus==='rascunho'||(em&&em>=PROD_LETRA_CAIXA_DESDE)){
+      if(p.lpBaixas&&p.lpBaixas.producao)return;
+      const hist=Array.isArray(p.historicoProducao)?p.historicoProducao:[];
+      p.itensProducao.forEach(it=>{
+        if(!it||!it.setoresNA)return;
+        if(_prodItemPercentualCalc(it)>=100)return;
+        let mudou=false;
+        [['letraCaixa','LETRA CAIXA'],['plasma','PLASMA']].forEach(([k,lbl])=>{
+          if(it.setoresNA[k]!==true)return;
+          const nm=String(it.nome||'—').slice(0,120);
+          const manual=hist.some(h=>h&&h.item===nm&&String(h.setor||'').indexOf(lbl+' → N/A')===0);
+          if(manual)return;
+          delete it.setoresNA[k];mudou=true;
+        });
+        if(mudou)it.percentual=_prodItemPercentualCalc(it);
+      });
+      return;
+    }
     // PLASMA (2026-10-01, a pedido do usuário: "acrescente plasma também nas etapas de produção")
     // segue exatamente a mesma regra da LETRA CAIXA.
     p.itensProducao.forEach(it=>{
