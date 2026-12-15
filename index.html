@@ -41,7 +41,7 @@
      arquivo de propósito — ver _checarNovaVersaoSistema() mais abaixo, que lê só os
      primeiros KB do HTML publicado (sem baixar o arquivo de 2MB+ inteiro) pra comparar com
      este valor e avisar quem estiver com o navegador aberto que tem versão nova. -->
-<script>const APP_BUILD_VERSION='2026-12-14.9';</script>
+<script>const APP_BUILD_VERSION='2026-12-14.27';</script>
 <script>
 // ══ Memória do navegador cheia ("exceeded the quota") nunca mais derruba uma ação (2026-12-10, Clabonde: "não deu certo
 // de abrir o chamado... deu um erro de quota exceeded") ══
@@ -13900,7 +13900,8 @@ function getTabs(){
   // dinheiro, mas ainda passa por OC/NF normalmente) — Garantia/Retrabalho, Amostra,
   // Interno e Brinde não têm nada a receber, então a aba de Pagamento nem aparece (2026-07-22).
   if(!ed.tipo||ed.tipo==='Venda'||ed.tipo==='Permuta')t.push({id:'pagamento',l:'Pagamento'});
-  t.push({id:'projetos',l:'Projetos'});
+  // (2026-12-14, Clabonde) pedido SEM produção na fábrica não tem a aba Projetos na emissão
+  if(ed.temProducao!=='Não')t.push({id:'projetos',l:'Projetos'});
   if(ed.remocao==='Sim')t.push({id:'remocoes',l:'Remoções'});
   if(ed.i_tipo==='Por nossa conta')t.push({id:'instalacao',l:'Instalação'});
   if(ed.medicao==='Sim')t.push({id:'medicao',l:'Medição'});
@@ -13992,7 +13993,7 @@ async function openEmissao(eid2){
       // inst['Tipo de Instalação']/inst['Medição Técnica']/fr['Modalidade do Frete']) — sempre
       // caíam no valor-padrão, resetando pra "Não tem instalação"/"Não"/"Por nossa conta"
       // mesmo quando o pedido tinha instalação/medição/frete configurados diferente.
-      i_tipo:inst['Tipo de Instalação']||'Não tem instalação',vinst:toFmtEd(inst['Valor da Instalação']),vmob:toFmtEd(inst['Valor da Mobilização']),vrem:toFmtEd(inst['Valor da Remoção']),remocao:inst['Valor da Remoção']?'Sim':'',
+      i_tipo:inst['Tipo de Instalação']||'Não tem instalação',vinst:toFmtEd(inst['Valor da Instalação']),vmob:toFmtEd(inst['Valor da Mobilização']),temMob:p.temMobilizacao||(moneyToNum(inst['Valor da Mobilização']||'0')>0?'Sim':(_pedJaEmitido(p)?'Não':'')),vrem:toFmtEd(inst['Valor da Remoção']),remocao:inst['Valor da Remoção']?'Sim':'',
       f_tipo:fr['Modalidade do Frete']||'Por nossa conta',fmod:v['Modalidade Logística']||'',vfrete:toFmtEd(fr['Valor do Frete']),frete_chumb:fr['Frete do Chumbador']||'',frete_so_chumb:fr['Só Frete do Chumbador']==='Sim',vfrete_chumb:fr['Valor do Frete do Chumbador']?toFmtEd(fr['Valor do Frete do Chumbador']):'',
       // Modalidade das Elevações (2026-08-24) — pedidos salvos ANTES desta mudança não têm
       // v['Modalidade das Elevações'], só o Sim/Não antigo; como o valor sempre foi obrigatório
@@ -14064,7 +14065,7 @@ async function openEmissao(eid2){
   } else {
     ed={tipo:_qualidadeTipoDefault(),resp:usuarioLogado?.nomeExibicao||'',cli:'',emails:[],email_comprador:'',email_engenheiro:'',email_financeiro:'',job:'',prazo:'',os:'',obs:'',obsAba:{},
       fantasia:'',conselhoData:'',conselhoEscopo:'',conselhoEscopoObs:'',conselhoAssin:'',conselhoWpp:'',conselhoGrupoWpp:'',conselhoClienteProv:'',
-      vtotal:'',i_tipo:'',vinst:'',vmob:'',vrem:'',remocao:'',f_tipo:'',fmod:'',vfrete:'',frete_chumb:'',vfrete_chumb:'',vmed:'',vart:'',vlaudo:'',
+      vtotal:'',i_tipo:'',vinst:'',vmob:'',temMob:'',vrem:'',remocao:'',f_tipo:'',fmod:'',vfrete:'',frete_chumb:'',vfrete_chumb:'',vmed:'',vart:'',vlaudo:'',
       elevacoes:'',elev_tipo:'',elevs:[],velev:'',elevBloqVia:'',remocoes:[],medicao:'',
       tem_oc:'',oc_quando:'',arq_oc:'',tem_ent:'Não tem entrada',vent:'',dent:'',fent:'',
       nparc:'Sem parcelamento',fparc:'',pdatas:[],pvals:[],nf:'',obsfin:'',art:'',cnpj_art:'',cnpj_art_url:'',arq_prod:'',layout_inst:'',fotos_orig:'',pasta_arquivos:'',laudo:'',
@@ -14245,13 +14246,15 @@ function _validarAbaRaw(id){
     if(!ed.tipoPedido)erros.push('Categoria de Pedido não selecionada');
     else if(ed.tipoPedido==='OUTRO'&&!String(ed.tipoPedidoOutro||'').trim())erros.push('Categoria OUTRO: descreva o que é');
   }
+  if(id==='valores'&&ed.temProducao==='Não'&&ed.art==='Sim'&&!ed.cnpj_art)erros.push('Anexe o Cartão CNPJ da Obra');
   if(id==='valores'&&!_tipoDispensaValores(ed.tipo)){
     if(!ed.vtotal)erros.push('Valor total do pedido não informado');
     else if(calcLiq()<-0.004)erros.push('O valor líquido não pode ficar negativo: os operacionais (instalação, mobilização, frete, elevações, medição, ART, laudo, remoção) somam mais que o valor total do pedido');
     if(_emPerguntaProducao()&&!ed.temProducao)erros.push('Informe se este pedido tem produção na fábrica');
     if(!ed.i_tipo)erros.push('Instalação não selecionada');
     if(ed.i_tipo==='Por nossa conta'&&!ed.vinst)erros.push('Valor da instalação não informado');
-    if(ed.i_tipo==='Por nossa conta'&&!ed.vmob)erros.push('Valor da mobilização não informado');
+    if(!ed.temMob)erros.push('Informe se o pedido tem mobilização');
+    else if(ed.temMob==='Sim'&&!String(ed.vmob||'').trim())erros.push('Valor da mobilização não informado');
     if(ed.i_tipo==='Por nossa conta'&&!ed.remocao)erros.push('Informe se tem remoção de materiais no local');
     if(ed.i_tipo==='Por nossa conta'&&ed.remocao==='Sim'&&!(moneyToNum(ed.vrem||'0')>0))erros.push('Valor da remoção de materiais não informado');
     if(!ed.f_tipo)erros.push('Frete não selecionado');
@@ -14654,7 +14657,9 @@ function readInput(id,fallback){
 // vendedor marcou "Por conta do cliente", o campo sumiu mas o valor seguiu no cálculo e o
 // pedido saiu com líquido negativo. Mesma regra de _emOpValendo() usada na gravação.
 function _emOpValendo(k){
-  if(k==='inst'||k==='mob')return!ed.i_tipo||ed.i_tipo==='Por nossa conta';
+  // (2026-12-14, Clabonde) mobilização independe da instalação — pergunta própria "Tem mobilização?" (ed.temMob)
+  if(k==='mob')return ed.temMob?ed.temMob==='Sim':(!ed.i_tipo||ed.i_tipo==='Por nossa conta');
+  if(k==='inst')return!ed.i_tipo||ed.i_tipo==='Por nossa conta';
   if(k==='rem')return ed.remocao==='Sim'&&(!ed.i_tipo||ed.i_tipo==='Por nossa conta');
   if(k==='frete')return!ed.f_tipo||ed.f_tipo==='Por nossa conta';
   if(k==='elev')return ed.elev_tipo?ed.elev_tipo==='Por nossa conta':ed.elevacoes==='Sim';
@@ -14788,7 +14793,7 @@ function rRC(cls,val,label){const s=ed[{rc_inst:'i_tipo',rc_frt:'f_tipo',rc_ent:
 // (2026-10-29, pedido do Guilherme) Operacional "por conta do cliente" / "não tem" / "Não" = valor zero
 // na hora, mesmo que tenha vindo um valor do orçamento ganho. Limpa o ed E o campo na tela (saveSt()
 // relê os campos logo depois, então só limpar o ed não bastaria).
-const _EM_ZERAR={rc_inst:[['vinst','em-vi'],['vmob','em-vm'],['vrem','em-vr']],rc_frt:[['vfrete','em-vf'],['vfrete_chumb','em-vfch']],rc_elv:[['velev','em-velv']],
+const _EM_ZERAR={tg_mob:[['vmob','em-vm']],rc_inst:[['vinst','em-vi'],['vrem','em-vr']],rc_frt:[['vfrete','em-vf'],['vfrete_chumb','em-vfch']],rc_elv:[['velev','em-velv']],
   tg_med:[['vmed','em-vmed']],tg_art:[['vart','em-vart']],tg_laudo:[['vlaudo','em-vlaudo']],tg_rem:[['vrem','em-vr']],tg_frchumb:[['vfrete_chumb','em-vfch']],tg_pintub:[['vpintub','em-vpintub']]};
 function _emZerarOp(cls,val){
   const z=_EM_ZERAR[cls];if(!z)return;
@@ -14824,11 +14829,11 @@ function selRC(el,cls){
 function rTG(cls,val,label,cur,yes){const on=cur===val;
   return`<button class="tgb${yes?' yes':' no'}${on?' on':''} ${cls}" data-val="${val}" onclick="togBtn(this,'${cls}')">${label}</button>`}
 function togBtn(el,cls){
-  const map={tg_temprod:'temProducao',tg_frchumb:'frete_chumb',tg_oc:'tem_oc',tg_ocq:'oc_quando',tg_art:'art',tg_elv:'elevacoes',tg_med:'medicao',tg_itg:'iinteg',tg_seg:'iseg',tg_rem:'remocao',tg_chumb:'chumbador',tg_bloqenergia:'ibloqenergia',tg_bloqvia:'elevBloqVia',tg_laudo:'laudo',tg_pintub:'pintubo',tg_cons_escopo:'conselhoEscopo',tg_cons_assin:'conselhoAssin',tg_cons_wpp:'conselhoGrupoWpp'};
+  const map={tg_mob:'temMob',tg_temprod:'temProducao',tg_frchumb:'frete_chumb',tg_oc:'tem_oc',tg_ocq:'oc_quando',tg_art:'art',tg_elv:'elevacoes',tg_med:'medicao',tg_itg:'iinteg',tg_seg:'iseg',tg_rem:'remocao',tg_chumb:'chumbador',tg_bloqenergia:'ibloqenergia',tg_bloqvia:'elevBloqVia',tg_laudo:'laudo',tg_pintub:'pintubo',tg_cons_escopo:'conselhoEscopo',tg_cons_assin:'conselhoAssin',tg_cons_wpp:'conselhoGrupoWpp'};
   el.closest('.tg-grp').querySelectorAll('button').forEach(b=>b.classList.remove('on'));
   el.classList.add('on');if(map[cls])ed[map[cls]]=el.dataset.val;
   _emZerarOp(cls,el.dataset.val);
-  if(cls==='tg_elv'||cls==='tg_med'){saveSt();renderEM();}else updCond();
+  if(cls==='tg_elv'||cls==='tg_med'||cls==='tg_temprod'){saveSt();renderEM();}else updCond();
   // Botão Sim/Não clicado não dispara input/change nativo — agenda o autosave do rascunho
   // na mão (ver _emAgendarRascunho(), 2026-08-18).
   if(typeof _emAgendarRascunho==='function')_emAgendarRascunho();
@@ -14837,6 +14842,7 @@ function updCond(){
   const si=ed.i_tipo==='Por nossa conta';
   ['vi-row','vm-row'].forEach(id=>{const e=document.getElementById(id);if(e)e.style.display=si?'':'none'});
   const remR=document.getElementById('vr-row');if(remR)remR.style.display=ed.remocao==='Sim'?'':'none';
+  const vmobR=document.getElementById('vmob-row');if(vmobR)vmobR.style.display=ed.temMob==='Sim'?'':'none';
   const fsi=ed.f_tipo==='Por nossa conta';
   const fm=document.getElementById('fm-row');if(fm)fm.style.display=fsi?'':'none';
   const ocUpload=document.getElementById('oc-upload');if(ocUpload)ocUpload.style.display=ed.tem_oc==='Sim'?'':'none';
@@ -15014,10 +15020,7 @@ function _renderStepBase(id){
           <div class="rc-row">${rRC('rc_inst','Por nossa conta','&#128101; Por nossa conta')}${rRC('rc_inst','Por conta do cliente','&#128100; Por conta do cliente')}${rRC('rc_inst','Não tem instalação','&#128683; Não tem instalação')}</div>
         </div>
         <div id="vi-row" style="display:${si?'':'none'}">
-          <div class="g2">
-            <div class="fg"><label>Serviço de Instalação <span class="r">*</span></label><input class="fc" id="em-vi" value="${ed.vinst||''}" placeholder="R$ 0,00" oninput="fmtMoney(this);updLiq();_checarValorPdf(this,'vinst','DE INSTALAÇÃO')"></div>
-            <div class="fg"><label>Valor da Mobilização <span class="r">*</span></label><input class="fc" id="em-vm" value="${ed.vmob||''}" placeholder="R$ 0,00" oninput="fmtMoney(this);updLiq();_checarValorPdf(this,'vmob','DE MOBILIZAÇÃO')"></div>
-          </div>
+          <div class="fg"><label>Serviço de Instalação <span class="r">*</span></label><input class="fc" id="em-vi" value="${ed.vinst||''}" placeholder="R$ 0,00" oninput="fmtMoney(this);updLiq();_checarValorPdf(this,'vinst','DE INSTALAÇÃO')"></div>
         </div>
         <div id="vm-row" style="display:${si?'':'none'}">
           <div class="fg"><label>Tem Remoção de Materiais no local? <span class="r">*</span></label>
@@ -15026,6 +15029,13 @@ function _renderStepBase(id){
           <div id="vr-row" style="display:${ed.remocao==='Sim'?'':'none'}">
             <div class="fg"><label>Valor da Remoção de Materiais <span class="r">*</span></label><input class="fc" id="em-vr" value="${ed.vrem||''}" placeholder="R$ 0,00" oninput="fmtMoney(this);updLiq();_checarValorPdf(this,'vrem','DE REMOÇÃO DE MATERIAIS')"></div>
           </div>
+        </div>
+        <div class="fg"><label>Tem mobilização? <span class="r">*</span></label>
+          <div class="tg-grp">${rTG('tg_mob','Sim','Sim',ed.temMob,true)}${rTG('tg_mob','Não','Não',ed.temMob,false)}</div>
+          <div style="font-size:.7rem;color:var(--ink4);margin-top:4px">Independe da instalação: o pedido pode ter mobilização sem instalação, ou instalação sem mobilização.</div>
+        </div>
+        <div id="vmob-row" style="display:${ed.temMob==='Sim'?'':'none'}">
+          <div class="fg"><label>Valor da Mobilização <span class="r">*</span></label><input class="fc" id="em-vm" value="${ed.vmob||''}" placeholder="R$ 0,00" oninput="fmtMoney(this);updLiq();_checarValorPdf(this,'vmob','DE MOBILIZAÇÃO')"></div>
         </div>
         <div class="fg"><label>Frete <span class="r">*</span></label>
           <div class="rc-row">${rRC('rc_frt','Por nossa conta','&#128666; Por nossa conta')}${rRC('rc_frt','Por conta do cliente','&#128100; Por conta do cliente')}${rRC('rc_frt','Não tem frete','&#128683; Não tem frete')}</div>
@@ -15067,6 +15077,17 @@ function _renderStepBase(id){
         <div class="fg"><label>TEM ART? <span class="r">*</span></label>
           <div class="tg-grp">${rTG('tg_art','Sim','Sim',ed.art,true)}${rTG('tg_art','Não','Não',ed.art,false)}</div>
         </div>
+        ${ed.temProducao==='Não'?`<div class="fg" id="fg-cnpj-art" style="display:${ed.art==='Sim'?'block':'none'}">
+          <label>Cartão CNPJ da Obra (para a ART) <span class="r">*</span></label>
+          <div style="margin-bottom:8px"><a href="https://solucoes.receita.fazenda.gov.br/Servicos/cnpjreva/" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--brand);font-size:.72rem;font-weight:700">Emitir o Cartão CNPJ na Receita Federal</a></div>
+          <div class="upload-zone${ed.cnpj_art?' has-file':''}" id="uz-cnpj-art" onclick="document.getElementById('em-cnpj-art-file').click()">
+            <span class="uz-icon">${ed.cnpj_art?'✅':'📄'}</span>
+            <div class="uz-title">${ed.cnpj_art?'Cartão CNPJ anexado':'Clique para anexar o Cartão CNPJ da Obra'}</div>
+            <div class="uz-sub">PDF ou JPG · Máx. 10MB · sem produção na fábrica, o pedido não tem a aba Projetos</div>
+            ${ed.cnpj_art?`<div class="uz-file">✓ Arquivo enviado &nbsp;<a href="${ed.cnpj_art_url||''}" target="_blank" style="color:var(--brand);font-size:.7rem">[abrir]</a></div>`:''}
+            <input type="file" accept=".pdf,.jpg,.jpeg,.png" id="em-cnpj-art-file" style="display:none" onchange="uploadCnpjArt(this)">
+          </div>
+        </div>`:''}
         <div id="vart-row" style="display:${ed.art==='Sim'?'':'none'}">
           <div class="fg"><label>Valor da ART <span class="r">*</span></label><input class="fc" id="em-vart" value="${ed.vart||''}" placeholder="R$ 0,00" oninput="fmtMoney(this);updLiq();_checarValorPdf(this,'vart','DA ART')"></div>
         </div>
@@ -16710,8 +16731,8 @@ function _custosPdfPendentes(edState){
   if(pv.vart&&mn(pv.vart)>0&&(edState.art!=='Sim'||mn(edState.vart)<=0)){
     erros.push(`O PDF da OS indica ART com valor (R$ ${_fmtValorPdf(mn(pv.vart))}) nos Custos Operacionais, mas "TEM ART?" está sem esse valor na Emissão — marque "Sim" e confira/preencha o valor.`);
   }
-  if(pv.vmob&&mn(pv.vmob)>0&&(edState.i_tipo!=='Por nossa conta'||mn(edState.vmob)<=0)){
-    erros.push(`O PDF da OS indica Mobilização com valor (R$ ${_fmtValorPdf(mn(pv.vmob))}) nos Custos Operacionais, mas a Emissão está sem esse valor — marque Instalação "Por nossa conta" e confira/preencha o valor da Mobilização.`);
+  if(pv.vmob&&mn(pv.vmob)>0&&(edState.temMob==='Não'||mn(edState.vmob)<=0)){
+    erros.push(`O PDF da OS indica Mobilização com valor (R$ ${_fmtValorPdf(mn(pv.vmob))}) nos Custos Operacionais, mas a Emissão está sem esse valor — marque "Tem mobilização?" Sim e confira/preencha o valor da Mobilização.`);
   }
   if(pv.vinst&&mn(pv.vinst)>0&&(edState.i_tipo!=='Por nossa conta'||mn(edState.vinst)<=0)){
     erros.push(`O PDF da OS indica Serviço de Instalação com valor (R$ ${_fmtValorPdf(mn(pv.vinst))}) nos Custos Operacionais, mas a Emissão está sem esse valor — marque Instalação "Por nossa conta" e confira/preencha o valor da Instalação.`);
@@ -16810,7 +16831,8 @@ function _aplicarValoresPdfNaEd(vals){
   ed._pdfVals=Object.assign({},ed._pdfVals,vals);
   const camposDinheiro=['vtotal','vart','vinst','vmob','velev','vfrete','vpintub','vrem'];
   camposDinheiro.forEach(c=>{if(vals[c]&&!ed[c])ed[c]=vals[c];});
-  if((vals.vinst||vals.vmob)&&!ed.i_tipo)ed.i_tipo='Por nossa conta';
+  if(vals.vinst&&!ed.i_tipo)ed.i_tipo='Por nossa conta';
+  if(vals.vmob&&!ed.temMob)ed.temMob='Sim';
   if(vals.velev&&!ed.elevacoes){ed.elevacoes='Sim';ed.elev_tipo='Por nossa conta';}
   if(vals.vart&&!ed.art)ed.art='Sim';
   if(vals.vrem&&!ed.remocao)ed.remocao='Sim';
@@ -17230,6 +17252,7 @@ function _buildPedidoBaseDoEd(){
     // rascunho ainda incompleto ou pedido já emitido (fica registrado pra sempre, mesmo depois
     // de emitido, como prova de que o Conselho foi feito). criadoPor/criadoEm só são setados
     // na 1ª vez (preserva o do registro existente se já tinha).
+    temMobilizacao:ed.temMob||'',
     conselhoData:ed.conselhoData||'',conselhoEscopo:ed.conselhoEscopo||'',conselhoEscopoObs:ed.conselhoEscopoObs||'',
     conselhoAssinatura:ed.conselhoAssin||'',conselhoLinkWpp:ed.conselhoWpp||'',conselhoGrupoWpp:ed.conselhoGrupoWpp||'',
     // Nome do Cliente provisório (2026-08-08) — só usado pra exibição na lista de Conselho
@@ -17630,7 +17653,8 @@ async function submit(){
   if(_emPerguntaProducao()&&!ed.temProducao)erros.push({msg:'Informe se este pedido tem produção na fábrica',aba:idxVal,label:'Valores'});
   if(!ed.i_tipo)erros.push({msg:'Instalação não selecionada',aba:idxVal,label:'Valores'});
   if(ed.i_tipo==='Por nossa conta'&&!ed.vinst)erros.push({msg:'Valor da instalação não informado',aba:idxVal,label:'Valores'});
-  if(ed.i_tipo==='Por nossa conta'&&!ed.vmob)erros.push({msg:'Valor da mobilização não informado',aba:idxVal,label:'Valores'});
+  if(!ed.temMob)erros.push({msg:'Informe se o pedido tem mobilização',aba:idxVal,label:'Valores'});
+  else if(ed.temMob==='Sim'&&!String(ed.vmob||'').trim())erros.push({msg:'Valor da mobilização não informado',aba:idxVal,label:'Valores'});
   if(ed.i_tipo==='Por nossa conta'&&!ed.remocao)erros.push({msg:'Informe se tem remoção de materiais no local',aba:idxVal,label:'Valores'});
   if(ed.i_tipo==='Por nossa conta'&&ed.remocao==='Sim'&&!(moneyToNum(ed.vrem||'0')>0))erros.push({msg:'Valor da remoção de materiais não informado',aba:idxVal,label:'Valores'});
   if(!ed.f_tipo)erros.push({msg:'Frete não selecionado',aba:idxVal,label:'Valores'});
@@ -17685,6 +17709,8 @@ async function submit(){
   }
   // Aba projetos
   const idxProj=idx('projetos');
+  if(idxProj<0&&ed.art==='Sim'&&!ed.cnpj_art)erros.push({msg:'Anexe o Cartão CNPJ da Obra para emissão de ART',aba:idx('valores'),label:'Valores'});
+  if(idxProj>=0){
   if(!ed.pasta_arquivos||!ed.pasta_arquivos.trim())erros.push({msg:'Informe o caminho da pasta de arquivos para projetos',aba:idxProj,label:'Projetos'});
   if(!ed.laudo)erros.push({msg:'Informe se o pedido tem Laudo Técnico (TEM LAUDO TÉCNICO?)',aba:idxProj,label:'Projetos'});
   if(ed.laudo==='Sim'&&!ed.vlaudo)erros.push({msg:'Valor do Laudo Técnico não informado',aba:idxProj,label:'Projetos'});
@@ -17692,6 +17718,7 @@ async function submit(){
   if(!ed.arq_prod)erros.push({msg:'Selecione os arquivos de produção',aba:idxProj,label:'Projetos'});
   if(!ed.layout_inst)erros.push({msg:'Selecione o layout de instalação',aba:idxProj,label:'Projetos'});
   if(!ed.fotos_orig)erros.push({msg:'Selecione as fotos originais',aba:idxProj,label:'Projetos'});
+  }
   // Aba bases — Tipo de Base/Fundação obrigatório pra qualquer tipo de pedido (2026-09-08, a
   // pedido do usuário) — segunda camada de defesa, mesma checagem já feita em
   // validarAba('bases').
@@ -26960,7 +26987,7 @@ function _pcExpandirItens(itens){
         qtd:String(q),valor:v,percentual:0,
         conjunto:{id:String(m.p.id),nome:conjNome,qtd:qI,itemOrigem:String(it.id||''),nomeOrigem:String(it.nome||'').slice(0,300),valorOrigem:valor},
         peca:{id:String(o.p.id),qtdPorConjunto:o.qtd}});
-      const nv=out[out.length-1];if(it.setoresNA)nv.setoresNA=Object.assign({},it.setoresNA);if(it.comprasSetoresNA)nv.comprasSetoresNA=Object.assign({},it.comprasSetoresNA);
+      const nv=out[out.length-1];if(it.setoresNA)nv.setoresNA=Object.assign({},it.setoresNA);if(it.comprasSetoresNA)nv.comprasSetoresNA=Object.assign({},it.comprasSetoresNA);if(it.tercOn)nv.tercOn=true;if(it.setoresOn)nv.setoresOn=Object.assign({},it.setoresOn);
     });
     mudou=true;
   });
@@ -28324,7 +28351,7 @@ function _lpMotivoMostrar(){
   if(!d){d=document.createElement('div');d.id='mo-motivo-atraso';d.style.cssText='position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:10050;display:flex;align-items:center;justify-content:center;padding:16px';document.body.appendChild(d);}
   const dias=Math.round((new Date(it.data+'T12:00:00')-new Date(it.prazo+'T12:00:00'))/86400000);
   d.innerHTML=`<div style="background:#fff;border-radius:16px;padding:22px 24px;width:520px;max-width:96vw;box-shadow:0 10px 40px rgba(0,0,0,.25)">
-    <div style="font-size:.66rem;font-weight:800;color:#dc2626;text-transform:uppercase;letter-spacing:.06em">Concluída fora do prazo${_lpMotivoFila.length>1?' · '+_lpMotivoFila.length+' para informar':''}</div>
+    <div style="display:flex;align-items:flex-start;gap:10px"><div style="flex:1;font-size:.66rem;font-weight:800;color:#dc2626;text-transform:uppercase;letter-spacing:.06em">Concluída fora do prazo${_lpMotivoFila.length>1?' · '+_lpMotivoFila.length+' para informar':''}</div><button type="button" onclick="_lpMotivoFechar()" title="Fechar sem informar — a etapa não fica concluída" style="border:none;background:#f1f5f9;color:#475569;border-radius:8px;width:30px;height:30px;font-size:1rem;cursor:pointer;flex-shrink:0;margin:-6px -8px 0 0">✕</button></div>
     <div style="font-size:1rem;font-weight:800;color:#0f172a;margin-top:4px">${it.label} — OS ${it.p.os||'—'}</div>
     <div style="font-size:.78rem;color:#475569;margin-top:2px">${_pedNome(it.p)}</div>
     <div style="margin-top:10px;padding:9px 12px;background:#fef2f2;border-radius:10px;font-size:.78rem;color:#7f1d1d">Prazo era <b>${fmtD(it.prazo)}</b> · concluída em <b>${fmtD(it.data)}</b> (${dias} dia${dias===1?'':'s'} depois)</div>
@@ -28332,7 +28359,27 @@ function _lpMotivoMostrar(){
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">${LP_MOTIVOS_ATRASO.map((m,i)=>`<label style="display:flex;gap:8px;align-items:center;border:1px solid #e2e8f0;border-radius:9px;padding:8px 10px;font-size:.76rem;cursor:pointer"><input type="radio" name="ma-cat" value="${i}"> ${m}</label>`).join('')}</div>
     <textarea id="ma-det" class="fc no-upper" rows="2" style="margin-top:10px;width:100%;box-sizing:border-box" placeholder="Detalhe o que aconteceu (obrigatório se escolher Outro)"></textarea>
     <button type="button" onclick="_lpMotivoSalvar()" style="margin-top:12px;width:100%;background:#0f172a;color:#fff;border:none;border-radius:10px;padding:11px;font-size:.86rem;font-weight:700;cursor:pointer">Salvar motivo</button>
-    <div style="font-size:.68rem;color:#94a3b8;margin-top:8px;text-align:center">Obrigatório — a diretoria acompanha por que as etapas atrasam.</div></div>`;
+    <button type="button" onclick="_lpMotivoFechar()" style="margin-top:8px;width:100%;background:#fff;color:#475569;border:1px solid #cbd5e1;border-radius:10px;padding:9px;font-size:.78rem;font-weight:700;cursor:pointer">Fechar e informar depois${_lpMotivoFila.length>1?' ('+_lpMotivoFila.length+' etapas)':''} — ${_lpMotivoFila.length>1?'elas voltam':'a etapa volta'} para não concluída</button>
+    <div style="font-size:.68rem;color:#94a3b8;margin-top:8px;text-align:center">Pra concluir a etapa é obrigatório informar o motivo — a diretoria acompanha por que as etapas atrasam.</div></div>`;
+}
+// (2026-12-14, Clabonde: "essa tela não tá fechando — permitir fechar sem informar nada, mas daí não finaliza; pra finalizar
+// ele precisa dizer, mas pode fechar e voltar outra hora") — Fechar desfaz a conclusão das etapas da fila (fica registrado em
+// lpBaixasDesfeitas, como o Desfazer). Quando a etapa for concluída de novo, o motivo é pedido outra vez.
+async function _lpMotivoFechar(){
+  const fila=_lpMotivoFila.slice();_lpMotivoFila=[];
+  const d=document.getElementById('mo-motivo-atraso');if(d)d.remove();
+  const q=(usuarioLogado&&usuarioLogado.nomeExibicao)||'—';let n=0;
+  for(const it of fila){
+    const b=it&&it.p&&it.p.lpBaixas&&it.p.lpBaixas[it.key];if(!b||b.motivoAtraso)continue;
+    it.p.lpBaixasDesfeitas=it.p.lpBaixasDesfeitas||[];
+    it.p.lpBaixasDesfeitas.push({etapaKey:it.key,baixaOriginal:b,desfeitaEm:new Date().toISOString(),desfeitaPor:q,motivo:'Fechou sem informar o motivo do atraso'});
+    delete it.p.lpBaixas[it.key];
+    try{await savePedidoFS(it.p);n++;}catch(e){console.warn('desfazer baixa sem motivo',e);}
+  }
+  _lpMotivoAberto=false;
+  if(n)toast(n===1?'Etapa não concluída — quando concluir de novo, informe o motivo do atraso':n+' etapas não concluídas — quando concluir de novo, informe o motivo do atraso','tinf');
+  try{if(typeof prodRenderAtivo==='function')prodRenderAtivo();}catch(e){}
+  try{if(typeof renderProjetos==='function'&&typeof currentSection!=='undefined'&&currentSection==='cat:PROJETOS')renderProjetos();}catch(e){}
 }
 async function _lpMotivoSalvar(){
   const it=_lpMotivoFila[0];if(!it)return;
@@ -40302,7 +40349,7 @@ function _comprasAbrirChecklistAntigo(pedidoId,etapaKey){ // (2026-10-01) substi
 // itens cadastrados usa um "item" único p.comprasGeral (mesmos campos). Setor N/A na Produção já
 // vem N/A aqui (dá pra mudar). Tudo 100%/N/A → p.lpBaixas.compras com viaSetores:true; se algum
 // setor cair, desfaz só a baixa que veio daqui (nunca a manual nem a do checklist antigo).
-function _cmpSetores(){return PROD_SETORES_ITEM.filter(s=>s.key!=='acabamento');}
+function _cmpSetores(){return PROD_SETORES_ITEM.filter(s=>s.key!=='acabamento'&&s.key!=='terceirizacao'&&s.key!=='impressao3d');}
 function _cmpUnidades(p){
   const its=(p.itensProducao||[]).filter(i=>i&&!i.foraEscopo);
   if(its.length)return its.map(i=>({id:i.id,nome:i.nome||'—',valor:Number(i.valor)||0,ref:i,item:i}));
@@ -40823,7 +40870,9 @@ const PROD_SETORES_ITEM=[
   {key:'adesivoP1',label:'ADESIVO/P1'},
   {key:'acabamento',label:'ACABAMENTO'},
   {key:'eletrica',label:'ELÉTRICA'},
-  {key:'pintura',label:'PINTURA'}
+  {key:'pintura',label:'PINTURA'},
+  {key:'terceirizacao',label:'TERCEIRIZAÇÃO'}, // (2026-12-14, Clabonde) — começa N/A em todo item; ativa no item que tem serviço terceirizado
+  {key:'impressao3d',label:'IMPRESSÃO 3D'} // (2026-12-14, Clabonde) — mesma regra da terceirização (setor opcional)
 ];
 // % de UM setor de UM item — item ainda sem item.setores (pedido antigo, ou item que nunca
 // recebeu baixa por setor) usa o item.percentual antigo como valor inicial dos 6 setores
@@ -40838,7 +40887,15 @@ function _prodItemSetorValor(item,key){
 // Setor marcado N/A (não se aplica) no item — 2026-09-29, a pedido do usuário: "ETAPAS DE BAIXA
 // DA PRODUÇÃO COLOCAR UM N/A pq nem tudo tem para fazer no produto". Fica em item.setoresNA
 // ({key:true}) separado de item.setores, e o setor N/A sai da média do item.
-function _prodItemSetorNA(item,key){return !!(item&&item.setoresNA&&item.setoresNA[key]);}
+function _prodItemSetorNA(item,key){
+  // TERCEIRIZAÇÃO (2026-12-14, Clabonde: "nas etapas de produção adicionar uma com nome de TERCEIRIZAÇÃO com horas também"):
+  // a maioria dos itens não tem — começa N/A em todo item (não muda o % de nada que já está em produção) e passa a contar
+  // quando alguém ativa o setor no item (o valor fica gravado em item.setores.terceirizacao).
+  // Ativo só com item.tercOn (gravado ao reativar o setor ou ao lançar % nele — ver wrappers no fim do arquivo).
+  // IMPRESSÃO 3D (2026-12-14) segue a mesma regra, com item.setoresOn.impressao3d.
+  if(key==='terceirizacao'&&item)return !item.tercOn||!!(item.setoresNA&&item.setoresNA[key]);
+  if(key==='impressao3d'&&item)return !(item.setoresOn&&item.setoresOn[key])||!!(item.setoresNA&&item.setoresNA[key]);
+  return !!(item&&item.setoresNA&&item.setoresNA[key]);}
 // LETRA CAIXA (2026-10-01, a pedido do usuário: "nas etapas de produção acrescentar letra caixa
 // para dar baixa") — setor novo. Nos itens de pedidos emitidos até 01/10/2026 ele entra como N/A
 // automático (não muda o % de nenhum item que já estava em produção nem reabre item pronto); dá
@@ -41621,7 +41678,7 @@ async function prodEditorSalvar(pedidoId){
       if(setoresExistentes)novoItem.setores=setoresExistentes;
       if(row.dataset.foraescopo==='true')novoItem.foraEscopo=true;
       // (2026-10-30) peça de conjunto continua ligada ao conjunto ao editar nome/valor
-      try{const _o=(p.itensProducao||[]).find(x=>x.id===itemIdExistente);if(_o&&_o.conjunto)novoItem.conjunto=_o.conjunto;if(_o&&_o.peca)novoItem.peca=_o.peca;if(_o&&_o.setoresNA)novoItem.setoresNA=_o.setoresNA;if(_o&&_o.comprasSetores)novoItem.comprasSetores=_o.comprasSetores;if(_o&&_o.comprasSetoresNA)novoItem.comprasSetoresNA=_o.comprasSetoresNA;}catch(e){}
+      try{const _o=(p.itensProducao||[]).find(x=>x.id===itemIdExistente);if(_o&&_o.conjunto)novoItem.conjunto=_o.conjunto;if(_o&&_o.peca)novoItem.peca=_o.peca;if(_o&&_o.setoresNA)novoItem.setoresNA=_o.setoresNA;if(_o&&_o.tercOn)novoItem.tercOn=true;if(_o&&_o.setoresOn)novoItem.setoresOn=_o.setoresOn;if(_o&&_o.comprasSetores)novoItem.comprasSetores=_o.comprasSetores;if(_o&&_o.comprasSetoresNA)novoItem.comprasSetoresNA=_o.comprasSetoresNA;}catch(e){}
     }
     novosItens.push(novoItem);
   });
@@ -73606,7 +73663,8 @@ function renderProdIndicadores(){
 //  • Quais setores o item usa: se a Produção já marcou N/A em algum setor do item, vale o que está marcado.
 //    Senão o sistema ESTIMA pela descrição do item, comparando com os itens já marcados de outros pedidos
 //    (os 5 mais parecidos) — e mostra quanto do valor é estimado, pra Produção confirmar no checklist.
-const PROD_SET_AUTO=['letraCaixa','plasma'];
+const PROD_SET_AUTO=['letraCaixa','plasma','terceirizacao','impressao3d'];
+const PROD_SET_OPCIONAIS=['terceirizacao','impressao3d']; // setores que começam N/A e só contam quando ativados no item
 const PROD_SET_PALAVRAS={router:/\bACM\b|ACR[ÍI]LICO|PVC|MDF|POLICARBONATO|VAZAD|RECORT|ROUTER|PETG|COMPOSTO/i,
   plasma:/PLASMA|CHAPA (DE )?(A[ÇC]O|GALV|FERRO)/i,solda:/ESTRUTURA MET|METALON|SOLDA|TUBO|FERRO|A[ÇC]O |CANTONEIRA|TOTEM|PERFIL MET|GALVANIZ/i,
   acm:/\bACM\b/i,letraCaixa:/LETRAS? CAIXA/i,adesivoP1:/ADESIV|IMPRESS|LONA|VINIL|PLOT|\bP1\b|BACKLIGHT|FRONTLIGHT/i,
@@ -74182,8 +74240,9 @@ function _orcxHtmlOperacionais(){
           ${_orcxCampo('Valor do frete — R$',_orcxInpMoeda('orcx-frete-manual'),'Sem produto: valor fechado do frete (vazio = calculado pela distância)','orcx-w-freteman')}
         </div>
         <div class="fg" style="margin-top:12px"><label>Condição de instalação</label>${_orcxChips('orcx-condicao',ORCX_CONDICOES.map(c=>({v:c.nome,l:c.nome.replace('INSTALAÇÃO ','').replace('TRABALHOS ESPECÍFICOS - MÃO DE OBRA DIFERENCIADA','MÃO DE OBRA DIFERENCIADA'),sub:c.taxa?'+'+Math.round(c.taxa*100)+'%':'sem acréscimo'})),ORCX_CONDICOES[0].nome)}</div>
-        <div class="fg" style="margin-top:12px"><label>Tipo de caminhão</label>${_orcxChips('orcx-caminhao',['TRUCK','VAN','CARRETA','FRACIONADO'].map(t=>({v:t,l:_orcxCaminhaoRot(t),sub:'—'})),'TRUCK')}</div>
+        <div class="fg" style="margin-top:12px"><label>Tipo de caminhão</label>${_orcxChips('orcx-caminhao',['TRUCK','VAN','CARRETA','FRACIONADO'].map(t=>({v:t,l:_orcxCaminhaoRot(t),sub:'—'})),'TRUCK')}<input type="hidden" id="orcx-cam-qtd" value=""><input type="hidden" id="orcx-cam-extra" value=""></div>
         <div class="orcx-campos" style="margin-top:10px">${_orcxCampo('Frete fracionado (cotação) — R$',_orcxInpMoeda('orcx-fracionado'),'',"orcx-w-frac")}</div>
+        <div class="fg" id="orcx-w-chumb" style="margin-top:12px;display:none"><label>🔩 Este pedido terá chumbador? <span style="color:#dc2626">*</span></label>${_orcxChips('orcx-chumb',[{v:'SIM',l:'Sim'},{v:'NÃO',l:'Não'}],'')}<div id="orcx-chumb-hint" style="font-size:.72rem;margin-top:6px"></div></div>
         <div id="orcx-alerta-aereo"></div>
       </div>
       <div class="orcx-bloco">
@@ -74214,7 +74273,7 @@ function _orcxHtmlOperacionais(){
         <div class="orcx-campos">
           ${_orcxCampo('Área de ACM a instalar — m²',_orcxInp('orcx-m2-acm','0','number','min="0" step="0.01"'))}
         </div>
-        <div class="orcx-tgs" style="margin-top:10px">${_orcxToggle('orcx-rigging','🪢 Plano de rigging')}${_orcxToggle('orcx-art','📋 ART')}${_orcxToggle('orcx-remocao','🪧 Remoção de placa')}${_orcxToggle('orcx-seguro','🛡️ Seguro de obra')}</div>
+        <div class="orcx-tgs" style="margin-top:10px">${_orcxToggle('orcx-rigging','🪢 Plano de rigging')}${_orcxToggle('orcx-art','📋 ART')}${_orcxToggle('orcx-remocao','🪧 Remoção de placa')}${_orcxToggle('orcx-seguro','🛡️ Seguro de obra')}<input type="hidden" id="orcx-art-v" value=""><input type="hidden" id="orcx-art-man" value=""><input type="hidden" id="orcx-art-motivo" value=""></div>
       </div>
     </div>
     <div class="dash-card orcx-res" style="margin:0">
@@ -75609,7 +75668,8 @@ function _orc5PreencherEmissao(e){
     if(inst){
       const vi=soma(i=>/^Valor de instala|^Condi[çc][õo]es extras|^Adicional de instala/i.test(i.nome)),vm=soma(i=>/^Mobiliza/i.test(i.nome)),ve=soma(i=>/^Eleva[çc][ãa]o/i.test(i.nome)),va=soma(i=>/^ART$/i.test(i.nome)),vr=soma(i=>/^Remo[çc][ãa]o/i.test(i.nome)),vs=soma(i=>/^Seguro/i.test(i.nome));
       if(vi>0)set('vinst',fmt(vi));if(vm>0)set('vmob',fmt(vm));
-      if((vi>0||vm>0)&&!ed.i_tipo)ed.i_tipo='Por nossa conta';
+      if(vi>0&&!ed.i_tipo)ed.i_tipo='Por nossa conta';
+      if(vm>0&&!ed.temMob)ed.temMob='Sim';
       if(ve>0){set('velev',fmt(ve));if(!ed.elevacoes){ed.elevacoes='Sim';ed.elev_tipo='Por nossa conta';}}
       if(va>0){set('vart',fmt(va));if(!ed.art)ed.art='Sim';}
       if(vr>0){set('vrem',fmt(vr));if(!ed.remocao)ed.remocao='Sim';}
@@ -75618,7 +75678,8 @@ function _orc5PreencherEmissao(e){
     if(fr){const vf=soma(i=>i.categoria==='frete');if(vf>0){set('vfrete',fmt(vf));if(!ed.f_tipo)ed.f_tipo='Por nossa conta';if(!ed.fmod)ed.fmod=(r.itens||[]).some(i=>/fracionado/i.test(i.nome))?'Fracionado':'Dedicado';}}
   }
   // operacional já marcado por conta do cliente / não tem: não traz valor do orçamento (2026-10-29)
-  if(ed.i_tipo&&ed.i_tipo!=='Por nossa conta'){ed.vinst='';ed.vmob='';ed.vrem='';}
+  if(ed.i_tipo&&ed.i_tipo!=='Por nossa conta'){ed.vinst='';ed.vrem='';}
+  if(ed.temMob==='Não')ed.vmob='';
   if(ed.f_tipo&&ed.f_tipo!=='Por nossa conta'){ed.vfrete='';ed.vfrete_chumb='';}
   // (2026-11-19) elevação decidida no orçamento (por conta do cliente / não precisa) já vem marcada na emissão
   try{const _el=o.operacionais&&o.operacionais.escopo&&o.operacionais.escopo.elev;if(!ed.elev_tipo&&o.tipo!=='produto'){
@@ -77972,7 +78033,8 @@ async function orc2Pdf(){
         return;}
       if(c.column.index!==2||!c.cell._linhas)return;
       const nt=c.cell.raw._nt,lh=8.3*1.15*25.4/72;let yy=c.cell.y+c.cell.padding('top');
-      c.cell._linhas.forEach((ln,i)=>{fonte(i<nt?'bold':'normal',8.3);cor(i<nt?ORC4_NAVY:ORC4_INK);doc.text(ln,c.cell.x+c.cell.padding('left'),yy,{baseline:'top'});yy+=lh;if(i===nt-1)yy+=0.8;});
+      const nc=c.cell.raw._nc||0;
+      c.cell._linhas.forEach((ln,i)=>{const ehC=i>=nt&&i<nt+nc;fonte(i<nt?'bold':(ehC?'italic':'normal'),ehC?7.8:8.3);cor(i<nt?ORC4_NAVY:(ehC?[71,85,105]:ORC4_INK));doc.text(ln,c.cell.x+c.cell.padding('left'),yy,{baseline:'top'});yy+=lh;if(i===nt-1)yy+=0.8;if(ehC&&i===nt+nc-1)yy+=0.6;});
     },
     didDrawPage:()=>{cab();}
   });
@@ -82894,6 +82956,8 @@ function _cqxCss(){
   .nx-wrap > table td{padding-left:8px!important;padding-right:8px!important}
   .nx-wrap > table td.nx-keep,.nx-wrap > table th.nx-keep{white-space:nowrap!important;overflow-wrap:normal}
   .nx-fit{overflow:visible!important}
+  /* (2026-12-14) caixa com altura máxima (lista longa com rolagem pra baixo): não rola pro lado, mas continua rolando pra baixo — antes o conteúdo vazava por cima dos blocos de baixo */
+  .nx-fity{overflow-x:hidden!important;overflow-y:auto!important}
   .nx-clip{overflow:clip!important}
   .nx-wrap2 > table{font-size:.72rem!important}
   .nx-wrap2 > table td.nx-keep{white-space:normal!important}
@@ -82950,19 +83014,21 @@ function _cqxCss(){
   }
   function encaixar(w){
     const t=w.querySelector(':scope > table');if(!t)return;
-    if(w.scrollWidth<=w.clientWidth+1){w.classList.add('nx-fit');return;}
+    const alto=(w.style.maxHeight&&w.style.maxHeight!=='none')||(w.style.height&&/px|vh/.test(w.style.height))||getComputedStyle(w).maxHeight!=='none';
+    const ok=()=>w.classList.add(alto?'nx-fity':'nx-fit');
+    if(w.scrollWidth<=w.clientWidth+1){ok();return;}
     // marca valores curtos (datas, R$, números) pra não quebrarem no meio
     t.querySelectorAll('td,th').forEach(c=>{const tx=(c.textContent||'').trim();if(tx.length<=14&&!c.querySelector('table,div,br'))c.classList.add('nx-keep');});
     w.classList.add('nx-wrap');
-    if(w.scrollWidth<=w.clientWidth+1){w.classList.add('nx-fit');return;}
+    if(w.scrollWidth<=w.clientWidth+1){ok();return;}
     w.classList.add('nx-wrap2');
-    if(w.scrollWidth<=w.clientWidth+1){w.classList.add('nx-fit');return;}
+    if(w.scrollWidth<=w.clientWidth+1){ok();return;}
     // ainda não cabe: vira cartões (rótulo do cabeçalho em cima de cada valor)
     try{
       const lbl=rotulos(t);
       [t.tBodies[0],t.tFoot].filter(Boolean).forEach(sec=>[...sec.rows].forEach(r=>{let c=0;[...r.cells].forEach(td=>{const l=lbl[c];if(l&&!td.hasAttribute('data-nxl')&&(td.textContent||'').trim())td.setAttribute('data-nxl',l);c+=td.colSpan||1;});}));
     }catch(e){}
-    w.classList.remove('nx-wrap','nx-wrap2');w.classList.add('nx-stack','nx-fit');
+    w.classList.remove('nx-wrap','nx-wrap2');w.classList.add('nx-stack');ok();
   }
   // rótulo de cada coluna, juntando cabeçalhos de 2 linhas (ex.: "Instalação · Prévia")
   function rotulos(t){
@@ -82980,7 +83046,7 @@ function _cqxCss(){
         if(!w.querySelector(':scope > table'))return;
         if(ehKanban(w))return;
         if(!w.offsetParent)return;
-        if(!w.classList.contains('nx-fit'))encaixar(w);
+        if(!w.classList.contains('nx-fit')&&!w.classList.contains('nx-fity'))encaixar(w);
       });
       (raiz||document).querySelectorAll('table').forEach(t=>{if(t.offsetParent&&t.tHead)grudar(t);});
     }catch(e){console.warn('sem rolagem lateral',e);}
@@ -82989,7 +83055,7 @@ function _cqxCss(){
   let tm=null;
   const agendar=()=>{clearTimeout(tm);tm=setTimeout(()=>passar(),120);};
   try{new MutationObserver(ms=>{for(const m of ms){if(m.addedNodes&&m.addedNodes.length){agendar();return;}}}).observe(document.body,{childList:true,subtree:true});}catch(e){}
-  window.addEventListener('resize',()=>{document.querySelectorAll('.nx-fit,.nx-wrap,.nx-wrap2,.nx-stack').forEach(w=>w.classList.remove('nx-fit','nx-wrap','nx-wrap2','nx-stack'));agendar();});
+  window.addEventListener('resize',()=>{document.querySelectorAll('.nx-fit,.nx-fity,.nx-wrap,.nx-wrap2,.nx-stack').forEach(w=>w.classList.remove('nx-fit','nx-fity','nx-wrap','nx-wrap2','nx-stack'));agendar();});
   document.addEventListener('click',()=>setTimeout(agendar,60),true);
   setTimeout(agendar,800);
 })();
@@ -92499,7 +92565,7 @@ REGRAS
 - Só mobiliário (painéis revestidos, balcões, estantes, mesas, displays, divisórias, armários, espaço kids/pets). Ignore obra civil, piso, forro, iluminação geral, comunicação visual (letreiros, totens, ACM), cadeiras/sofás comprados prontos e eletrônicos.
 - lpu_id = o id EXATO (1ª coluna) do item da LPU que corresponde ao móvel. Use o nome do móvel no projeto e as MEDIDAS para escolher o tamanho certo (P / M / G / reduzido). Se nenhum item da LPU serve, lpu_id = "" e explique em observacao.
 - Itens iguais no mesmo ambiente = um item com quantidade. Use quadros de quantidade do projeto quando existirem.
-- referencia = o código/tag do móvel no projeto, se houver (ex.: "O&J-01.0", "MESA01"), senão vazio.
+- referencia = o código com que o PROJETO identifica o móvel: tag/código (ex.: "O&J-01.0", "MESA01") ou o número do item na tabela / quadro / legenda de mobiliário (ex.: "06"). SEMPRE preencha quando o projeto numerar ou codificar o móvel; vazio só se não houver nenhum código nem número.
 - ambiente = onde fica (ex.: "Sala VIP", "Recepção", "Café", "Oficina / serviços"), ou vazio.
 - largura_m / altura_m = medidas do móvel no projeto, em metros (cotas em cm → divida por 100). 0 se não houver.
 - NÃO invente: medida ou correspondência deduzida = confianca "media"; sem certeza = "baixa".
@@ -92588,6 +92654,38 @@ ${lista}`;
         d.leituraIA=(d.leituraIA||[]).concat([{em:agora(),por:quem(),arquivo:rot,modelo,itens:itens.length,uso:js.usage||null}]);sujo();}
       render();toast('Projeto lido: '+itens.length+' '+pl(itens.length,'móvel','móveis')+' pra conferir','tok');
     }catch(e){if(!GM.ia||GM.ia.cancelar)return;console.error('gm ia',e);GM.ia={status:'erro',arquivo:rot,erro:e.message||String(e),itens:[]};render();}
+  };
+  // ── (2026-12-14, Clabonde) UMA leitura só: a leitura do orçamento de comunicação visual também separa os MÓVEIS e
+  // manda pra cá. _gmIaMobPrompt = a parte do pedido à IA com a LPU; _gmReceberLeitura abre um orçamento novo do Granda Mob
+  // com a conferência já pronta (mesma tela da leitura daqui: imagem do projeto × item da LPU), sem ler de novo.
+  window._gmIaMobPrompt=function(){try{watch();}catch(e){}
+    const lista=cadLista().map(x=>`${x.id} | ${x.codigo} | ${x.nome} | ${medida(x)||'sem medida'} | ${x.descricao||''}`).join('\n');
+    return`\n\nMOBILIÁRIO (vai para a GRANDA MOB, NÃO é comunicação visual)
+- O projeto também pode ter MÓVEIS (painéis revestidos de marcenaria, balcões, estantes, mesas, displays/expositores, divisórias, armários, espaço kids/pets, painel "linha do tempo"). NÃO coloque móveis em "itens" (a regra de ignorar mobiliário vale só para "itens"). Liste cada móvel em "moveis", relacionado com a LPU de mobiliário abaixo.
+- Ignore em "moveis": obra civil, piso, forro, iluminação geral, cadeiras/sofás/poltronas comprados prontos, eletrodomésticos e eletrônicos. Comunicação visual (letreiros, totens, ACM, placas, adesivos de sinalização) continua em "itens".
+- lpu_id = o id EXATO (1ª coluna) do item da LPU que corresponde ao móvel. Use o nome do móvel no projeto e as MEDIDAS para escolher o tamanho certo (P / M / G / reduzido). Se nenhum item serve, lpu_id = "" e explique em observacao.
+- Itens iguais no mesmo ambiente = um móvel com quantidade. referencia = o código com que o projeto identifica o móvel: tag/código (ex.: "O&J-01.0", "MESA01") ou o número do item na tabela/quadro/legenda de mobiliário (ex.: "06") — sempre preencha quando existir. ambiente = onde fica (ex.: "Sala VIP", "Recepção"), ou vazio.
+- largura_m / altura_m = medidas do móvel no projeto, em metros (cm ÷ 100); 0 se não houver. NÃO invente: deduzido = confianca "media"; sem certeza = "baixa". onde = página e vista. imagem = o número N da imagem [IMG N] em que o móvel aparece melhor; 0 se não aparecer.
+- LINHA DO TEMPO (painel/parede "linha do tempo") = SEMPRE lpu_id "ojm37", com largura_m e altura_m da parede/painel.
+- Se o projeto não tem móveis, "moveis" = [].
+
+LPU — GRANDA MOBILIÁRIO (id | código | nome | medida L × A × P | descrição)
+${lista}`;};
+  window._gmReceberLeitura=function(p){
+    try{watch();}catch(e){}
+    const imgs=p.imgs||[];
+    const itens=(p.moveis||[]).map(it=>{const x=cadItem(String(it.lpu_id||''));const l=Number(it.largura_m)||0,a=Number(it.altura_m)||0;
+      return{sel:true,ref:String(it.referencia||''),descricao:String(it.descricao||''),ambiente:String(it.ambiente||''),qtd:Math.max(1,parseInt(it.quantidade)||1),lpu:x?x.id:'',preco:'',conf:['alta','media','baixa'].includes(it.confianca)?it.confianca:'baixa',onde:String(it.onde||''),obs:String(it.observacao||''),medida:l&&a?String(l).replace('.',',')+' × '+String(a).replace('.',',')+' m':'',larg:l,alt:a,img:(parseInt(it.imagem)||0)>0&&imgs[parseInt(it.imagem)-1]?parseInt(it.imagem):0};});
+    if(!itens.length){toast('Nenhum móvel nessa leitura','terr');return false;}
+    const U=v=>String(v||'').toUpperCase().trim();
+    GM.doc=novoDoc({cliente:U(p.cliente),cidade:U(p.cidade),uf:U(p.uf).slice(0,2),crmId:p.crmId||''});
+    GM.doc.leituraIA=[{em:agora(),por:quem(),arquivo:p.arquivo||'',modelo:p.modelo||'',itens:itens.length,origem:'Leitura do orçamento de comunicação visual'+(p.orcNumero?' '+p.orcNumero:'')}];
+    GM.ia={status:'ok',arquivo:p.arquivo||'',resumo:'Móveis separados na leitura do orçamento de comunicação visual'+(p.orcNumero?' '+p.orcNumero:'')+' — confira e clique em Adicionar.',itens,imgs,paginas:p.paginas||0,seg:0,cliente:p.cliente,cidade:p.cidade,uf:p.uf};
+    GM.aba='orc';
+    try{setSection('cat:GRANDA_MOB');}catch(e){}
+    setTimeout(()=>{try{render();window.scrollTo&&window.scrollTo(0,0);}catch(e){}},50);
+    toast('🪑 Granda Mob: '+itens.length+' '+pl(itens.length,'móvel','móveis')+' da leitura pra conferir — nada foi lido de novo','tok');
+    return true;
   };
   window.gmIaAdicionar=function(){const ia=GM.ia;if(!ia||!GM.doc)return;const sel=ia.itens.filter(i=>i.sel);
     if(!sel.length){toast('Marque pelo menos um item','terr');return;}
@@ -106230,11 +106328,11 @@ function _gcConfirmaPerigo(mensagem,titulo){
     const h=_fx.apply(this,arguments);if(!it||!it.porM2)return h;
     try{const E=_orcxEsc,id=E(it.id),ar=area(it),temLA=N(it.largura)>0&&N(it.altura)>0;
       const inp=(k,val,tit)=>`<input type="number" min="0" step="0.01" title="${tit}" placeholder="0,00" value="${val>0?val:''}" onchange="orc2M2Med('${id}','${k}',this.value)">`;
-      const med=`<span>Catálogo · <b style="color:#0f766e">${_orcxBRL(it.precoM2)}/m²</b></span>`
+      const med=`<span>${it.tipo==='manual'?'Avulso':'Catálogo'} · <b style="color:#0f766e">${_orcxBRL(it.precoM2)}/m²</b></span>`
         +`<span style="white-space:nowrap">Larg. ${inp('l',N(it.largura),'Largura em metros')} × Alt. ${inp('a',N(it.altura),'Altura em metros')} m</span>`
         +`<span style="white-space:nowrap" title="${temLA?'Calculado pela largura × altura':'Digite o m² direto quando a área não for um retângulo'}">= ${temLA?`<b style="color:#1a2b5e">${Q(ar,2)}</b>`:inp('m2',N(it.areaM2),'Área em m²')} m²</span>`
         +(ar>0?'':'<span style="color:#b91c1c;font-weight:700;white-space:nowrap">⚠️ Informe as medidas</span>');
-      return h.replace(/<span>Catálogo · [^<]* un\.<\/span>/,med);
+      return h.replace(/<span>(?:Catálogo|Avulso) · [^<]* un\.<\/span>/,med);
     }catch(e){console.warn('item por m² (tela)',e);return h;}
   };}
   // custo pela ficha: matérias-primas da ficha são de 1 m² → × área
@@ -107105,7 +107203,43 @@ ${modelos()||'(nenhum)'}`;
   const area=it=>{try{return _orcM2Area(it);}catch(e){const l=N(it.largura),a=N(it.altura);return l>0&&a>0?R4(l*a):N(it.areaM2);}};
   const item=id=>orc2&&orc2.doc&&(orc2.doc.produtos||[]).find(x=>x.id===id);
   const pode=it=>{if(!it||it.tipo!=='catalogo'||it.porM2)return false;const p=prodDe(it);return!!(p&&!(typeof _prodPorM2==='function'&&_prodPorM2(p))&&dimsCad(p)&&N(it.precoUnit)>0);};
+  // (2026-12-14, Clabonde) "Usar valor do m²" agora DESVINCULA o item do caderno: vira item AVULSO, com o nome do produto
+  // sem a medida/código (não faz sentido continuar "módulo 0,90 × 0,90" se o preço passou a ser por m²), preço por m² =
+  // preço do caderno ÷ área do cadastro e largura × altura livres. A origem fica guardada em it.m2Origem (selo só no
+  // orçamento, nunca no PDF) e "↩ Voltar ao item do caderno" desfaz. Estrutura auxiliar ligada (OMODA) fica solta pra
+  // ajustar à mão. Itens antigos com it.m2Estimado continuam como eram.
+  const nomeBase=(it,p)=>{
+    let n='';try{n=(typeof _prodCatTxt==='function'&&p.tipoProduto)?_prodCatTxt(p.tipoProduto):'';}catch(e){}
+    if(!n)n=String(p.nome||it.nomeCurto||it.nome||'Item');
+    n=n.replace(/^[A-Z]{1,5}-\d{2,5}(?:-\d+)?\s*·\s*/,'');
+    n=n.split(' — ')[0];
+    n=n.replace(/\s*[-–·]\s*\d+[.,]?\d*\s*[x×]\s*\d+[.,]?\d*\s*M?\b.*$/i,'').trim();
+    return n||'Item';
+  };
   window.orc2UsarM2=function(id){
+    const it=item(id);if(!pode(it)){toast('Este item não tem largura e altura no cadastro — não dá pra calcular o m²','terr');return;}
+    const p=prodDe(it),d=dimsCad(p),pu=N(it.precoUnit),agora=new Date().toISOString(),q=(usuarioLogado&&usuarioLogado.nomeExibicao)||'—';
+    const snap=JSON.parse(JSON.stringify(it));
+    const filho=(orc2.doc.produtos||[]).find(x=>x&&x.estrAuxDe===it.id);
+    const nome=nomeBase(it,p);
+    it.m2Origem={snap,codigo:p.codigo||'',caderno:p.categoria||'',nomeCaderno:p.nome||'',precoRef:pu,areaRef:d.ar,lRef:d.l,aRef:d.a,filhoId:filho?filho.id:'',em:agora,por:q};
+    it.tipo='manual';delete it.produtoId;delete it.m2Estimado;delete it.custoRef;delete it.cmvRef;delete it.profundidade;
+    it.nomeCurto=nome;it.nome=nome;it.descricao='';it.medida='';
+    it.porM2=true;it.precoM2=R6(pu/d.ar);it.largura=d.l;it.altura=d.a;it.areaM2='';
+    it.precoUnit=R2(it.precoM2*area(it));
+    if(filho)delete filho.estrAuxDe;
+    _orc2DepoisDeMudarProdutos();
+    toast('📐 Virou item avulso a '+_orcxBRL(it.precoM2)+'/m² — informe a largura e a altura'+(filho?' · a estrutura auxiliar ficou solta, confira':''),'tok');
+  };
+  window.orc2VoltarItemCaderno=function(id){
+    const it=item(id);if(!it||!it.m2Origem||!it.m2Origem.snap)return;
+    const o=it.m2Origem,sn=o.snap;
+    Object.keys(it).forEach(k=>{if(k!=='id'&&k!=='qtd')delete it[k];});
+    Object.keys(sn).forEach(k=>{if(k!=='id'&&k!=='qtd')it[k]=sn[k];});
+    if(o.filhoId){const f=(orc2.doc.produtos||[]).find(x=>x&&x.id===o.filhoId);if(f&&!f.estrAuxDe)f.estrAuxDe=it.id;}
+    _orc2DepoisDeMudarProdutos();toast('↩ Voltou a ser o item do caderno '+(o.codigo||''),'tinf');
+  };
+  window._orc2UsarM2Velho=function(id){
     const it=item(id);if(!pode(it)){toast('Este item não tem largura e altura no cadastro — não dá pra calcular o m²','terr');return;}
     const p=prodDe(it),d=dimsCad(p),pu=N(it.precoUnit);
     it.m2Estimado={codigo:p.codigo||'',areaRef:d.ar,lRef:d.l,aRef:d.a,precoRef:pu,medidaRef:it.medida||'',em:new Date().toISOString(),por:(usuarioLogado&&usuarioLogado.nomeExibicao)||'—'};
@@ -107126,7 +107260,12 @@ ${modelos()||'(nenhum)'}`;
     try{
       const i=h.indexOf('<span>Qtd ');if(i<0)return h;
       let extra='';
-      if(it&&it.m2Estimado){
+      if(it&&it.m2Origem){
+        const r=it.m2Origem,ar=area(it),fator=r.areaRef>0&&ar>0?ar/r.areaRef:1;
+        extra=`<span style="white-space:nowrap;font-size:.68rem;font-weight:800;padding:2px 8px;border-radius:999px;background:#f0fdfa;color:#0f766e;border:1px solid #99f6e4" title="Preço do ${E(r.codigo||'caderno')} (${E(_orcxBRL(r.precoRef))}) ÷ ${E(String(r.areaRef).replace('.',','))} m² do cadastro · só aparece aqui, não sai na proposta">📐 avulso pelo m² do ${E(r.codigo||'caderno')}</span>`
+          +`<button type="button" onclick="orc2VoltarItemCaderno('${E(it.id)}')" style="border:1px solid #cbd5e1;background:#fff;color:#475569;border-radius:8px;padding:3px 9px;font-size:.7rem;font-weight:700;cursor:pointer;white-space:nowrap;font-family:inherit">↩ Voltar ao item do caderno</button>`
+          +((fator>2||fator<0.5)?`<span style="color:#b45309;font-weight:700;font-size:.72rem;white-space:nowrap">⚠️ Medida muito diferente da do caderno (${E(String(r.areaRef).replace('.',','))} m²) — confira o preço</span>`:'');
+      }else if(it&&it.m2Estimado){
         const r=it.m2Estimado,ar=area(it),fator=r.areaRef>0&&ar>0?ar/r.areaRef:1;
         extra=`<span style="white-space:nowrap;font-size:.68rem;font-weight:800;padding:2px 8px;border-radius:999px;background:#f0fdfa;color:#0f766e;border:1px solid #99f6e4" title="Preço do caderno ${E(_orcxBRL(r.precoRef))} ÷ ${E(String(r.areaRef).replace('.',','))} m² do cadastro">📐 ajustado pelo m² do ${E(r.codigo||'caderno')}</span>`
           +`<button type="button" onclick="orc2VoltarPrecoCaderno('${E(it.id)}')" style="border:1px solid #cbd5e1;background:#fff;color:#475569;border-radius:8px;padding:3px 9px;font-size:.7rem;font-weight:700;cursor:pointer;white-space:nowrap;font-family:inherit">↩ Voltar ao preço do caderno</button>`
@@ -109182,6 +109321,7 @@ if(typeof _uxMdRender==='function'){
     let c=null;try{c=_logCalc(p);}catch(e){}
     const r={k,nome,qtd,n:1,l:0,a:0,p:0,kg:null,foto:(it&&_orcImgUrlItem(it))||p.fotoUrl||'',top:!fragil([p.nome,p.tipoProduto,p.variacao,nome].join(' ')+' '+(()=>{try{return(p.materiasPrimas||[]).map(m=>m&&m.nome).join(' ');}catch(e){return'';}})())};
     r.emb=c?c.tipo:'Engradado de madeira';r.f=LOG_EMB[r.emb].folga;
+    try{const em=p.emb||{};if(em.deita)r.deita=true;if(em.cima==='nao')r.top=false;else if(em.cima==='sim')r.top=true;}catch(x){}
     if(c&&c.temDims)[r.l,r.a,r.p]=c.dims;if(c&&c.pesoTot>0)r.kg=c.pesoTot;
     const L=it?N(it.largura):0,A=it?N(it.altura):0;
     if(L>0&&A>0){const P=N(it.profundidade)||_prodNum(p.profundidade)/100;r.l=R(L+2*r.f);r.a=R(A+2*r.f);r.p=R((P>0?P:PROF_PADRAO)+2*r.f);r.est=!(P>0);}
@@ -109231,9 +109371,16 @@ if(typeof _uxMdRender==='function'){
     out.forEach((r,i)=>{r.i=i;r.s=[r.n,r.l,r.a,r.p].join('x');const y=ajP[r.k];r.ajP=!!(y&&y.s===r.s);const x=r.ajP?y:aj[r.k];
       if(x&&x.s===r.s){r.aj=true;r.est=false;if(x.n!==r.n)r.nl=r.na=1;['n','l','a','p'].forEach(c=>{if(x[c]>0)r[c]=x[c];});r.kg=x.kg>0?x.kg:null;r.top=!!x.top;r.fora=!!x.fora;}
       r.ql=Math.max(.01,R(r.l-2*r.f));r.qa=Math.max(.01,R(r.a-2*r.f));r.qp=Math.max(.01,R(r.p-2*r.f));
-      r.falta=!r.fora&&!(r.l>0&&r.a>0&&r.p>0);r.vol=r.fora||r.falta?0:r.qtd*r.n;});
+      r.falta=!r.fora&&!(r.l>0&&r.a>0&&r.p>0);r.vol=r.fora||r.falta?0:r.qtd*r.n;
+      if(!r.fora&&!r.falta&&!(r.kg>0)){r.kg=pesoEst(r);r.kgEst=true;}});
     return out;
   }
+  // (2026-12-14, Clabonde — pacote da carga, item 2) item sem peso cadastrado: peso estimado pela área de cada volume ×
+  // kg/m² do tipo de peça + a embalagem. Fica marcado como estimado (entra no índice de confiança).
+  function pesoEst(r){const t=String(r.nome||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();
+    const k=/TOTE(M|NS)|MONOLITO/.test(t)?45:/ESTRUTURA/.test(t)?20:/PAINE(L|IS)|PORTICO/.test(t)?12:/FACHADA|REVESTIMENTO|ACM|TESTEIRA|MARQUISE|COBERTURA/.test(t)?9:/LETRA|LETREIRO/.test(t)?5:/ADESIV|VINIL|LONA|IMPRESS|PELICULA/.test(t)?0.6:/PLACA|PICTOGRAMA/.test(t)?6:8;
+    const emb=(LOG_EMB[r.emb]||{kgm2:0}).kgm2*2*(r.l*r.a+r.l*r.p+r.a*r.p);
+    return Math.max(1,Math.round((r.ql*r.qa*k+emb)*10)/10);}
 
   // ── encaixe ──
   function volumes(ls){
@@ -109249,7 +109396,7 @@ if(typeof _uxMdRender==='function'){
     const ML=v.L-LIVRE_L,MH=v.H-LIVRE_H,P=[],out=[];let pts=[[0,0,0]],kg=0;const vis=new Set(['0,0,0']);let falhou='';
     for(const o of lista){
       const ch=o.d.join()+o.kg;if(ch===falhou){out.push(o);continue;}
-      const [a,b,c]=o.d,or=[[a,b,c,'012'],[c,b,a,'210']];if(b>=a*.5)or.push([b,a,c,'102'],[c,a,b,'201']);
+      const [a,b,c]=o.d,or=[[a,b,c,'012'],[c,b,a,'210']];if(b>=a*.5)or.push([b,a,c,'102'],[c,a,b,'201']);if(o.r.deita)or.push([a,c,b,'021'],[b,c,a,'120']);
       let best=null;
       if(kg+o.kg<=v.cap)for(const [x,y,z] of pts)for(const [dx0,dy,dz0,pm] of or){
         const dx=dx0+GAP,dz=dz0+GAP;
@@ -109286,7 +109433,7 @@ if(typeof _uxMdRender==='function'){
   }
   let cache={s:null};
   function calcular(ls){
-    const s=JSON.stringify(ls.map(r=>[r.k,r.vol,r.l,r.a,r.p,r.kg,r.top,r.foto,r.nome,r.emb]));if(cache.s===s)return cache;
+    const s=JSON.stringify(ls.map(r=>[r.k,r.vol,r.l,r.a,r.p,r.kg,r.top,r.foto,r.nome,r.emb,!!r.deita]));if(cache.s===s)return cache;
     const b=volumes(ls);cache={s,n:ls.reduce((t,r)=>t+r.vol,0),m3:ls.reduce((t,r)=>t+r.vol*r.l*r.a*r.p,0),kg:ls.reduce((t,r)=>t+r.vol*(r.kg||0),0),semKg:ls.filter(r=>r.vol&&!(r.kg>0)).length,grande:b.length>MAX_VOL,res:null,rec:-1,carretas:0,gigantes:[]};
     if(!b.length||cache.grande)return cache;
     cache.res=VEIC.map(v=>melhor(v,b));cache.rec=cache.res.findIndex(r=>!r.out.length);
@@ -109305,13 +109452,36 @@ if(typeof _uxMdRender==='function'){
   function agendar(){clearTimeout(timer);timer=setTimeout(pintar,200);}
   const rot=k=>E(_orcxCaminhaoRot(k));
   function frete(k){if(PL)return 0;const km=_orcxNum('orcx-distancia');return km>0?_orcxBracket(ORCX_TABELA_FRETE_KM,km)*(ORCX_INDICE_CAMINHAO[k]??1):0;}
+  // (2026-12-14, Clabonde — pacote da carga, itens 3 e 4)
+  // 3) Índice de confiança: quanto dos volumes tem medida de verdade (não estimada) e peso de verdade (cadastro / ficha de
+  //    embalagem / ajuste, não estimado). Lista o que está estimado pra quem quiser completar.
+  // 4) Margem de segurança: no menor caminhão que leva tudo, sobrando menos de 1 m (ou de 10% do baú) ou com mais de 90%
+  //    do peso, avisa "carga no limite" e mostra o frete do caminhão seguinte.
+  function confMarg(c,ls,sel){
+    if(!c||!c.n||c.grande)return'';
+    const vs=ls.filter(r=>r.vol),tot=vs.reduce((t,r)=>t+r.vol,0)||1;
+    const med=vs.filter(r=>!r.est).reduce((t,r)=>t+r.vol,0),kgR=vs.filter(r=>r.kg>0&&!r.kgEst).reduce((t,r)=>t+r.vol,0);
+    const pM=Math.round(med/tot*100),pK=Math.round(kgR/tot*100),pc=Math.round((pM+pK)/2);
+    const nv=pc>=80?['🟢','Confiável','#ecfdf5','#047857']:pc>=50?['🟡','Parcial','#fffbeb','#b45309']:['🟠','Estimada','#fff7ed','#c2410c'];
+    const estM=vs.filter(r=>r.est).map(r=>r.nome),estK=vs.filter(r=>r.kgEst).map(r=>r.nome);
+    const li=a=>[...new Set(a)].slice(0,8).map(E).join(', ')+(new Set(a).size>8?' …':'');
+    let h=`<div class="ocg-av" style="background:${nv[2]};color:${nv[3]};border:1px solid ${nv[3]}33"><b>${nv[0]} Análise ${nv[1]} — ${pc}%</b> · ${pM}% dos volumes com medida real · ${pK}% com peso real${estM.length||estK.length?`<details style="margin-top:4px;font-weight:400;color:#475569"><summary style="cursor:pointer">O que está estimado</summary>${estM.length?`<div>📏 Medida estimada (sem profundidade ou dividido): ${li(estM)}</div>`:''}${estK.length?`<div>⚖️ Peso estimado pela área: ${li(estK)}</div>`:''}<div style="color:#94a3b8">Complete em Projetos → produto → Logística (medida embalada e peso real) ou em "Ajustar" na lista abaixo.</div></details>`:''}</div>`;
+    if(c.rec>=0&&c.res&&c.res[c.rec]){
+      const v=VEIC[c.rec],res=c.res[c.rec],sobra=v.L-LIVRE_L-res.len,pk=v.cap>0?c.kg/v.cap:0;
+      if(sobra<1||sobra<v.L*.1||pk>.9){
+        const prox=VEIC[c.rec+1],fp=prox&&!PL?frete(prox.k):0;
+        h+=`<div class="ocg-av ocg-am">⚠️ <b>Carga no limite</b> no ${rot(v.k)}: ${sobra<1||sobra<v.L*.1?'sobram só '+F(Math.max(0,sobra),2)+' m':''}${(sobra<1||sobra<v.L*.1)&&pk>.9?' e ':''}${pk>.9?'usa '+Math.round(pk*100)+'% do peso':''} — qualquer medida maior ou peça a mais pode não caber.${prox?` Com folga: <b>${rot(prox.k)}</b>${fp>0?' (frete '+_orcxBRL(fp)+')':''}.`:' Confirme com a transportadora.'}</div>`;
+      }
+    }
+    return h;
+  }
   function aviso(c,ls,sel){
     const falta=ls.filter(r=>r.falta),i=VEIC.findIndex(v=>v.k===sel),cx=(t,h)=>`<div class="ocg-av ocg-${t}">${h}</div>`;
     if(falta.length)return cx('am',`📏 Falta a medida de ${pl(falta.length,'item','itens')}. Informe na lista abaixo para o sistema indicar o caminhão.`);
     if(!c.n)return cx('am',`Nenhum item do ${PL?'pedido':'orçamento'} vai no caminhão.`);
     if(c.grande)return cx('am','São volumes demais para montar a carga em 3D. Junte as peças pequenas em caixas na lista abaixo.');
     if(c.gigantes.length)return cx('vm',`⛔ ${c.gigantes.map(r=>E(r.nome)).join(', ')}: não cabe em pé nem na carreta. Se vai desmontado, ajuste os volumes na lista abaixo.`);
-    if(c.rec<0)return cx('vm',`⛔ Não cabe em uma carreta: ${c.carretas>1?'precisa de cerca de '+c.carretas+' carretas':'precisa de mais de um veículo'}. ${PL?'O frete do orçamento foi calculado':'O frete calculado aqui é'} de <b>um</b> veículo.`);
+    if(c.rec<0)return cx('vm',`⛔ Não cabe em uma carreta: ${c.carretas>1?'precisa de cerca de '+c.carretas+' carretas':'precisa de mais de um veículo'}. ${PL?'O frete do orçamento foi calculado':'O frete calculado aqui é'} de <b>${PL?'um':(typeof window._orcxCamTotal==='function'?window._orcxCamTotal():1)}</b> ${!PL&&typeof window._orcxCamTotal==='function'&&window._orcxCamTotal()>1?'veículos':'veículo'}.${!PL&&c.carretas>1?` <button type="button" class="orcx-link" onclick="orcxCamSugerir('CARRETA',${c.carretas})">🚛 Usar ${c.carretas} carretas no frete</button>`:''}`);
     if(i>=0&&i<c.rec)return cx('vm',`⛔ A carga não cabe no caminhão ${PL?'do orçamento':'escolhido'} (${rot(sel)}). O menor que leva tudo é <b>${rot(VEIC[c.rec].k)}</b>.`);
     return'';
   }
@@ -109369,12 +109539,12 @@ if(typeof _uxMdRender==='function'){
       const sel=PL?selDoc(dA):_orcxVal('orcx-caminhao')||'TRUCK',c=calcular(ls);ultimo={ls,c};
       if(foco&&!ls.some(r=>r.k===foco&&r.vol))foco=null;
       if(sel!==selAnt||vendo==null){selAnt=sel;const i=VEIC.findIndex(v=>v.k===sel);vendo=PL&&c.rec>=0&&!ls.some(r=>r.falta)?c.rec:i>=0?i:c.rec>=0?c.rec:2;}
-      $('ocg-av').innerHTML=aviso(c,ls,sel);$('ocg-cs').innerHTML=cartoes(c,ls,sel);
+      $('ocg-av').innerHTML=aviso(c,ls,sel)+confMarg(c,ls,sel);$('ocg-cs').innerHTML=cartoes(c,ls,sel);
       try{const w=$('orcx-w-caminhao');if(w)w.classList.toggle('ocg-unif',!PL&&!!c.res);const tt=b.querySelector('.ocg-t');if(tt)tt.textContent=!PL&&c.res?'🚛 Tipo de caminhão e carga':'🚛 Carga do caminhão';$('ocg-cs').classList.toggle('ocg-4',!PL&&!!c.res);}catch(x){}
       // campo da cotação do fracionado fica logo abaixo dos cartões (antes ficava lá embaixo, depois da carga inteira)
       try{const fr=$('orcx-w-frac');if(fr){if(!fr._ocgCasa)fr._ocgCasa=fr.parentNode;const un=!PL&&!!c.res,alvo=un?$('ocg-k'):null;
         if(un&&alvo&&fr.nextSibling!==alvo)alvo.parentNode.insertBefore(fr,alvo);else if(!un&&fr._ocgCasa&&fr.parentNode!==fr._ocgCasa)fr._ocgCasa.appendChild(fr);}}catch(x){}
-      $('ocg-k').innerHTML=!c.n?'':`<span>Volumes <b>${c.n}</b></span><span>Cubagem <b>${F(c.m3,2)} m³</b></span><span>Peso <b>${c.kg>0?F(c.kg,0)+' kg':'—'}</b>${c.semKg?' ('+pl(c.semKg,'item','itens')+' sem peso)':''}</span>${sel==='FRACIONADO'?`<span>Peso cubado <b>${F(c.m3*LOG_CUBAGEM,0)} kg</b></span>`:''}`;
+      $('ocg-k').innerHTML=!c.n?'':`<span>Volumes <b>${c.n}</b></span><span>Cubagem <b>${F(c.m3,2)} m³</b></span><span>Peso <b>${c.kg>0?F(c.kg,0)+' kg':'—'}</b>${c.semKg?' ('+pl(c.semKg,'item','itens')+' sem peso)':''}${(()=>{const n=ls.filter(r=>r.vol&&r.kgEst).length;return n?' <span style="color:#b45309">(~ '+pl(n,'item','itens')+' com peso estimado)</span>':'';})()}</span>${sel==='FRACIONADO'?`<span>Peso cubado <b>${F(c.m3*LOG_CUBAGEM,0)} kg</b></span>`:''}`;
       const ab=abertos||ls.length<=6||ls.some(r=>r.falta),ver=ab?ls:ls.filter((r,i)=>i<5||r.k===foco||r.k===editando);
       $('ocg-ls').innerHTML=`<div class="ocg-t2">O que vai na carga <small>Clique em um item para achar no caminhão</small></div>${ver.map(linhaHtml).join('')}${ls.length>6&&!ls.some(r=>r.falta)?`<button type="button" class="orcx-link" data-abre="1">${abertos?'Mostrar menos':'Ver todos os '+ls.length+' itens'}</button>`:''}`;
       $('ocg-3w').style.display=c.res?'':'none';
@@ -114660,6 +114830,679 @@ function _prodHorasAbrir(k){_prodHorasAberto=_prodHorasAberto===k?'':k;renderPro
   setTimeout(montar,3000);
 })();
 
+</script>
+<script>
+// ── VALOR ZERADO EM INSTALAÇÃO / MOBILIZAÇÃO: CONFIRMAR (2026-12-14, Clabonde) ──────────────────────────────
+// "Se o valor de instalação ou mobilização for zero, confirmar com o usuário se é isso mesmo e se deseja prosseguir."
+// Vale ao sair da aba Valores (Próximo) e na emissão/salvamento. Campo vazio continua sendo erro ("não informado");
+// campo preenchido com 0 abre a confirmação. Confirmado, não pergunta de novo enquanto os valores não mudarem.
+(function(){
+  function zerados(){
+    try{
+      if(typeof _tipoDispensaValores==='function'&&_tipoDispensaValores(ed.tipo))return[];
+      const l=[],z=v=>String(v||'').trim()!==''&&!(moneyToNum(v||'0')>0);
+      if(ed.i_tipo==='Por nossa conta'&&z(ed.vinst))l.push('Serviço de Instalação');
+      if(ed.temMob==='Sim'&&z(ed.vmob))l.push('Mobilização');
+      return l;
+    }catch(e){return[];}
+  }
+  let _res=null;
+  window._emZeroResolver=function(ok){const m=document.getElementById('mo-confirma-zero');if(m)m.remove();if(_res){const r=_res;_res=null;r(!!ok);}};
+  window._emConfirmaZeros=function(){
+    const l=zerados();if(!l.length)return Promise.resolve(true);
+    const sig=l.join('|')+'|'+ed.i_tipo+'|'+ed.temMob+'|'+ed.vinst+'|'+ed.vmob;
+    if(ed._zeroOk===sig)return Promise.resolve(true);
+    return new Promise(resolve=>{
+      _res=v=>{if(v)ed._zeroOk=sig;resolve(v);};
+      const old=document.getElementById('mo-confirma-zero');if(old)old.remove();
+      const m=document.createElement('div');m.id='mo-confirma-zero';
+      m.style.cssText='position:fixed;inset:0;z-index:10060;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45);backdrop-filter:blur(3px)';
+      m.innerHTML=`<div style="background:#fff;border-radius:18px;padding:26px 26px 20px;max-width:480px;width:92%;box-shadow:0 20px 60px rgba(0,0,0,.25);font-family:inherit">
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">
+          <div style="width:36px;height:36px;border-radius:50%;background:#fef3c7;display:flex;align-items:center;justify-content:center;font-size:1.1rem;flex-shrink:0">⚠️</div>
+          <div><div style="font-size:.95rem;font-weight:800;color:#111">Valor zerado</div><div style="font-size:.75rem;color:#6b7280;margin-top:2px">Confira antes de continuar</div></div>
+        </div>
+        <div style="font-size:.84rem;color:#374151;padding:6px 0 6px 12px;border-left:2px solid #fbbf24">${l.map(n=>`<div><b>${n}</b>: R$ 0,00</div>`).join('')}</div>
+        <div style="font-size:.84rem;font-weight:700;color:#111;margin-top:12px">${l.length>1?'Os valores do Serviço de Instalação e da Mobilização são zero mesmo?':(l[0]==='Mobilização'?'O valor da Mobilização é zero mesmo?':'O valor do Serviço de Instalação é zero mesmo?')} Deseja prosseguir assim?</div>
+        <div style="display:flex;gap:10px;margin-top:18px">
+          <button type="button" onclick="_emZeroResolver(false)" style="flex:1;padding:10px;border-radius:10px;border:1.5px solid #e5e7eb;background:#fff;font-size:.82rem;font-weight:700;cursor:pointer;color:#374151;font-family:inherit">Voltar e corrigir</button>
+          <button type="button" onclick="_emZeroResolver(true)" style="flex:1;padding:10px;border-radius:10px;border:none;background:#e91e63;color:#fff;font-size:.82rem;font-weight:700;cursor:pointer;font-family:inherit">Sim, é zero — prosseguir</button>
+        </div></div>`;
+      document.body.appendChild(m);
+    });
+  };
+  function irValores(){try{const i=getTabs().findIndex(t=>t.id==='valores');if(i>=0&&step!==i){step=i;renderEM();}setTimeout(()=>{const e=document.getElementById(ed.i_tipo==='Por nossa conta'&&zerados().includes('Serviço de Instalação')?'em-vi':'em-vm');if(e){e.focus();e.select&&e.select();}},80);}catch(e){}}
+  try{const _sn=stepNext;stepNext=async function(){
+    try{saveSt();const t=getTabs()[step];
+      if(t&&t.id==='valores'&&!validarAba('valores').length){if(!(await _emConfirmaZeros())){irValores();return;}}
+    }catch(e){console.warn('confirma zero',e);}
+    return _sn.apply(this,arguments);};}catch(e){console.warn('confirma zero',e);}
+  try{const _sb=submit;submit=async function(){
+    try{if(typeof _submitPedidoEmAndamento!=='undefined'&&_submitPedidoEmAndamento)return _sb.apply(this,arguments);
+      saveSt();if(!(await _emConfirmaZeros())){irValores();return;}}catch(e){console.warn('confirma zero',e);}
+    return _sb.apply(this,arguments);};}catch(e){console.warn('confirma zero',e);}
+})();
+</script>
+<script>
+// ── REFERÊNCIA DO PROJETO EM CADA ITEM — IGUAL AO GRANDA MOB (2026-12-14, Clabonde) ─────────────────────────────────────
+// "quero o mesmo estilo lá em orçamentos normal igual tá no granda mob… tirar aquele comentário… preenchendo automático pela
+// IA quando ler projeto". Substitui o comentário do item (it.comentCli, que sai da tela e da proposta).
+// • Cada item do orçamento ganha, logo abaixo do nome e da descrição, o campo
+//   "Referência do projeto (ex.: O&J-01.0) — opcional" → it.ref, e em roxo onde a IA achou o item (it.ondeIA).
+// • A leitura do projeto com IA preenche a referência sozinha (campo "referencia" no pedido à IA: tag/código/nº do item
+//   na legenda ou quadro do projeto). Na conferência a referência aparece junto do item.
+// • Proposta em PDF: "Ref. do projeto: X" logo abaixo do nome, em itálico menor e cinza.
+(function(){
+  const E=s=>{try{return _orcxEsc(s);}catch(e){return String(s==null?'':s).replace(/</g,'&lt;');}};
+  const item=id=>orc2&&orc2.doc&&(orc2.doc.produtos||[]).find(x=>x&&x.id===id);
+  window.orc2ItemRef=function(id,v){
+    const it=item(id);if(!it)return;const t=String(v||'').replace(/\s+/g,' ').trim().slice(0,40);
+    if((it.ref||'')===t)return;if(t)it.ref=t;else delete it.ref;
+    try{_orc2GuardarRascunho();}catch(e){}
+  };
+  function campos(){
+    try{const box=document.getElementById('orc2-lista-prod');if(!box)return;
+      box.querySelectorAll('button[onclick^="orc2RemoverProduto("]').forEach(b=>{
+        const m=(b.getAttribute('onclick')||'').match(/orc2RemoverProduto\('([^']+)'\)/);if(!m)return;
+        const card=b.closest('.orc2-item');if(!card||card.querySelector(':scope > .orc2-ref'))return;
+        const it=item(m[1]);if(!it)return;
+        const onde=String(it.ondeIA||'');
+        const d=document.createElement('div');d.className='orc2-ref';d.style.cssText='margin:2px 0 0;max-width:560px';
+        d.innerHTML=`<input type="text" class="fc no-upper" maxlength="40" style="margin-top:4px;font-size:.7rem;padding:4px 8px;text-transform:none" placeholder="Referência do projeto (ex.: O&amp;J-01.0) — opcional" value="${E(it.ref||'')}" onchange="orc2ItemRef('${E(m[1])}',this.value)" onkeydown="if(event.key==='Enter')this.blur()">`
+          +(onde?`<div style="font-size:.66rem;color:#6d28d9;margin-top:2px">${E(onde)}</div>`:'');
+        const h=card.querySelector(':scope > .h'),col=h&&h.querySelector(':scope > div');
+        if(col){d.onclick=ev=>ev.stopPropagation();col.appendChild(d);}else if(h)h.after(d);else card.appendChild(d);
+      });
+    }catch(e){console.warn('referência do item',e);}
+  }
+  if(typeof _orc2RenderListaProdutos==='function'){const _l=_orc2RenderListaProdutos;_orc2RenderListaProdutos=function(){const r=_l.apply(this,arguments);campos();return r;};}
+  if(typeof _orc2ReRenderProdutos==='function'){const _r=_orc2ReRenderProdutos;_orc2ReRenderProdutos=function(){const r=_r.apply(this,arguments);campos();return r;};}
+  // proposta: "Ref. do projeto" logo abaixo do nome (desenho em itálico pelo _nc no didDrawCell)
+  if(typeof _orc8PdfBody==='function'){const _pb=_orc8PdfBody;_orc8PdfBody=function(d,linhasDesc){
+    const r=_pb.apply(this,arguments);
+    try{(r&&r.body||[]).forEach(row=>{const c=row&&row[1];if(!c||typeof c!=='object'||!c._pid||c._nc)return;
+      const it=((d&&d.produtos)||[]).find(x=>x&&x.id===c._pid);const t=it&&String(it.ref||'').trim();if(!t)return;
+      const lc=linhasDesc('x','Ref. do projeto: '+t).b;if(!lc.length)return;
+      const ls=String(c.content||'').split('\n'),nt=c._nt||1;
+      c.content=ls.slice(0,nt).concat(lc,ls.slice(nt)).join('\n');c._nc=lc.length;});}catch(e){console.warn('referência no pdf',e);}
+    return r;};}
+  // ── IA: pede e guarda a referência ──
+  try{if(typeof ORC2_IA_SCHEMA!=='undefined'){const S=ORC2_IA_SCHEMA.properties.itens.items;
+    if(!S.properties.referencia){S.properties.referencia={type:'string'};S.required=(S.required||[]).concat(['referencia']);}}}catch(e){console.warn('schema referência',e);}
+  if(typeof _orc2IaPrompt==='function'){const _p=_orc2IaPrompt;_orc2IaPrompt=function(){
+    return _p.apply(this,arguments)+'\n\nREFERÊNCIA DO PROJETO (campo "referencia" de cada item)\n- É o código com que o PROJETO identifica o item: tag/código (ex.: "CV-01", "O&J-01.0", "FC-02", "T1"), ou o número do item na legenda / quadro de comunicação visual / tabela do projeto (ex.: "06"). Sempre preencha quando o projeto numerar ou codificar o item; vazio só se não houver nenhum código nem número.';};}
+  if(typeof _orc2IaNormItem==='function'){const _n=_orc2IaNormItem;_orc2IaNormItem=function(raw){const r=_n.apply(this,arguments);
+    try{r.ref=String((raw&&raw.referencia)||'').trim().slice(0,40);}catch(e){}return r;};}
+  // ao adicionar: cada produto criado leva a referência e o "onde" da linha da IA que o gerou
+  let cur=null;
+  if(typeof _orc2IaCalc==='function'){const _c=_orc2IaCalc;_orc2IaCalc=function(it){if(window._orcRefAdd)cur=it;return _c.apply(this,arguments);};}
+  if(typeof _orc11ItemConfig==='function'){const _ic=_orc11ItemConfig;_orc11ItemConfig=function(it){const x=_ic.apply(this,arguments);
+    try{if(x&&it){if(it.ref)x.ref=it.ref;else x.ref=x.ref||'';if(it.onde)x.ondeIA=it.onde;}}catch(e){}return x;};}
+  if(typeof orc2IaAdicionar==='function'){const _a=orc2IaAdicionar;orc2IaAdicionar=function(){
+    const d=orc2&&orc2.doc;if(!d||!Array.isArray(d.produtos))return _a.apply(this,arguments);
+    const arr=d.produtos;window._orcRefAdd=true;cur=null;
+    Object.defineProperty(arr,'push',{configurable:true,writable:true,enumerable:false,value:function(){
+      for(const x of arguments){try{if(x&&typeof x==='object'&&x.ref===undefined&&cur){if(cur.ref)x.ref=cur.ref;if(cur.onde)x.ondeIA=cur.onde;}}catch(e){}}
+      return Array.prototype.push.apply(this,arguments);}});
+    try{return _a.apply(this,arguments);}
+    finally{window._orcRefAdd=false;cur=null;try{delete arr.push;}catch(e){}
+      try{(arr||[]).forEach(x=>{if(x&&x.ref==='')delete x.ref;});}catch(e){}}
+  };}
+  // conferência: referência junto do item
+  if(typeof _orc2IaHtmlLinha==='function'){const _hl=_orc2IaHtmlLinha;_orc2IaHtmlLinha=function(it,i){const h=_hl.apply(this,arguments);
+    try{if(it&&it.ref){const tag=`<div style="font-size:.66rem;font-weight:800;color:#4f46e5;margin-top:1px">Ref. ${E(it.ref)}</div>`;
+      const a=h.indexOf('<div class="iax-n">');if(a>=0){const k=h.indexOf('</div>',a);if(k>0)return h.slice(0,k+6)+tag+h.slice(k+6);}
+      const k=h.indexOf('</td>',h.indexOf('</td>')+5);if(k>0)return h.slice(0,k)+tag+h.slice(k);}}catch(e){}
+    return h;};}
+})();
+</script>
+<script>
+// ── OMODA & JAECOO: "BASE ESTÁ INCLUSA NO VALOR" NA DESCRIÇÃO DOS TOTENS (2026-12-14, Clabonde) ───────────────────────────
+// "todos os totens da omoda que tão no caderno cadastre na descrição deles que a BASE ESTÁ INCLUSA NO VALOR".
+// Carga única (flag cfg.migOjTotemBase20261214), roda no navegador de quem pode editar produtos: em cada produto do caderno
+// OMODA & JAECOO que é TOTEM, acrescenta na descrição técnica (ficha.desc) a parte "base_inclusa" → linha
+// "Base está inclusa no valor." (sai no caderno, na proposta e em tudo que usa _pfDescricaoAuto). Se o totem ainda não
+// tinha descrição conferida, parte da sugestão automática atual. Não duplica (confere a parte antes) e registra no histórico.
+(function(){
+  const FLAG='migOjTotemBase20261214',K='base_inclusa';
+  let rodando=false;
+  const ehTotemOJ=p=>p&&_cadNorm(p.categoria)===_cadNorm('OMODA & JAECOO')&&/TOTEM/.test(_cadNorm((p.nome||'')+' '+(p.tipoProduto||'')));
+  async function rodar(){
+    if(rodando)return;rodando=true;
+    try{
+      const agora=new Date().toISOString(),q=(usuarioLogado&&usuarioLogado.nomeExibicao)||'Sistema';
+      const lista=(cfg.produtos||[]).filter(ehTotemOJ);let n=0;
+      for(const p of lista){
+        try{
+          let mudou=false;
+          const r=await window._fbProdFichaTx(p.id,x=>{
+            let d=x.desc&&Array.isArray(x.desc.ordem)?x.desc:null;
+            if(!d){let sg={ordem:[],partes:{}};try{sg=_pfdSugestao(p)||sg;}catch(e){}d={ordem:(sg.ordem||[]).slice(),partes:JSON.parse(JSON.stringify(sg.partes||{}))};}
+            if(d.ordem.includes(K))return x;
+            d.ordem=d.ordem.concat(K);d.partes=Object.assign({},d.partes||{},{[K]:{rotulo:'Base',txt:'está inclusa no valor',mps:[]}});
+            d.em=agora;d.por=q;x.desc=d;mudou=true;
+            x.historico=Array.isArray(x.historico)?x.historico:[];
+            x.historico.push({em:agora,por:q,acao:'Descrição alterada',det:'Acrescentado "Base está inclusa no valor" (pedido do Clabonde)'});
+            return x;});
+          try{_pfFicha[p.id]=r;}catch(e){}
+          if(mudou)n++;
+        }catch(e){console.warn('base inclusa totem',p.codigo,e);}
+      }
+      cfg[FLAG]=agora;await window._fbUpdateCfgField([FLAG],agora);
+      try{localStorage.setItem('gcore_cfg',JSON.stringify(cfg));}catch(e){}
+      if(n)toast('📚 OMODA & JAECOO: '+n+(n===1?' totem agora diz':' totens agora dizem')+' "Base está inclusa no valor" na descrição','tok');
+      try{renderComercialProdutos();}catch(e){}
+    }catch(e){console.warn('base inclusa totens OJ',e);delete cfg[FLAG];}
+    finally{rodando=false;}
+  }
+  let n=0;const tm=setInterval(()=>{n++;
+    try{if(typeof cfg!=='undefined'&&cfg&&cfg[FLAG]){clearInterval(tm);return;}
+      if(typeof usuarioLogado!=='undefined'&&usuarioLogado&&window._fbProdFichaTx&&window._fbUpdateCfgField&&cfg&&(cfg.produtos||[]).length>0&&cfg.migOmodaJaecoo20261018&&typeof _prodPodeEditar==='function'&&_prodPodeEditar()&&n>=8){clearInterval(tm);rodar();}}catch(e){console.warn('base inclusa',e);}
+    if(n>300)clearInterval(tm);},2000);
+})();
+</script>
+<script>
+// ── ORÇAMENTO → CHUMBADOR NOS OPERACIONAIS (2026-12-14, Clabonde) ─────────────────────────────────────────────────────
+// "precisamos ter nos orçamentos lá nos operacionais uma questão de se terá chumbador no pedido sempre que detectar que tem
+// totem, e tendo chumbador precisa calcular o frete para chumbador. coloca 3 reais o km rodado, ida".
+// • Tem item TOTEM no orçamento → aparece no bloco do frete "🔩 Este pedido terá chumbador?" (Sim/Não), OBRIGATÓRIO:
+//   sem responder não abre o Resumo, não fecha os Operacionais e não gera o PDF (mesmo padrão dos dias de instalação).
+// • Sim → linha "Frete do chumbador" = km (Ponta Grossa → obra, só ida) × R$ 3,00, categoria frete (some junto com o
+//   frete quando o frete não é por nossa conta). Campo gravado em operacionais.campos['orcx-chumb'].
+// • Virar pedido / Ganhou no CRM: a emissão já vem com "Esta obra tem chumbador?" e "Tem frete para chumbador?" + valor
+//   (o frete do chumbador é parte do Valor do Frete, regra da emissão de 2026-10-02).
+(function(){
+  'use strict';
+  const RS_KM=3,ID='orcx-chumb';
+  try{if(typeof ORCX_CAMPOS!=='undefined'&&ORCX_CAMPOS.indexOf(ID)<0)ORCX_CAMPOS.push(ID);}catch(e){}
+  const N=t=>String(t||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase();
+  const temTotem=d=>!!(d&&(d.produtos||[]).some(it=>it&&/\bTOTE(M|NS)\b/.test(N([it.nomeCurto,it.nome,it.tipoProduto].join(' ')))));
+  window._orcTemTotem=temTotem;
+  const doc=()=>typeof orc2!=='undefined'&&orc2&&orc2.doc;
+  const valor=()=>{const el=document.getElementById(ID);if(el)return el.value||'';const d=doc();return((d&&d.operacionais&&d.operacionais.campos)||{})[ID]||'';};
+  function pendente(){const d=doc();if(!d||d.tipo==='produto'||!temTotem(d))return false;const v=valor();return v!=='SIM'&&v!=='NÃO';}
+  window._orcChumbPendente=pendente;
+  if(typeof _orcxRestaurar==='function'){const _rs=_orcxRestaurar;_orcxRestaurar=function(d){if(d){const el=document.getElementById(ID);if(el)el.value=d[ID]||'';}return _rs.apply(this,arguments);};}
+  // cálculo
+  if(typeof _orcxContas==='function'){const _c=_orcxContas;_orcxContas=function(){
+    const r=_c.apply(this,arguments);
+    try{if(r&&temTotem(doc())&&_orcxVal(ID)==='SIM'){const km=_orcxNum('orcx-distancia');const v=_orcxArred(km*RS_KM,2);
+      if(v>0){r.itens.push({icon:'🔩',nome:'Frete do chumbador',detalhe:km+' km (Ponta Grossa → obra, só ida) × '+_orcxBRL(RS_KM)+'/km',valor:v,categoria:'frete'});
+        r.total=_orcxArred(r.total+v,2);r.totalFrete=_orcxArred((r.totalFrete||0)+v,2);r.totalInstalacao=_orcxArred(r.total-r.totalFrete,2);}}}catch(e){console.warn('frete do chumbador',e);}
+    return r;};}
+  // tela
+  function tela(){
+    const w=document.getElementById('orcx-w-chumb');if(!w)return;const d=doc(),tt=temTotem(d);w.style.display=tt?'':'none';
+    const h=document.getElementById('orcx-chumb-hint');if(!h||!tt)return;const v=valor(),km=_orcxNum('orcx-distancia');
+    if(v==='SIM')h.innerHTML=km>0?'<span style="color:#0f766e;font-weight:700">🚚 Frete do chumbador: '+km+' km (só ida) × '+_orcxBRL(RS_KM)+' = '+_orcxBRL(km*RS_KM)+' — entra no frete</span>':'<span style="color:#b45309;font-weight:700">Informe a cidade/distância pra calcular o frete do chumbador</span>';
+    else if(v==='NÃO')h.innerHTML='<span style="color:#64748b">Sem chumbador — sem frete de chumbador.</span>';
+    else h.innerHTML='<span style="color:#b91c1c;font-weight:700">⚠️ Tem totem neste orçamento: responda se o pedido terá chumbador</span>';
+  }
+  if(typeof orcxAtualizarVisibilidade==='function'){const _v=orcxAtualizarVisibilidade;orcxAtualizarVisibilidade=function(){const r=_v.apply(this,arguments);try{tela();}catch(e){}return r;};}
+  if(typeof orcxRenderResultado==='function'){const _r=orcxRenderResultado;orcxRenderResultado=function(){const r=_r.apply(this,arguments);try{tela();}catch(e){}return r;};}
+  function barrar(onde){
+    if(!pendente())return false;
+    toast('🔩 Tem totem no orçamento: informe se terá chumbador — obrigatório antes de '+onde,'terr');
+    try{tela();const w=document.getElementById('orcx-w-chumb');if(w){w.scrollIntoView({behavior:'smooth',block:'center'});w.style.outline='2px solid #fca5a5';w.style.borderRadius='10px';setTimeout(()=>{w.style.outline='';},1800);}}catch(x){}
+    return true;
+  }
+  if(typeof orc2SetAba==='function'){const _a=orc2SetAba;orc2SetAba=function(a){
+    try{const atual=orc2&&orc2.aba;const princ=orc2&&orc2.doc&&orc2.doc.tipo==='operacionais'?'operacionais':'produtos';
+      if(a==='resumo'||(atual==='operacionais'&&a!=='operacionais'&&princ!=='operacionais')){
+        if(pendente()&&atual!=='operacionais'&&a==='resumo'){toast('🔩 Tem totem no orçamento: informe nos Operacionais se terá chumbador','terr');return _a.call(this,'operacionais');}
+        if(barrar(a==='resumo'?'abrir o Resumo/valores':'fechar os Operacionais'))return;}}catch(e){console.warn('chumbador',e);}
+    return _a.apply(this,arguments);};}
+  if(typeof orc2Pdf==='function'){const _p=orc2Pdf;orc2Pdf=async function(){try{_orc2PuxarOperacionais();}catch(e){}
+    if(pendente()){toast('🔩 Tem totem no orçamento: informe nos Operacionais se terá chumbador — obrigatório antes de gerar o PDF','terr');try{if(orc2.aba!=='operacionais')orc2SetAba('operacionais');setTimeout(()=>barrar('gerar o PDF'),300);}catch(e){}return;}
+    return _p.apply(this,arguments);};}
+  // emissão preenchida pelo orçamento
+  if(typeof _orc5PreencherEmissao==='function'){const _e=_orc5PreencherEmissao;_orc5PreencherEmissao=function(e){
+    const r=_e.apply(this,arguments);
+    try{const o=window._orcVirarDoc||(e&&e.id&&_orc5OrcDoCard(e.id)[0]);if(o&&typeof ed!=='undefined'&&ed&&temTotem(o)){
+      const v=((o.operacionais&&o.operacionais.campos)||{})[ID];
+      if(v==='SIM'&&!ed.chumbador)ed.chumbador='Sim';else if(v==='NÃO'&&!ed.chumbador)ed.chumbador='Não';
+      const it=((o.operacionais&&o.operacionais.resultado&&o.operacionais.resultado.itens)||[]).find(i=>i&&i.nome==='Frete do chumbador');
+      if(v==='SIM'&&it&&ed.f_tipo==='Por nossa conta'&&ed.vfrete){if(!ed.frete_chumb)ed.frete_chumb='Sim';if(ed.frete_chumb==='Sim'&&!ed.vfrete_chumb)ed.vfrete_chumb=_fmtValorPdf(_orcxArred(it.valor,2));}
+    }}catch(x){console.warn('chumbador → emissão',x);}
+    return r;};}
+})();
+</script>
+<script>
+// ── LEITURA ÚNICA: COMUNICAÇÃO VISUAL + MOBILIÁRIO (2026-12-14, Clabonde) ─────────────────────────────────────────────
+// "hoje estou tendo que ir em granda mob e ler lá e depois ir no orçamentos de cv e ler lá; uma leitura só já não poderia
+// separar os orçamentos e já ir os móveis lá no granda mob e a comunicação visual vir no granda?"
+// • A leitura de projeto do Orçamentos (CV) passa a pedir também os MÓVEIS, numa lista separada ("moveis"), já relacionados
+//   com a LPU do Granda Mob (mesmas regras da leitura do Granda Mob). Só pra quem tem acesso ao Granda Mob; pros outros a
+//   IA devolve "moveis" vazio. Os móveis NÃO entram nos itens de comunicação visual.
+// • Na conferência aparece o quadro "🪑 Mobiliário → Granda Mob" com os móveis achados e o botão que abre um orçamento novo
+//   no Granda Mob (cliente, cidade/UF e card do CRM do orçamento de CV) com a conferência pronta — sem ler o projeto de novo.
+(function(){
+  'use strict';
+  if(typeof ORC2_IA_SCHEMA==='undefined')return;
+  const ITEM={type:'object',additionalProperties:false,required:['descricao','referencia','ambiente','quantidade','lpu_id','largura_m','altura_m','confianca','onde','observacao','imagem'],properties:{
+    referencia:{type:'string'},imagem:{type:'integer'},descricao:{type:'string'},ambiente:{type:'string'},quantidade:{type:'integer'},lpu_id:{type:'string'},largura_m:{type:'number'},altura_m:{type:'number'},
+    confianca:{type:'string',enum:['alta','media','baixa']},onde:{type:'string'},observacao:{type:'string'}}};
+  try{ORC2_IA_SCHEMA.properties.moveis={type:'array',items:ITEM};if(ORC2_IA_SCHEMA.required.indexOf('moveis')<0)ORC2_IA_SCHEMA.required.push('moveis');}catch(e){console.warn('schema móveis',e);}
+  const temMob=()=>{try{return!!(window._gmAcesso&&window._gmAcesso()&&window._gmIaMobPrompt);}catch(e){return false;}};
+  const E=t=>{try{return _orcxEsc(t);}catch(e){return String(t==null?'':t).replace(/</g,'&lt;');}};
+  if(typeof _orc2IaPrompt==='function'){const _p=_orc2IaPrompt;_orc2IaPrompt=function(){
+    let extra='';try{extra=temMob()?window._gmIaMobPrompt():'\n\nMÓVEIS: não liste móveis em lugar nenhum; "moveis" = [] sempre.';}catch(e){extra='\n\n"moveis" = [] sempre.';}
+    return _p.apply(this,arguments)+extra;};}
+  if(typeof orc2IaLerArquivo==='function'){const _l=orc2IaLerArquivo;orc2IaLerArquivo=async function(){
+    const r=await _l.apply(this,arguments);
+    try{const ia=orc2&&orc2.ia;if(ia&&ia.status==='ok'&&ia.bruto&&Array.isArray(ia.bruto.moveis)&&!ia.moveis){ia.moveis=ia.bruto.moveis;if(ia.moveis.length&&temMob())_orc2ReRenderProdutos();}}catch(e){console.warn('móveis da leitura',e);}
+    return r;};}
+  function quadro(){
+    const ia=orc2&&orc2.ia;if(!ia||ia.status!=='ok'||!temMob())return'';
+    const mv=ia.moveis||(ia.bruto&&ia.bruto.moveis)||[];if(!mv.length)return'';
+    const n=mv.reduce((s,m)=>s+Math.max(1,parseInt(m.quantidade)||1),0);
+    return`<div class="orc2-mob-card" style="margin-top:14px;border:1.5px solid #c7d2fe;background:#f5f7ff;border-radius:12px;padding:12px 14px">
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:220px"><b style="font-size:.86rem;color:#243e80">🪑 Mobiliário → Granda Mob</b>
+        <div style="font-size:.74rem;color:#475569;margin-top:2px">A mesma leitura achou <b>${mv.length} ${mv.length===1?'móvel':'móveis'}</b> (${n} ${n===1?'peça':'peças'}). Eles não entram neste orçamento de comunicação visual — vão pra um orçamento do Granda Mob, já relacionados com a LPU.</div></div>
+        ${ia.mobEnviado?`<span style="font-size:.74rem;font-weight:800;color:#047857">✅ Enviado ao Granda Mob</span> <button type="button" class="orc2-btn" onclick="orc2IaMobEnviar()">Abrir de novo</button>`:`<button type="button" class="orc2-btn pri" style="background:#243e80" onclick="orc2IaMobEnviar()">🪑 Abrir no Granda Mob</button>`}</div>
+      <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px">${mv.slice(0,12).map(m=>`<div style="font-size:.74rem;color:#334155">• ${E(m.descricao||'Móvel')}${(parseInt(m.quantidade)||1)>1?' <b>×'+(parseInt(m.quantidade)||1)+'</b>':''}${m.ambiente?' <span style="color:#94a3b8">· '+E(m.ambiente)+'</span>':''}${m.lpu_id?' <span style="color:#4f46e5;font-weight:700">· '+E(String(m.lpu_id).toUpperCase().replace(/^OJM(\d+)$/,'OJM-$1'))+'</span>':' <span style="color:#b45309">· fora da LPU</span>'}</div>`).join('')}${mv.length>12?`<div style="font-size:.72rem;color:#64748b">… e mais ${mv.length-12}</div>`:''}</div></div>`;
+  }
+  if(typeof _orc2IaHtmlBox==='function'){const _b=_orc2IaHtmlBox;_orc2IaHtmlBox=function(){
+    const h=_b.apply(this,arguments);let q='';try{q=quadro();}catch(e){console.warn('quadro móveis',e);}
+    if(!q||!h)return h;const i=h.lastIndexOf('</div>');return i>=0?h.slice(0,i)+q+h.slice(i):h+q;};}
+  window.orc2IaMobEnviar=function(){
+    const ia=orc2&&orc2.ia,d=orc2&&orc2.doc;if(!ia||!window._gmReceberLeitura)return;
+    const mv=ia.moveis||(ia.bruto&&ia.bruto.moveis)||[];if(!mv.length)return;
+    const pj=(d&&d.projeto)||{};
+    try{_orc2PuxarOperacionais();}catch(e){}try{_orc2GuardarRascunho();}catch(e){}
+    let num='';try{num=d&&d.id?_orc4Numero(d):'';}catch(e){}
+    const ok=window._gmReceberLeitura({moveis:mv,imgs:ia.imgs||[],arquivo:ia.arquivo,modelo:ia.modelo,paginas:ia.paginas,
+      cliente:pj.empresa||ia.cliente||'',cidade:pj.cidade||ia.cidade||'',uf:pj.uf||ia.uf||'',crmId:(d&&d.crm&&d.crm.id)||'',orcNumero:num});
+    if(ok)ia.mobEnviado=true;
+  };
+})();
+</script>
+<script>
+// ── SEM PRODUÇÃO NA FÁBRICA / SÓ OPERACIONAIS → FORA DE PROJETOS (2026-12-14, Clabonde) ──────────────────────────────────
+// "este pedido é apenas operacional e não tem nada com projetos, então tire ele da lista de projetos; sempre que algo não
+// tiver produção na fábrica você pode tirar, não passa por projetos quando for somente custos operacionais — vai direto pra
+// planejamento". Caso: OS 511 BURGER KING PETROLINA "Novo deslocamento de equipe".
+// • A etapa "projeto" entra nas etapas de fábrica (LP_ETAPAS_FABRICA): pedido sem fábrica não tem etapa de Projeto, então
+//   some da lista de Projetos, dos indicadores e avisos de Projetos e a etapa fica "não se aplica" no Pipeline.
+// • "Sem fábrica" = Produção na fábrica = Não (emissão / Editar Valores) OU pedido só de custos operacionais: tem
+//   operacionais, valor bruto > 0 e líquido de produto zerado. Garantia/retrabalho sem valor continua como antes.
+// • Compras e Planejamento não mudam.
+(function(){
+  try{if(typeof LP_ETAPAS_FABRICA!=='undefined'&&LP_ETAPAS_FABRICA.indexOf('projeto')<0)LP_ETAPAS_FABRICA.push('projeto');}catch(e){console.warn('etapas fábrica',e);}
+  if(typeof _lpTemFabrica!=='function')return;
+  const _tf=_lpTemFabrica,cache=new WeakMap();
+  function soOperacional(p){
+    if(!p||p.isChumbador||typeof pedidoToVendaRow!=='function')return false;
+    const c=cache.get(p),agora=Date.now();if(c&&agora-c.t<4000)return c.v;
+    let v=false;try{const r=pedidoToVendaRow(p)||{};v=(Number(r.op)||0)>0.005&&(Number(r.br)||0)>0.005&&(Number(r.lq)||0)<=0.005;}catch(e){}
+    cache.set(p,{t:agora,v});return v;
+  }
+  window._lpSoOperacional=soOperacional;
+  _lpTemFabrica=function(p){return _tf.apply(this,arguments)&&!soOperacional(p);};
+})();
+</script>
+<script>
+// ── GARANTIA / RETRABALHO COM OS PASSOS NORMAIS DA PRODUÇÃO (2026-12-14, Clabonde) ───────────────────────────────────────
+// "pedido de garantias e retrabalho ter os passos de produção normal para o pessoal dizer que etapas tem e qual o valor de
+// horas por etapa". Esses pedidos não têm itens de produção (não vêm do PDF de venda), então o "PRODUZIR" era só um ✓.
+// • Ao abrir o Checklist de Produção de um pedido de Garantia/Retrabalho que tem fábrica, sem itens e com a produção ainda
+//   sem baixa, o sistema cria 1 item ("GARANTIA / RETRABALHO — JOB/cliente", valor = bruto do pedido, 0 se não tiver) e o checklist passa a ter o
+//   mesmo PRODUZIR das vendas: os setores (Router, Plasma, Solda, ACM, Letra caixa, Adesivo/P1, Acabamento, Elétrica,
+//   Pintura) com N/A pra dizer quais etapas tem, % por setor e ⏱ horas a produzir por etapa (entra em "Horas a produzir").
+// • Dá pra renomear ou dividir em mais itens pelo "✏️ Editar itens", como nas vendas. Pedido já pronto não é mexido.
+(function(){
+  if(typeof prodAbrirChecklist!=='function')return;
+  const ehGar=p=>/garantia|retrabalho/i.test(String((p&&(p.tipo||p.tipoPedido))||''));
+  const _a=prodAbrirChecklist;let criando=false;
+  window._prodGarantiaPrecisaItem=p=>!!(p&&ehGar(p)&&!p.isChumbador&&_lpTemFabrica(p)&&!((p.itensProducao||[]).length)&&!(p.lpBaixas&&p.lpBaixas.producao));
+  prodAbrirChecklist=function(pedidoId){
+    const p=(typeof pedidos!=='undefined'?pedidos:[]).find(x=>x.id===pedidoId);
+    if(!criando&&window._prodGarantiaPrecisaItem(p)){
+      criando=true;
+      const q=(usuarioLogado&&(usuarioLogado.nomeExibicao||usuarioLogado.email))||'—';
+      const ref=String(p.job||p.nomeFantasia||p.cliente||'').trim();
+      p.itensProducao=[{id:'itp_'+Math.random().toString(36).slice(2,10),nome:('GARANTIA / RETRABALHO'+(ref?' — '+ref:'')).toUpperCase().slice(0,300),valor:(()=>{try{const b=Number(pedidoToVendaRow(p).br)||0;return b>0?Math.round(b*100)/100:0;}catch(e){return 0;}})(),percentual:0,autoGarantia:true}];
+      p.itensProducaoOrigem='garantia';p.itensProducaoEditadoEm=new Date().toISOString();p.itensProducaoEditadoPor=q;
+      Promise.resolve().then(()=>savePedidoFS(p)).then(()=>toast('🛠️ Item de produção criado pra esta garantia — marque as etapas que tem (N/A no que não tem) e as horas','tok'))
+        .catch(e=>{console.warn('item da garantia',e);toast('Não consegui salvar o item da garantia: '+(e.message||e),'terr');})
+        .finally(()=>{criando=false;});
+    }
+    return _a.apply(this,arguments);
+  };
+})();
+</script>
+<script>
+// ── ART AUTOMÁTICA NOS OPERACIONAIS DO ORÇAMENTO (2026-12-14, Clabonde) ──────────────────────────────────────────────────
+// "quero que o sistema identifique automaticamente quando um orçamento precisa de ART — quase tudo precisa (fachada de shopping,
+// instalações externas); só não pede quando não oferece risco a terceiros (adesivo, placas internas, coisas pequenas que não
+// vão cair e atingir alguém)". Limites aprovados: 1,5 m e 2 m².
+// PRECISA DE ART (basta um): elevação no orçamento · ACM a instalar · item estrutural/pesado (totem, letreiro, letra caixa,
+//   fachada, painel, testeira, pórtico, estrutura metálica, luminoso, back/front light, revestimento, cobertura, marquise) ·
+//   item com elétrica (LED, iluminação, luminoso, neon) · item grande (maior medida > 1,5 m ou área > 2 m²) · plano de
+//   rigging · condição de shopping / aeroporto / indústria / trabalhos específicos.
+// NÃO PRECISA: só quando todos os itens são de baixo risco (adesivo, vinil, envelopamento, impressão, placa interna,
+//   pictograma, sinalização interna) pequenos, sem elevação e sem ACM.
+// • O toggle 📋 ART se ajusta sozinho e mostra o motivo embaixo. Desligar quando o sistema manda ART pede um motivo (fica
+//   gravado com nome e data); ligar quando o sistema diz que não precisa é livre.
+// • Orçamentos que já tinham operacionais antes desta versão não mudam sozinhos (pra não mexer em proposta já enviada):
+//   só mostram a sugestão do sistema.
+(function(){
+  'use strict';
+  if(typeof _orcxContas!=='function'||typeof ORCX_CAMPOS==='undefined')return;
+  ['orcx-art-v','orcx-art-man','orcx-art-motivo'].forEach(id=>{if(ORCX_CAMPOS.indexOf(id)<0)ORCX_CAMPOS.push(id);});
+  const N=t=>String(t||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase();
+  const ESTR=/\b(TOTE(M|NS)|LETREIROS?|LETRAS? CAIXA|FACHADAS?|PAINE(L|IS)|TESTEIRAS?|PORTICOS?|ESTRUTURAS? METALICAS?|LUMINOSOS?|BACK ?LIGHT|FRONT ?LIGHT|REVESTIMENTOS?|COBERTURAS?|MARQUISES?|MONOLITOS?)\b/;
+  const ELET=/\b(LED|LEDS|ILUMINAC|ILUMINAD|LUMINOSO|NEON|REFLETOR)/;
+  const LEVE=/\b(ADESIVOS?|VINIL|ENVELOPAMENTO|IMPRESS|PLACAS? INTERNAS?|PICTOGRAMAS?|SINALIZACAO INTERNA|SINALIZACAO SECUNDARIA|PELICULA|LONA)/;
+  const doc=()=>typeof orc2!=='undefined'&&orc2&&orc2.doc;
+  const el=id=>document.getElementById(id);
+  const val=id=>{const e=el(id);return e?e.value:'';};
+  const set=(id,v)=>{const e=el(id);if(e)e.value=v;};
+  const num=v=>parseFloat(String(v==null?'':v).replace(',','.'))||0;
+  function avaliar(){
+    const d=doc();const mot=[];if(!d)return{precisa:false,motivos:mot,aplica:false};
+    const esc=(d.operacionais&&d.operacionais.escopo)||{};
+    const aplica=d.tipo!=='produto'&&(!esc.inst||esc.inst==='nossa');
+    for(let i=1;i<=3;i++){const t=val('orcx-el-tipo-'+i),q=num(val('orcx-el-qtd-'+i));if(t&&t!=='NENHUM'&&q>0){mot.push('tem elevação ('+t.toLowerCase()+')');break;}}
+    if(!mot.length&&esc.elev==='cliente')mot.push('tem elevação (por conta do cliente)');
+    if(num(val('orcx-m2-acm'))>0)mot.push('tem ACM a instalar');
+    if(String(val('orcx-rigging')).toUpperCase()==='SIM')mot.push('tem plano de rigging');
+    const cond=N(val('orcx-condicao'));if(/SHOPPING|AEROPORTO|INDUSTRIA|ESPECIFICOS/.test(cond))mot.push('condição '+val('orcx-condicao').toLowerCase());
+    const est=[],ele=[],gr=[];
+    (d.produtos||[]).forEach(it=>{if(!it)return;const nm=N([it.nomeCurto,it.nome,it.tipoProduto].join(' '));const curto=String(it.nomeCurto||it.nome||'item').split(' — ')[0].slice(0,40);
+      const estrutural=it.tipo==='letra'||it.tipo==='fachada'||ESTR.test(nm),eletrico=ELET.test(nm),leve=LEVE.test(nm)&&!estrutural&&!eletrico;
+      if(estrutural)est.push(curto);if(eletrico)ele.push(curto);
+      if(!leve){const l=num(it.largura),a=num(it.altura);if(Math.max(l,a)>1.5||l*a>2)gr.push(curto+' ('+String(l).replace('.',',')+' × '+String(a).replace('.',',')+' m)');}});
+    const lst=a=>a.slice(0,2).join(', ')+(a.length>2?' e mais '+(a.length-2):'');
+    if(est.length)mot.push('item estrutural: '+lst(est));
+    if(ele.length)mot.push('item com elétrica: '+lst(ele));
+    if(gr.length)mot.push('item grande: '+lst(gr));
+    return{precisa:mot.length>0,motivos:mot,aplica};
+  }
+  window._orcArtAvaliar=avaliar;
+  // aplica antes de cada conta (não na janela de revisão, que lê de _orcxFonte)
+  const _c=_orcxContas;
+  _orcxContas=function(){
+    try{if(!_orcxFonte&&el('orcx-art')&&doc()){
+      const a=avaliar(),v=val('orcx-art-v');
+      if(a.aplica&&v!=='L'){
+        if(v!=='1')set('orcx-art-v','1');
+        const man=val('orcx-art-man'),atual=String(val('orcx-art')).toUpperCase()==='SIM'?'SIM':'NÃO';
+        if(a.precisa){if(atual!=='SIM'&&!(man==='1'&&val('orcx-art-motivo'))){set('orcx-art','SIM');set('orcx-art-man','');set('orcx-art-motivo','');}}
+        else if(man!=='1'&&atual!=='NÃO')set('orcx-art','NÃO');
+      }}}catch(e){console.warn('ART automática',e);}
+    return _c.apply(this,arguments);
+  };
+  // desligar a ART que o sistema mandou ligar = motivo obrigatório
+  if(typeof orcxAlternar==='function'){const _al=orcxAlternar;orcxAlternar=function(id){
+    if(id==='orcx-art'){try{const a=avaliar(),liga=String(val('orcx-art')).toUpperCase()!=='SIM';
+      if(!liga&&a.precisa&&a.aplica&&val('orcx-art-v')!=='L'){
+        const m=prompt('O sistema indica ART neste orçamento:\n- '+a.motivos.join('\n- ')+'\n\nPor que tirar a ART? (ex.: cliente já tem ART própria)','');
+        if(!m||!m.trim()){toast('A ART continua — pra tirar, informe o motivo','twar');return;}
+        set('orcx-art-motivo',m.trim().slice(0,200)+' — '+((usuarioLogado&&usuarioLogado.nomeExibicao)||'—')+', '+new Date().toLocaleDateString('pt-BR'));
+      }else if(liga)set('orcx-art-motivo','');
+      set('orcx-art-man','1');}catch(e){console.warn('ART',e);}}
+    return _al.apply(this,arguments);};}
+  // orçamento salvo antes desta versão: não muda sozinho
+  if(typeof _orcxRestaurar==='function'){const _rs=_orcxRestaurar;_orcxRestaurar=function(d){
+    try{if(d){const leg=d['orcx-art-v']===undefined&&d['orcx-distancia']!==undefined&&String(d['orcx-distancia']||'')!=='';
+      set('orcx-art-v',d['orcx-art-v']!==undefined?d['orcx-art-v']:(leg?'L':''));set('orcx-art-man',d['orcx-art-man']||'');set('orcx-art-motivo',d['orcx-art-motivo']||'');}}catch(e){}
+    return _rs.apply(this,arguments);};}
+  // campos escondidos + aviso embaixo do toggle
+  function tela(){
+    const b=document.querySelector('[data-tg="orcx-art"]');if(!b)return;
+    if(!el('orcx-art-v')){const box=b.parentElement;['orcx-art-v','orcx-art-man','orcx-art-motivo'].forEach(id=>{if(!el(id)){const i=document.createElement('input');i.type='hidden';i.id=id;i.value='';box.appendChild(i);}});}
+    let h=el('orcx-art-hint');if(!h){h=document.createElement('div');h.id='orcx-art-hint';h.style.cssText='flex-basis:100%;font-size:.72rem;line-height:1.4;margin-top:6px';b.parentElement.appendChild(h);}
+    const a=avaliar(),on=String(val('orcx-art')).toUpperCase()==='SIM',E=t=>String(t).replace(/</g,'&lt;');
+    if(!a.aplica){h.innerHTML='';return;}
+    const lista=a.motivos.length?' — '+E(a.motivos.join(' · ')):'';
+    if(val('orcx-art-v')==='L'){h.innerHTML=a.precisa?(on?'':`<span style="color:#b45309;font-weight:700">💡 Sugestão do sistema: este orçamento precisa de ART${lista}</span>`):'';return;}
+    if(a.precisa&&on)h.innerHTML=`<span style="color:#0f766e;font-weight:700">📋 ART obrigatória${lista}</span>`;
+    else if(a.precisa&&!on)h.innerHTML=`<span style="color:#b91c1c;font-weight:700">📋 ART tirada pelo vendedor: ${E(val('orcx-art-motivo')||'—')}</span><span style="color:#64748b"> (o sistema indica ART${lista})</span>`;
+    else if(on)h.innerHTML='<span style="color:#475569">📋 ART incluída pelo vendedor (pelo sistema não precisaria — só itens de baixo risco).</span>';
+    else h.innerHTML='<span style="color:#64748b">✅ Sem ART — só itens de baixo risco (adesivo, placa interna, peças pequenas), sem elevação e sem ACM.</span>';
+  }
+  if(typeof orcxAtualizarVisibilidade==='function'){const _v=orcxAtualizarVisibilidade;orcxAtualizarVisibilidade=function(){const r=_v.apply(this,arguments);try{tela();}catch(e){console.warn('ART tela',e);}return r;};}
+  if(typeof orcxRenderResultado==='function'){const _r=orcxRenderResultado;orcxRenderResultado=function(){const r=_r.apply(this,arguments);try{tela();}catch(e){}return r;};}
+})();
+</script>
+<script>
+// ── CARGA DO CAMINHÃO — FICHA DE EMBALAGEM NO PRODUTO (2026-12-14, Clabonde, pacote da carga item 1) ──────────────────────
+// Na aba Logística do produto (Projetos → produto), além do tipo e da medida embalada que já existiam:
+// • "Peça em cima dela": Automático (pelo nome: letra, luminoso, acrílico, LED… = frágil) / Pode / Não pode (frágil) → p.emb.cima.
+// • "Pode ir deitada no caminhão" → p.emb.deita: o encaixe pode deitar a peça (a medida fina na vertical) quando cabe melhor.
+// Preenchido uma vez, vale em todo orçamento e pedido.
+(function(){
+  if(typeof _logCalc!=='function'||typeof _pfRenderLog!=='function')return;
+  window._pfLogSalvarExtra=async function(k,v){
+    if(!_prodPodeEditar())return;const p=getProdutos()[_pfIdx];if(!p)return;
+    p.emb=Object.assign({},p.emb||{});const antes=JSON.stringify(p.emb);
+    if(k==='cima'){if(v==='sim'||v==='nao')p.emb.cima=v;else delete p.emb.cima;}
+    else if(k==='deita'){if(v)p.emb.deita=true;else delete p.emb.deita;}
+    if(JSON.stringify(p.emb)===antes)return;
+    if(window._fbSaveCfg)window._fbSaveCfg(cfg);try{localStorage.setItem('gcore_cfg',JSON.stringify(cfg));}catch(e){}
+    try{_prodHist(p.id,'Alterou a embalagem',k==='cima'?'Peça em cima: '+({sim:'pode',nao:'não pode (frágil)'}[p.emb.cima]||'automático'):'Pode ir deitada: '+(p.emb.deita?'sim':'não'));}catch(e){}
+    _pfRenderLog(p);
+  };
+  const _rl=_pfRenderLog;
+  _pfRenderLog=function(p){
+    const r=_rl.apply(this,arguments);
+    try{const el=document.getElementById('pf-aba-log');if(!el||!p)return r;const pode=_prodPodeEditar(),e=p.emb||{},dis=pode?'':'disabled';
+      const lb='font-size:.7rem;font-weight:600;color:#475569;display:block';
+      const box=document.createElement('div');box.style.cssText='border:1px solid #e2e8f0;border-radius:12px;background:#fff;padding:12px 14px;margin-top:10px';
+      box.innerHTML=`<div style="font-size:.72rem;font-weight:800;color:#1a2b5e;margin-bottom:8px">🚛 Na carga do caminhão</div>
+        <div style="display:grid;grid-template-columns:1.4fr 1.2fr;gap:10px;align-items:end">
+          <label style="${lb}">Peça em cima dela no caminhão<select class="fc" ${dis} onchange="_pfLogSalvarExtra('cima',this.value)" style="margin-top:3px"><option value="" ${!e.cima?'selected':''}>Automático (pelo tipo da peça)</option><option value="sim" ${e.cima==='sim'?'selected':''}>Pode (aguenta peso em cima)</option><option value="nao" ${e.cima==='nao'?'selected':''}>Não pode — frágil</option></select></label>
+          <label style="${lb};display:flex;align-items:center;gap:8px;padding-bottom:8px;cursor:pointer"><input type="checkbox" ${dis} ${e.deita?'checked':''} onchange="_pfLogSalvarExtra('deita',this.checked)"> Pode ir deitada no caminhão</label>
+        </div>
+        <div style="font-size:.68rem;color:#94a3b8;margin-top:6px">Vale em todo orçamento e pedido que usar este produto. O peso da carga vem da balança (acima) ou das matérias-primas; sem nenhum dos dois, a carga estima pela área da peça.</div>`;
+      const primeiro=el.firstElementChild;if(primeiro)primeiro.after(box);else el.appendChild(box);
+    }catch(e){console.warn('embalagem extra',e);}
+    return r;
+  };
+})();
+</script>
+<script>
+// TERCEIRIZAÇÃO (2026-12-14): ativar o setor no item = item.tercOn (antes do salvamento das funções originais)
+(function(){
+  const achar=(pid,iid)=>{try{const p=pedidos.find(x=>x.id===pid);return p&&(p.itensProducao||[]).find(i=>i.id===iid);}catch(e){return null;}};
+  if(typeof prodItemSetSetorNA==='function'){const _n=prodItemSetSetorNA;prodItemSetSetorNA=function(pid,iid,k,on){
+    if(k==='terceirizacao'){const it=achar(pid,iid);if(it){if(on)delete it.tercOn;else it.tercOn=true;}}
+    if(k==='impressao3d'){const it=achar(pid,iid);if(it){it.setoresOn=Object.assign({},it.setoresOn||{});if(on)delete it.setoresOn[k];else it.setoresOn[k]=true;}}
+    return _n.apply(this,arguments);};}
+  if(typeof prodItemSetSetorPercentual==='function'){const _p=prodItemSetSetorPercentual;prodItemSetSetorPercentual=function(pid,iid,k){
+    if(k==='terceirizacao'){const it=achar(pid,iid);if(it)it.tercOn=true;}
+    if(k==='impressao3d'){const it=achar(pid,iid);if(it)it.setoresOn=Object.assign({},it.setoresOn||{},{impressao3d:true});}
+    return _p.apply(this,arguments);};}
+})();
+</script>
+<script>
+// ── FRETE COM MAIS DE UM CAMINHÃO (2026-12-14, Clabonde) ───────────────────────────────────────────────────────────────────
+// "quero ter a opção de escolher mais de um caminhão para frete, porque às vezes um caminhão pode não ser suficiente; adicionar
+// quantos caminhões forem suficientes".
+// • Embaixo da escolha do caminhão: "Quantidade" do caminhão escolhido (− / +) e "＋ Adicionar outro caminhão" (tipo + quantidade,
+//   pode ser outro tipo — ex.: 1 Carreta + 1 Truck). Cada veículo paga o frete dele (mesma tabela por km × índice do tipo).
+// • Campos em operacionais.campos: orcx-cam-qtd (quantidade do escolhido) e orcx-cam-extra (JSON [{k,q}]).
+// • Na conta: a linha "Frete — TRUCK" vira "Frete — TRUCK × 2" (valor × 2) e cada caminhão a mais vira uma linha de frete própria
+//   (categoria frete: entra no total, no PDF e na emissão do pedido). Fracionado e frete digitado à mão não têm quantidade.
+// • Carga em 3D: quando não cabe numa carreta, o aviso ganha "🚛 Usar N carretas no frete".
+(function(){
+  'use strict';
+  if(typeof _orcxContas!=='function'||typeof ORCX_CAMPOS==='undefined')return;
+  ['orcx-cam-qtd','orcx-cam-extra'].forEach(id=>{if(ORCX_CAMPOS.indexOf(id)<0)ORCX_CAMPOS.push(id);});
+  const TIPOS=['VAN','TRUCK','CARRETA'];
+  const el=id=>document.getElementById(id);
+  const qtd=()=>Math.max(1,Math.min(20,parseInt(_orcxVal('orcx-cam-qtd'))||1));
+  const extras=()=>{try{const l=JSON.parse(_orcxVal('orcx-cam-extra')||'[]');return Array.isArray(l)?l.filter(x=>x&&TIPOS.includes(x.k)).map(x=>({k:x.k,q:Math.max(1,Math.min(20,parseInt(x.q)||1))})):[];}catch(e){return[];}};
+  const setV=(id,v)=>{const e=el(id);if(e)e.value=v;};
+  window._orcxCamTotal=()=>{const c=_orcxVal('orcx-caminhao')||'TRUCK';if(c==='FRACIONADO')return 0;return qtd()+extras().reduce((s,x)=>s+x.q,0);};
+  const _c=_orcxContas;
+  _orcxContas=function(){
+    const r=_c.apply(this,arguments);
+    try{
+      const cam=_orcxVal('orcx-caminhao')||'TRUCK';if(cam==='FRACIONADO'||!r||!Array.isArray(r.itens))return r;
+      const km=_orcxNum('orcx-distancia');if(!(km>0))return r;
+      const base=_orcxBracket(ORCX_TABELA_FRETE_KM,km),q=qtd(),ex=extras();let add=0;
+      const li=r.itens.find(i=>i&&i.categoria==='frete'&&/^Frete — /.test(i.nome||''));
+      if(li&&q>1){const v1=li.valor;li.valor=_orcxArred(v1*q,2);li.nome=li.nome+' × '+q;li.detalhe=(li.detalhe||'')+' × '+q+' veículos';add+=li.valor-v1;}
+      ex.forEach((x,i)=>{const v=_orcxArred(base*(ORCX_INDICE_CAMINHAO[x.k]??1)*x.q,2);if(!(v>0))return;
+        r.itens.push({icon:'🚛',nome:'Frete — '+_orcxCaminhaoRot(x.k)+(x.q>1?' × '+x.q:'')+' (caminhão adicional)',detalhe:km+'km → base '+_orcxBRL(base)+' × índice '+_orcxCaminhaoRot(x.k)+' ('+(ORCX_INDICE_CAMINHAO[x.k]??1)+'×)'+(x.q>1?' × '+x.q+' veículos':''),valor:v,categoria:'frete'});add+=v;});
+      if(add){r.total=_orcxArred(r.total+add,2);r.totalFrete=_orcxArred((r.totalFrete||0)+add,2);r.totalInstalacao=_orcxArred(r.total-r.totalFrete,2);}
+    }catch(e){console.warn('frete com mais caminhões',e);}
+    return r;
+  };
+  function mudou(){try{orcxAoMudar();}catch(e){}}
+  window.orcxCamQtd=function(d){setV('orcx-cam-qtd',String(Math.max(1,Math.min(20,qtd()+d))));mudou();};
+  window.orcxCamAdd=function(){const l=extras();l.push({k:'TRUCK',q:1});setV('orcx-cam-extra',JSON.stringify(l));mudou();};
+  window.orcxCamExtra=function(i,campo,v){const l=extras();if(!l[i])return;if(campo==='rm')l.splice(i,1);else if(campo==='k')l[i].k=TIPOS.includes(v)?v:'TRUCK';else l[i].q=Math.max(1,Math.min(20,parseInt(v)||1));setV('orcx-cam-extra',l.length?JSON.stringify(l):'');mudou();};
+  window.orcxCamSugerir=function(k,n){try{orcxDefinir('orcx-caminhao',k);}catch(e){}setV('orcx-cam-qtd',String(Math.max(1,Math.min(20,n))));setV('orcx-cam-extra','');mudou();toast('🚛 Frete com '+n+' '+_orcxCaminhaoRot(k).toLowerCase()+'s','tok');};
+  function tela(){
+    const w=el('orcx-w-caminhao');if(!w)return;let b=el('orcx-cam-mais');
+    const cam=_orcxVal('orcx-caminhao')||'TRUCK';
+    if(cam==='FRACIONADO'){if(b)b.style.display='none';return;}
+    if(!b){b=document.createElement('div');b.id='orcx-cam-mais';b.style.cssText='margin-top:10px;padding:10px 12px;border:1px dashed #cbd5e1;border-radius:12px;background:#f8fafc';}
+    // fica logo abaixo dos cartões dos caminhões (dentro do bloco da carga); sem carga, embaixo da escolha do caminhão
+    const cs=el('ocg-cs'),cg=el('orcx-carga');
+    if(cs&&cg&&cg.style.display!=='none'&&w.contains(cs)){if(cs.nextSibling!==b)cs.after(b);}else if(cg&&cg.parentNode===w){if(b.nextSibling!==cg)w.insertBefore(b,cg);}else if(b.parentNode!==w)w.appendChild(b);
+    b.style.display='';
+    const q=qtd(),ex=extras(),km=_orcxNum('orcx-distancia'),base=km>0?_orcxBracket(ORCX_TABELA_FRETE_KM,km):0;
+    const vl=(k,n)=>base>0?' <span style="color:#64748b;font-weight:600">'+_orcxBRL(base*(ORCX_INDICE_CAMINHAO[k]??1)*n)+'</span>':'';
+    const bt='border:1px solid #cbd5e1;background:#fff;border-radius:8px;width:28px;height:28px;font-weight:800;cursor:pointer';
+    const tot=q+ex.reduce((s,x)=>s+x.q,0);
+    b.innerHTML=`<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span style="font-size:.76rem;font-weight:800;color:#1a2b5e">🚛 Quantos veículos?</span>
+      <span style="display:inline-flex;align-items:center;gap:6px;font-size:.78rem"><b>${_orcxEsc(_orcxCaminhaoRot(cam))}</b> <button type="button" style="${bt}" onclick="orcxCamQtd(-1)" ${q<=1?'disabled':''}>−</button><b style="min-width:18px;text-align:center">${q}</b><button type="button" style="${bt}" onclick="orcxCamQtd(1)">+</button>${vl(cam,q)}</span>
+      <button type="button" class="orcx-link" onclick="orcxCamAdd()">＋ Adicionar outro caminhão</button>
+      ${tot>1?`<span style="margin-left:auto;font-size:.74rem;font-weight:800;color:#0f766e">${tot} veículos no frete</span>`:''}</div>
+      ${ex.map((x,i)=>`<div style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:.78rem;flex-wrap:wrap"><span style="color:#64748b">+</span>
+        <select class="fc" style="width:auto;padding:5px 8px;font-size:.76rem" onchange="orcxCamExtra(${i},'k',this.value)">${TIPOS.map(k=>`<option value="${k}" ${k===x.k?'selected':''}>${_orcxEsc(_orcxCaminhaoRot(k))}</option>`).join('')}</select>
+        <span>×</span><input class="fc" type="number" min="1" max="20" value="${x.q}" style="width:60px;padding:5px 8px;font-size:.76rem" onchange="orcxCamExtra(${i},'q',this.value)">${vl(x.k,x.q)}
+        <button type="button" onclick="orcxCamExtra(${i},'rm')" title="Tirar este caminhão" style="border:none;background:none;color:#94a3b8;cursor:pointer;font-size:.9rem">✕</button></div>`).join('')}`;
+  }
+  if(typeof orcxAtualizarVisibilidade==='function'){const _v=orcxAtualizarVisibilidade;orcxAtualizarVisibilidade=function(){const r=_v.apply(this,arguments);try{tela();}catch(e){console.warn('caminhões',e);}return r;};}
+  setInterval(()=>{try{const b=el('orcx-cam-mais'),cs=el('ocg-cs');if(b&&cs&&b.previousSibling!==cs&&b.offsetParent!==null)tela();}catch(e){}},1500);
+  if(typeof orcxRenderResultado==='function'){const _r=orcxRenderResultado;orcxRenderResultado=function(){const r=_r.apply(this,arguments);try{tela();}catch(e){}return r;};}
+  if(typeof _orcxRestaurar==='function'){const _rs=_orcxRestaurar;_orcxRestaurar=function(d){try{if(d){setV('orcx-cam-qtd',d['orcx-cam-qtd']||'');setV('orcx-cam-extra',d['orcx-cam-extra']||'');}}catch(e){}return _rs.apply(this,arguments);};}
+})();
+</script>
+<script>
+// ── PRODUÇÃO → HORAS A PRODUZIR × CAPACIDADE DA FÁBRICA (2026-12-14, Clabonde) ───────────────────────────────────────────
+// "pra gente ter certinho quantas horas temos por dia de produção: identifique na lista do RH quantos colaboradores tem por
+// setor dessas etapas, veja quantas horas eles têm por dia, e coloque nesse indicador quantas horas produtivas a Granda tem e
+// quanto vai consumir — algo legal e bem visual para a gestão".
+// • Equipe por setor (cfg.prodCapacidade={efic, pessoas:{funcId:[setores]}, em, por}): cada colaborador ATIVO do RH é ligado a
+//   um ou mais setores de produção (dividido igual entre eles). Sem configuração, o sistema sugere pela função/departamento.
+// • Horas/dia de cada um = jornada do RH (horário personalizado ou o padrão da empresa) ÷ 5 dias úteis × eficiência (padrão 85%:
+//   o resto é setup, deslocamento, limpeza, pausas).
+// • Painel no topo da aba: capacidade/dia, carga em aberto, dias de fila e previsão de término da fábrica, gargalo, e uma barra
+//   por setor (carga × capacidade → dias de fila, verde ≤ 3 dias, amarelo ≤ 7, vermelho > 7). Os cartões dos setores ganham
+//   "N pessoas · X h/dia · Y dias".
+(function(){
+  'use strict';
+  if(typeof renderProdHoras!=='function'||typeof _prodHorasResumo!=='function')return;
+  const E=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  const N=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();
+  const H=h=>_prodHorasTxt(h);
+  const addDU=(iso,n)=>{try{const d=_addDiasUteis(iso,n);return d?(typeof d==='string'?d:fmtISOLocal(d)):null;}catch(e){return null;}};
+  const SUG={router:/ROUTER|CNC|FRESA/,plasma:/PLASMA/,solda:/SOLD|SERRALH|METALURG|CALDEIR/,acm:/ACM|MONTAD|MONTAGEM/,letraCaixa:/LETRA/,adesivoP1:/ADESIV|PLOT|IMPRESS(?!.*3D)|ENVELOP|\bP1\b|GRAFIC/,acabamento:/ACABAMENT|AUXILIAR DE PRODU|AJUDANTE DE PRODU/,eletrica:/ELETRIC/,pintura:/PINT/,impressao3d:/3D/};
+  const ehFabrica=f=>/PRODU|FABRIC|FABRICA|SERRALH|PINTUR|SOLDA|OFICINA/.test(N((f.departamento||'')+' '+(f.funcao||'')));
+  const ativos=()=>(cfg.rhFuncionarios||[]).filter(f=>f&&f.id&&f.status!=='demitido').sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt-BR'));
+  function horasDia(f){
+    try{const esc=f.horarioPersonalizado||RH_HORARIO_PADRAO_EMPRESA;const h=_rhHorarioDeEscala(esc);const pm=h&&h.previstoMin||{};
+      const sem=Object.values(pm).reduce((s,v)=>s+(Number(v)||0),0)/60;return sem>0?sem/5:8.8;}catch(e){return 8.8;}
+  }
+  function sugestao(f){const t=N((f.funcao||'')+' '+(f.departamento||''));return PROD_SETORES_ITEM.filter(st=>SUG[st.key]&&SUG[st.key].test(t)).map(st=>st.key);}
+  const conf=()=>cfg.prodCapacidade||null;
+  function equipe(){
+    const c=conf(),ef=Math.max(.3,Math.min(1,((c&&Number(c.efic))||85)/100));
+    const map={};const porSetor={};PROD_SETORES_ITEM.forEach(st=>{porSetor[st.key]={pessoas:[],h:0};});
+    ativos().forEach(f=>{let ks=c&&c.pessoas?(c.pessoas[f.id]||[]):(ehFabrica(f)?sugestao(f):[]);ks=ks.filter(k=>porSetor[k]);if(!ks.length)return;
+      const hd=horasDia(f)*ef/ks.length;map[f.id]=ks;ks.forEach(k=>{porSetor[k].pessoas.push(f);porSetor[k].h+=hd;});});
+    return{porSetor,ef,sugerido:!c,map};
+  }
+  window._prodCapEquipe=equipe;
+  const cor=d=>d==null?'#94a3b8':d<=3?'#16a34a':d<=7?'#d97706':'#dc2626';
+  function painel(){
+    const R=_prodHorasResumo(),eq=equipe(),hoje=_hojeIso();
+    const rows=R.map(x=>{const cap=eq.porSetor[x.st.key]||{pessoas:[],h:0};const d=cap.h>0?x.horas/cap.h:null;return{x,cap,d};});
+    const carga=R.reduce((s,x)=>s+x.horas,0),capT=rows.reduce((s,r)=>s+r.cap.h,0),pess=new Set(Object.keys(eq.map)).size;
+    const comD=rows.filter(r=>r.x.horas>0);const fin=comD.filter(r=>r.d!=null);const fila=fin.length?Math.max(...fin.map(r=>r.d)):0;
+    const gg=comD.filter(r=>r.d!=null).sort((a,b)=>b.d-a.d)[0];const semCap=comD.filter(r=>r.d==null);
+    const fim=isFinite(fila)&&fila>0?addDU(hoje,Math.ceil(fila)):null;
+    const kpi=(t,v,s,c)=>`<div style="flex:1 1 180px;background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:12px 14px;border-top:4px solid ${c}"><div style="font-size:.66rem;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:.04em">${t}</div><div style="font-size:1.5rem;font-weight:900;color:#0f172a;margin-top:2px;white-space:nowrap">${v}</div><div style="font-size:.7rem;color:#64748b;margin-top:1px">${s}</div></div>`;
+    const maxD=Math.max(5,...rows.map(r=>r.d==null?0:Math.min(r.d,30)));
+    const linha=r=>{const ativo=r.x.horas>0||r.cap.pessoas.length;if(!ativo)return'';const pct=r.d==null?100:Math.min(100,r.d/maxD*100);
+      return`<div style="display:grid;grid-template-columns:150px 1fr 130px;gap:12px;align-items:center;padding:7px 0;border-bottom:1px solid #f1f5f9">
+        <div><div style="font-size:.74rem;font-weight:800;color:#0f172a">${E(r.x.st.label)}</div><div style="font-size:.66rem;color:#64748b" title="${E(r.cap.pessoas.map(f=>f.nome).join(', '))}">${r.cap.pessoas.length} ${_plural(r.cap.pessoas.length,'pessoa','pessoas')} · ${H(r.cap.h)}/dia</div></div>
+        <div style="position:relative;height:22px;background:#f1f5f9;border-radius:999px;overflow:hidden"><div style="position:absolute;inset:0 auto 0 0;width:${pct}%;background:${r.d==null&&r.x.horas>0?'repeating-linear-gradient(45deg,#fecaca,#fecaca 6px,#fee2e2 6px,#fee2e2 12px)':cor(r.d)};border-radius:999px;opacity:.9"></div>
+          <div style="position:absolute;inset:0;display:flex;align-items:center;padding:0 10px;font-size:.7rem;font-weight:800;color:#0f172a;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 2px #fff">${H(r.x.horas)} de carga${r.x.semTempo.length?` <span style="font-weight:600;color:#92400e;margin-left:6px">+ ${r.x.semTempo.length} sem tempo</span>`:''}</div></div>
+        <div style="text-align:right">${r.x.horas>0?(r.d==null?'<span style="font-size:.72rem;font-weight:800;color:#dc2626">sem equipe</span>':`<div style="font-size:.86rem;font-weight:900;color:${cor(r.d)}">${(Math.round(r.d*10)/10).toLocaleString('pt-BR')} ${r.d>=0.95&&r.d<1.05?'dia':'dias'}</div><div style="font-size:.64rem;color:#64748b">termina ${fmtD(addDU(hoje,Math.max(1,Math.ceil(r.d))))}</div>`):'<span style="font-size:.7rem;color:#16a34a;font-weight:700">livre</span>'}</div></div>`;};
+    const podeEd=(()=>{try{return _getUserCat().isAdm||_isSetorUser('PRODUÇÃO');}catch(e){return false;}})();
+    return`<div style="background:linear-gradient(135deg,#0f172a,#1e3a8a);border-radius:16px;padding:16px 18px;margin-bottom:14px;color:#fff">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px"><div style="font-size:1.02rem;font-weight:900">🏭 Capacidade da fábrica × horas a produzir</div>
+        <span style="font-size:.72rem;color:#c7d2fe">${pess} ${_plural(pess,'pessoa','pessoas')} na produção · eficiência ${Math.round(eq.ef*100)}% · jornada do RH</span>
+        ${podeEd?`<button type="button" onclick="prodCapEditar()" style="margin-left:auto;background:#fff;color:#1e3a8a;border:none;border-radius:10px;padding:7px 12px;font-weight:800;font-size:.76rem;cursor:pointer">⚙️ Equipe por setor</button>`:''}</div>
+      ${eq.sugerido?`<div style="background:#fef3c7;color:#92400e;border-radius:10px;padding:8px 12px;font-size:.74rem;margin-bottom:10px">💡 Equipe sugerida pela função/departamento no RH — confira em <b>⚙️ Equipe por setor</b> e salve.</div>`:''}
+      <div style="display:flex;gap:10px;flex-wrap:wrap;color:#0f172a">
+        ${kpi('Horas produtivas por dia',H(capT),pess+' '+_plural(pess,'colaborador','colaboradores')+' × jornada × '+Math.round(eq.ef*100)+'%','#16a34a')}
+        ${kpi('Carga em aberto',H(carga),'tempo informado nos setores ainda não 100%','#0891b2')}
+        ${kpi('Fila da fábrica',fila>0?(Math.round(fila*10)/10).toLocaleString('pt-BR')+' dias úteis':'—',fila>0?(fim?'termina em '+fmtD(fim)+' (pelo setor mais carregado)'+(semCap.length?' · sem contar setor sem equipe':''):''):(semCap.length?'tem setor com carga e sem ninguém':'sem carga'),'#7c3aed')}
+        ${kpi('Gargalo',gg?E(gg.x.st.label):'—',gg?(Math.round(gg.d*10)/10).toLocaleString('pt-BR')+' dias de fila · '+H(gg.x.horas)+' pra '+H(gg.cap.h)+'/dia':'nenhum setor travado','#dc2626')}
+      </div>
+      ${semCap.length?`<div style="margin-top:10px;background:#fee2e2;color:#991b1b;border-radius:10px;padding:8px 12px;font-size:.74rem">⛔ Carga sem ninguém no setor: ${semCap.map(r=>'<b>'+E(r.x.st.label)+'</b> ('+H(r.x.horas)+')').join(', ')} — ligue colaboradores em ⚙️ Equipe por setor${semCap.some(r=>r.x.st.key==='terceirizacao')?' (terceirização não precisa de equipe: é o tempo do fornecedor)':''}.</div>`:''}
+      <div style="background:#fff;border-radius:12px;padding:8px 14px;margin-top:12px;color:#0f172a">
+        <div style="display:flex;gap:14px;font-size:.66rem;color:#64748b;padding:4px 0 6px;flex-wrap:wrap"><b style="color:#0f172a">Dias de fila por setor</b><span>🟢 até 3 dias</span><span>🟡 até 7</span><span>🔴 mais de 7</span><span style="margin-left:auto">dias = carga ÷ horas/dia do setor</span></div>
+        ${rows.map(linha).join('')||'<div style="font-size:.76rem;color:#94a3b8;padding:8px 0">Nenhum setor com carga ou equipe.</div>'}
+      </div></div>`;
+  }
+  const _r=renderProdHoras;
+  renderProdHoras=function(){
+    const r=_r.apply(this,arguments);
+    try{const el=document.getElementById('prod-horas-body');if(!el||!_isSetorUser('PRODUÇÃO'))return r;
+      const d=document.createElement('div');d.innerHTML=painel();el.insertBefore(d,el.firstChild);
+      // cartões dos setores: pessoas · h/dia · dias
+      const eq=equipe(),R=_prodHorasResumo();
+      el.querySelectorAll('button[onclick^="_prodHorasAbrir("]').forEach(b=>{const k=(b.getAttribute('onclick').match(/_prodHorasAbrir\('([^']+)'\)/)||[])[1];const cap=eq.porSetor[k];const x=R.find(y=>y.st.key===k);if(!cap||!x)return;
+        const dd=cap.h>0?x.horas/cap.h:null;const t=document.createElement('div');t.style.cssText='font-size:.66rem;font-weight:700;margin-top:4px;color:'+(x.horas>0?cor(dd):'#64748b');
+        t.textContent=cap.pessoas.length?cap.pessoas.length+' '+_plural(cap.pessoas.length,'pessoa','pessoas')+' · '+H(cap.h)+'/dia'+(x.horas>0&&dd!=null?' · '+(Math.round(dd*10)/10).toLocaleString('pt-BR')+' dias':''):(x.horas>0?'sem equipe':'');if(t.textContent)b.appendChild(t);});
+    }catch(e){console.warn('capacidade da fábrica',e);}
+    return r;
+  };
+  // ── janela: equipe por setor ──
+  let rasc=null;
+  window.prodCapEditar=function(){
+    const c=conf(),eq=equipe();rasc={efic:(c&&c.efic)||85,pessoas:{}};ativos().forEach(f=>{rasc.pessoas[f.id]=(eq.map[f.id]||[]).slice();});rasc.todos=false;desenhar();
+  };
+  function desenhar(){
+    let m=document.getElementById('mo-prodcap');const sc0=m&&m.querySelector('.pcap-sc')?m.querySelector('.pcap-sc').scrollTop:0;if(!m){m=document.createElement('div');m.id='mo-prodcap';m.style.cssText='position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:10040;display:flex;align-items:center;justify-content:center;padding:16px';document.body.appendChild(m);}
+    const lista=ativos().filter(f=>rasc.todos||ehFabrica(f)||(rasc.pessoas[f.id]||[]).length);
+    const sets=PROD_SETORES_ITEM.filter(st=>st.key!=='terceirizacao');
+    const tot={};sets.forEach(st=>{tot[st.key]=0;});lista.forEach(f=>(rasc.pessoas[f.id]||[]).forEach(k=>{if(tot[k]!=null)tot[k]++;}));
+    m.innerHTML=`<div style="background:#fff;border-radius:16px;width:min(1100px,100%);max-height:92vh;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,.3)">
+      <div style="padding:16px 20px;border-bottom:1px solid #e2e8f0;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:240px"><div style="font-size:1rem;font-weight:900;color:#0f172a">⚙️ Equipe por setor da produção</div><div style="font-size:.74rem;color:#64748b">Marque em que setor(es) cada colaborador trabalha. Quem está em mais de um setor tem as horas divididas igual. Horas/dia vêm do horário dele no RH.</div></div>
+        <label style="font-size:.74rem;font-weight:700;color:#334155">Eficiência <input type="number" min="30" max="100" value="${rasc.efic}" onchange="_prodCapSet('efic',this.value)" class="fc" style="width:70px;display:inline-block;padding:5px 8px"> %</label>
+        <label style="font-size:.74rem;color:#334155;display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" ${rasc.todos?'checked':''} onchange="_prodCapSet('todos',this.checked)"> Mostrar todos do RH</label>
+        <button type="button" onclick="document.getElementById('mo-prodcap').remove()" style="border:none;background:#f1f5f9;border-radius:8px;width:32px;height:32px;cursor:pointer">✕</button></div>
+      <div class="pcap-sc" style="overflow:auto;padding:0 20px"><table style="width:100%;border-collapse:collapse;font-size:.76rem"><thead><tr style="position:sticky;top:0;background:#fff;z-index:2">
+        <th style="text-align:left;padding:10px 6px;border-bottom:2px solid #e2e8f0">Colaborador</th><th style="padding:10px 6px;border-bottom:2px solid #e2e8f0;white-space:nowrap">h/dia</th>
+        ${sets.map(st=>`<th style="padding:10px 4px;border-bottom:2px solid #e2e8f0;font-size:.6rem;color:#475569;writing-mode:vertical-rl;transform:rotate(180deg);height:130px;white-space:nowrap">${E(st.label)} <b style="color:#1e3a8a">(${tot[st.key]})</b></th>`).join('')}</tr></thead>
+        <tbody>${lista.map(f=>{const ks=rasc.pessoas[f.id]||[],sg=sugestao(f);return`<tr style="border-bottom:1px solid #f1f5f9;${ks.length?'':'opacity:.7'}"><td style="padding:7px 6px"><div style="font-weight:700;color:#0f172a">${E(f.nome)}</div><div style="font-size:.66rem;color:#64748b">${E([f.funcao,f.departamento].filter(Boolean).join(' · ')||'—')}</div></td>
+          <td style="padding:7px 6px;text-align:center;white-space:nowrap;color:#334155">${H(horasDia(f))}</td>
+          ${sets.map(st=>`<td style="text-align:center;padding:4px;${sg.includes(st.key)?'background:#f0fdf4':''}"><input type="checkbox" ${ks.includes(st.key)?'checked':''} onchange="_prodCapMarca('${E(f.id)}','${st.key}',this.checked)" title="${E(st.label)}${sg.includes(st.key)?' (sugerido pela função)':''}" style="width:16px;height:16px;cursor:pointer"></td>`).join('')}</tr>`;}).join('')||`<tr><td colspan="${sets.length+2}" style="padding:20px;text-align:center;color:#94a3b8">Nenhum colaborador de produção no RH — marque "Mostrar todos do RH".</td></tr>`}</tbody></table></div>
+      <div style="padding:12px 20px;border-top:1px solid #e2e8f0;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="font-size:.72rem;color:#64748b">Fundo verde = sugerido pela função no RH. Terceirização não precisa de equipe (é o tempo do fornecedor).</span>
+        <button type="button" onclick="_prodCapSalvar()" style="margin-left:auto;background:#0f766e;color:#fff;border:none;border-radius:10px;padding:10px 18px;font-weight:800;cursor:pointer">Salvar equipe</button></div></div>`;
+    if(sc0){const sc=m.querySelector('.pcap-sc');if(sc)sc.scrollTop=sc0;}
+  }
+  window._prodCapSet=function(k,v){if(!rasc)return;if(k==='efic')rasc.efic=Math.max(30,Math.min(100,parseInt(v)||85));else rasc.todos=!!v;desenhar();};
+  window._prodCapMarca=function(id,k,on){if(!rasc)return;const l=rasc.pessoas[id]=rasc.pessoas[id]||[];const i=l.indexOf(k);if(on&&i<0)l.push(k);if(!on&&i>=0)l.splice(i,1);desenhar();};
+  window._prodCapSalvar=async function(){
+    if(!rasc)return;const pessoas={};Object.entries(rasc.pessoas).forEach(([id,l])=>{if(l&&l.length)pessoas[id]=l.slice();});
+    const v={efic:rasc.efic,pessoas,em:new Date().toISOString(),por:(usuarioLogado&&usuarioLogado.nomeExibicao)||'—'};
+    cfg.prodCapacidade=v;
+    try{if(window._fbUpdateCfgField)await window._fbUpdateCfgField(['prodCapacidade'],v);else if(window._fbSaveCfg)await window._fbSaveCfg(cfg);}catch(e){toast('Não consegui salvar: '+(e.message||e),'terr');return;}
+    try{localStorage.setItem('gcore_cfg',JSON.stringify(cfg));}catch(e){}
+    const m=document.getElementById('mo-prodcap');if(m)m.remove();rasc=null;toast('✅ Equipe por setor salva','tok');renderProdHoras();
+  };
+})();
 </script>
 </body>
 </html>
