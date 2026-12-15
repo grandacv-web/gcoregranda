@@ -1604,6 +1604,10 @@ select.fc{cursor:pointer}
 #gc-sync-pill .gc-sync-dot{width:8px;height:8px;border-radius:50%;background:#0ea5e9;animation:gsPulse 1s ease-in-out infinite}
 #gc-sync-pill.ok{color:#15803d;border-color:#bbf7d0;background:#f0fdf4}
 #gc-sync-pill.off{color:#b45309;border-color:#fde68a;background:#fffbeb;white-space:normal;max-width:300px}
+/* 2026-12-15: o selo ficava escondido atrás do botão de Abrir chamado (mesmo canto) — sobe pra cima dele e fica na frente */
+#gc-sync-pill{z-index:2147482001}
+body.gc-ch-fab-on #gc-sync-pill{bottom:86px;right:22px}
+@media(max-width:760px){body.gc-ch-fab-on #gc-sync-pill{bottom:74px;right:14px}}
 @keyframes gsPulse{50%{opacity:.3}}
 </style>
 <script>(function(){try{if(localStorage.getItem('gcore_teveSessao')!=='1')return;var ls=document.getElementById('login-screen');if(!ls)return;
@@ -114192,14 +114196,33 @@ async function prodItemSetHoras(pedidoId,itemId,key,valor){
   try{if(typeof prodRenderAtivo==='function')prodRenderAtivo();}catch(e){}
 }
 // soma por setor dos pedidos com produção em aberto
-function _prodHorasResumo(){
-  const hoje=_hojeIso(),porSetor={};
+// 2026-12-15 (Clabonde): filtro pelo prazo de finalização da produção — "ver tudo que tem pra produzir dentro de
+// determinado período". Os modos "até …" incluem os atrasados (prazo já passou e ainda não terminou: também têm que
+// ser produzidos). "Período personalizado" pega só o que vence entre De e Até. Pedido sem prazo só entra em "Tudo".
+window._prodHorasFil=window._prodHorasFil||{modo:'tudo',de:'',ate:''};
+function _prodHorasFaixa(){
+  const f=window._prodHorasFil||{},hoje=_hojeIso();
+  const mais=n=>{const d=new Date(hoje+'T00:00:00');d.setDate(d.getDate()+n);return fmtISOLocal(d);};
+  const fimMes=()=>{const d=new Date(hoje+'T00:00:00');return fmtISOLocal(new Date(d.getFullYear(),d.getMonth()+1,0));};
+  switch(f.modo){
+    case 'atrasados':return{ini:'',fim:mais(-1),txt:'atrasados (prazo já passou)'};
+    case 'hoje':return{ini:'',fim:hoje,txt:'com prazo até hoje'};
+    case '7':return{ini:'',fim:mais(7),txt:'com prazo até '+fmtD(mais(7))};
+    case '15':return{ini:'',fim:mais(15),txt:'com prazo até '+fmtD(mais(15))};
+    case 'mes':return{ini:'',fim:fimMes(),txt:'com prazo até '+fmtD(fimMes())};
+    case 'periodo':return(f.de||f.ate)?{ini:f.de||'',fim:f.ate||'9999-12-31',txt:'com prazo '+(f.de&&f.ate?'de '+fmtD(f.de)+' a '+fmtD(f.ate):f.de?'a partir de '+fmtD(f.de):'até '+fmtD(f.ate))}:null;
+    default:return null;
+  }
+}
+function _prodHorasResumo(usarFiltro){
+  const hoje=_hojeIso(),porSetor={},fx=usarFiltro?_prodHorasFaixa():null;if(usarFiltro)window._prodHorasSemPrazo=0;
   PROD_SETORES_ITEM.forEach(st=>{porSetor[st.key]={st,horas:0,comTempo:[],semTempo:[]};});
   let lista=[];try{lista=_lpPedidosElegiveis();}catch(e){}
   lista.forEach(p=>{
     if(!p||p.lpBaixas&&p.lpBaixas.producao)return;
     let info=null;try{info=_prodInfo(p,hoje);}catch(e){}
     if(!info||!info.ok)return;
+    if(fx){const pz=(info.etapa&&info.etapa.iso)||'';if(!pz){window._prodHorasSemPrazo++;return;}if((fx.ini&&pz<fx.ini)||pz>fx.fim)return;}
     const prog=_prodProgressoItens(p);if(!prog.temItens)return;
     prog.itens.forEach(it=>{
       PROD_SETORES_ITEM.forEach(st=>{
@@ -114216,7 +114239,18 @@ let _prodHorasAberto='';
 function renderProdHoras(){
   const el=document.getElementById('prod-horas-body');if(!el)return;
   if(!_isSetorUser('PRODUÇÃO')){el.innerHTML='<div style="padding:24px 4px;color:#dc2626;font-weight:700;font-size:.85rem">🔒 ACESSO NÃO PERMITIDO — apenas Produção ou Administrador.</div>';return;}
-  const R=_prodHorasResumo(),E=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  const R=_prodHorasResumo(true),E=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  const F=window._prodHorasFil,FX=_prodHorasFaixa(),semPz=window._prodHorasSemPrazo||0;
+  const _op=(v,t)=>`<option value="${v}" ${F.modo===v?'selected':''}>${t}</option>`;
+  const _dt='padding:7px 9px;border-radius:8px;border:1.5px solid #e5e7eb;font-size:.8rem;font-family:inherit';
+  const filtroHtml=`<div id="prod-horas-filtro" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:10px 14px;margin-bottom:12px">
+      <b style="font-size:.8rem;color:#0f172a;white-space:nowrap">📅 Prazo de finalização da produção</b>
+      <select onchange="_prodHorasSetFil('modo',this.value)" style="padding:8px 12px;border-radius:8px;border:1.5px solid #e5e7eb;font-size:.82rem;font-family:inherit;cursor:pointer">
+        ${_op('tudo','Tudo em aberto')}${_op('atrasados','Só os atrasados')}${_op('hoje','Até hoje')}${_op('7','Até 7 dias')}${_op('15','Até 15 dias')}${_op('mes','Até o fim do mês')}${_op('periodo','Período personalizado')}</select>
+      ${F.modo==='periodo'?`<label style="font-size:.76rem;color:#64748b;display:flex;align-items:center;gap:6px">De <input type="date" value="${F.de||''}" onchange="_prodHorasSetFil('de',this.value)" style="${_dt}"></label>
+      <label style="font-size:.76rem;color:#64748b;display:flex;align-items:center;gap:6px">Até <input type="date" value="${F.ate||''}" onchange="_prodHorasSetFil('ate',this.value)" style="${_dt}"></label>`:''}
+      <span style="font-size:.72rem;color:#64748b;flex-basis:100%">${FX?'Mostrando só os pedidos '+FX.txt+(['hoje','7','15','mes'].includes(F.modo)?', contando os atrasados':'')+'.':(F.modo==='periodo'?'Escolha as datas De e Até.':'Mostrando todos os pedidos com produção em aberto.')}${FX&&semPz?` ${semPz} ${_plural(semPz,'pedido sem prazo de produção não entra','pedidos sem prazo de produção não entram')} no filtro.`:''}</span>
+    </div>`;
   const tot=R.reduce((s,x)=>s+x.horas,0),semTot=R.reduce((s,x)=>s+x.semTempo.length,0);
   const card=x=>{const on=_prodHorasAberto===x.st.key,pend=x.comTempo.length+x.semTempo.length;
     return`<button type="button" onclick="_prodHorasAbrir('${x.st.key}')" style="text-align:left;border:1.5px solid ${on?'#0891b2':'#e2e8f0'};background:${on?'#ecfeff':'#fff'};border-radius:12px;padding:12px 14px;cursor:pointer;font-family:inherit;${pend?'':'opacity:.55'}">
@@ -114244,15 +114278,16 @@ function renderProdHoras(){
         :'<div style="padding:16px;color:#94a3b8;font-size:.8rem;text-align:center">Nada pendente neste setor.</div>'}
     </div>`;
   }
-  el.innerHTML=`<div style="display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:12px">
-      <div style="font-size:1rem;font-weight:800;color:#0f172a">⏱️ Faltam ${_prodHorasTxt(tot)} de produção</div>
-      <div style="font-size:.74rem;color:#64748b">Soma do tempo informado nos setores que ainda não estão 100%, em todos os pedidos com produção em aberto. O tempo diminui sozinho conforme o % do setor avança.</div>
+  el.innerHTML=`${filtroHtml}<div style="display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:12px">
+      <div style="font-size:1rem;font-weight:800;color:#0f172a">⏱️ Faltam ${_prodHorasTxt(tot)} de produção${FX?' '+E(FX.txt):''}</div>
+      <div style="font-size:.74rem;color:#64748b">Soma do tempo informado nos setores que ainda não estão 100%, ${FX?'nos pedidos do período escolhido':'em todos os pedidos com produção em aberto'}. O tempo diminui sozinho conforme o % do setor avança.</div>
     </div>
     ${semTot?`<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:8px 12px;font-size:.76rem;color:#92400e;margin-bottom:12px">⚠️ ${semTot} ${_plural(semTot,'etapa ainda está','etapas ainda estão')} sem tempo informado — o total acima ainda não conta essas horas. Clique no setor para ver quais são.</div>`:''}
     <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px">${R.map(card).join('')}</div>
     ${det}`;
 }
 function _prodHorasAbrir(k){_prodHorasAberto=_prodHorasAberto===k?'':k;renderProdHoras();}
+function _prodHorasSetFil(k,v){const f=window._prodHorasFil;f[k]=v||'';if(k==='modo'&&v!=='periodo'){f.de='';f.ate='';}renderProdHoras();}
 (function(){
   const _st=prodSetTab;
   prodSetTab=function(tab,btn){
@@ -115422,7 +115457,7 @@ function _prodHorasAbrir(k){_prodHorasAberto=_prodHorasAberto===k?'':k;renderPro
   window._prodCapEquipe=equipe;
   const cor=d=>d==null?'#94a3b8':d<=3?'#16a34a':d<=7?'#d97706':'#dc2626';
   function painel(){
-    const R=_prodHorasResumo(),eq=equipe(),hoje=_hojeIso();
+    const R=_prodHorasResumo(true),eq=equipe(),hoje=_hojeIso();
     const rows=R.map(x=>{const cap=eq.porSetor[x.st.key]||{pessoas:[],h:0};const d=cap.h>0?x.horas/cap.h:null;return{x,cap,d};});
     const carga=R.reduce((s,x)=>s+x.horas,0),capT=rows.reduce((s,r)=>s+r.cap.h,0),pess=new Set(Object.keys(eq.map)).size;
     const comD=rows.filter(r=>r.x.horas>0);const fin=comD.filter(r=>r.d!=null);const fila=fin.length?Math.max(...fin.map(r=>r.d)):0;
@@ -115458,9 +115493,9 @@ function _prodHorasAbrir(k){_prodHorasAberto=_prodHorasAberto===k?'':k;renderPro
   renderProdHoras=function(){
     const r=_r.apply(this,arguments);
     try{const el=document.getElementById('prod-horas-body');if(!el||!_isSetorUser('PRODUÇÃO'))return r;
-      const d=document.createElement('div');d.innerHTML=painel();el.insertBefore(d,el.firstChild);
+      const d=document.createElement('div');d.innerHTML=painel();const fb=document.getElementById('prod-horas-filtro');if(fb&&fb.parentNode===el)fb.after(d);else el.insertBefore(d,el.firstChild);
       // cartões dos setores: pessoas · h/dia · dias
-      const eq=equipe(),R=_prodHorasResumo();
+      const eq=equipe(),R=_prodHorasResumo(true);
       el.querySelectorAll('button[onclick^="_prodHorasAbrir("]').forEach(b=>{const k=(b.getAttribute('onclick').match(/_prodHorasAbrir\('([^']+)'\)/)||[])[1];const cap=eq.porSetor[k];const x=R.find(y=>y.st.key===k);if(!cap||!x)return;
         const dd=cap.h>0?x.horas/cap.h:null;const t=document.createElement('div');t.style.cssText='font-size:.66rem;font-weight:700;margin-top:4px;color:'+(x.horas>0?cor(dd):'#64748b');
         t.textContent=cap.pessoas.length?cap.pessoas.length+' '+_plural(cap.pessoas.length,'pessoa','pessoas')+' · '+H(cap.h)+'/dia'+(x.horas>0&&dd!=null?' · '+(Math.round(dd*10)/10).toLocaleString('pt-BR')+' dias':''):(x.horas>0?'sem equipe':'');if(t.textContent)b.appendChild(t);});
@@ -115478,20 +115513,22 @@ function _prodHorasAbrir(k){_prodHorasAberto=_prodHorasAberto===k?'':k;renderPro
     const sets=PROD_SETORES_ITEM.filter(st=>st.key!=='terceirizacao');
     const tot={};sets.forEach(st=>{tot[st.key]=0;});lista.forEach(f=>(rasc.pessoas[f.id]||[]).forEach(k=>{if(tot[k]!=null)tot[k]++;}));
     m.innerHTML=`<div style="background:#fff;border-radius:16px;width:min(1100px,100%);max-height:92vh;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,.3)">
-      <div style="padding:16px 20px;border-bottom:1px solid #e2e8f0;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:240px"><div style="font-size:1rem;font-weight:900;color:#0f172a">⚙️ Equipe por setor da produção</div><div style="font-size:.74rem;color:#64748b">Marque em que setor(es) cada colaborador trabalha. Quem está em mais de um setor tem as horas divididas igual. Horas/dia vêm do horário dele no RH.</div></div>
+      <div style="padding:16px 20px;border-bottom:1px solid #e2e8f0;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:240px"><div style="font-size:1rem;font-weight:900;color:#0f172a">⚙️ Equipe por setor da produção</div><div style="font-size:.74rem;color:#64748b">Clique nos setores em que cada colaborador trabalha (azul = está no setor). Quem está em mais de um setor tem as horas divididas igual. Horas/dia vêm do horário dele no RH.</div></div>
         <label style="font-size:.74rem;font-weight:700;color:#334155">Eficiência <input type="number" min="30" max="100" value="${rasc.efic}" onchange="_prodCapSet('efic',this.value)" class="fc" style="width:70px;display:inline-block;padding:5px 8px"> %</label>
         <label style="font-size:.74rem;color:#334155;display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" ${rasc.todos?'checked':''} onchange="_prodCapSet('todos',this.checked)"> Mostrar todos do RH</label>
         <button type="button" onclick="document.getElementById('mo-prodcap').remove()" style="border:none;background:#f1f5f9;border-radius:8px;width:32px;height:32px;cursor:pointer">✕</button></div>
-      <div class="pcap-sc" style="overflow:auto;padding:0 20px"><table style="width:100%;border-collapse:collapse;font-size:.76rem"><thead><tr style="position:sticky;top:0;background:#fff;z-index:2">
-        <th style="text-align:left;padding:10px 6px;border-bottom:2px solid #e2e8f0">Colaborador</th><th style="padding:10px 6px;border-bottom:2px solid #e2e8f0;white-space:nowrap">h/dia</th>
-        ${sets.map(st=>`<th style="padding:10px 4px;border-bottom:2px solid #e2e8f0;font-size:.6rem;color:#475569;writing-mode:vertical-rl;transform:rotate(180deg);height:130px;white-space:nowrap">${E(st.label)} <b style="color:#1e3a8a">(${tot[st.key]})</b></th>`).join('')}</tr></thead>
-        <tbody>${lista.map(f=>{const ks=rasc.pessoas[f.id]||[],sg=sugestao(f);return`<tr style="border-bottom:1px solid #f1f5f9;${ks.length?'':'opacity:.7'}"><td style="padding:7px 6px"><div style="font-weight:700;color:#0f172a">${E(f.nome)}</div><div style="font-size:.66rem;color:#64748b">${E([f.funcao,f.departamento].filter(Boolean).join(' · ')||'—')}</div></td>
-          <td style="padding:7px 6px;text-align:center;white-space:nowrap;color:#334155">${H(horasDia(f))}</td>
-          ${sets.map(st=>`<td style="text-align:center;padding:4px;${sg.includes(st.key)?'background:#f0fdf4':''}"><input type="checkbox" ${ks.includes(st.key)?'checked':''} onchange="_prodCapMarca('${E(f.id)}','${st.key}',this.checked)" title="${E(st.label)}${sg.includes(st.key)?' (sugerido pela função)':''}" style="width:16px;height:16px;cursor:pointer"></td>`).join('')}</tr>`;}).join('')||`<tr><td colspan="${sets.length+2}" style="padding:20px;text-align:center;color:#94a3b8">Nenhum colaborador de produção no RH — marque "Mostrar todos do RH".</td></tr>`}</tbody></table></div>
-      <div style="padding:12px 20px;border-top:1px solid #e2e8f0;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="font-size:.72rem;color:#64748b">Fundo verde = sugerido pela função no RH. Terceirização não precisa de equipe (é o tempo do fornecedor).</span>
+      <div style="padding:10px 20px;border-bottom:1px solid #e2e8f0;display:flex;gap:6px;flex-wrap:wrap;align-items:center;background:#f8fafc"><input type="search" placeholder="🔎 Buscar colaborador" value="${E(rasc.busca||'')}" oninput="_prodCapBusca(this.value)" class="fc" style="width:220px;padding:6px 10px;margin-right:6px">
+        ${sets.map(st=>`<span style="font-size:.68rem;font-weight:700;color:${tot[st.key]?'#1e3a8a':'#94a3b8'};background:${tot[st.key]?'#e0e7ff':'#f1f5f9'};border-radius:999px;padding:3px 9px;white-space:nowrap">${E(st.label)} · ${tot[st.key]}</span>`).join('')}</div>
+      <div class="pcap-sc" style="flex:1;min-height:0;overflow-y:auto;padding:4px 20px 8px">
+        ${lista.map(f=>{const ks=rasc.pessoas[f.id]||[],sg=sugestao(f);const bq=(rasc.busca||'').trim().toLowerCase();const ve=!bq||String(f.nome||'').toLowerCase().includes(bq);return`<div class="pcap-row" data-nome="${E(String(f.nome||'').toLowerCase())}" style="display:${ve?'grid':'none'};grid-template-columns:minmax(200px,260px) 56px 1fr;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid #f1f5f9">
+          <div style="min-width:0"><div style="font-weight:700;font-size:.78rem;color:${ks.length?'#0f172a':'#64748b'}">${E(f.nome)}</div><div style="font-size:.64rem;color:#94a3b8">${E([f.funcao,f.departamento].filter(Boolean).join(' · ')||'—')}${ks.length?'':' · <b style="color:#b45309">sem setor</b>'}</div></div>
+          <div style="font-size:.74rem;color:#334155;white-space:nowrap;text-align:center">${H(horasDia(f))}</div>
+          <div style="display:flex;flex-wrap:wrap;gap:5px">${sets.map(st=>{const on=ks.includes(st.key),su=sg.includes(st.key);return`<button type="button" onclick="_prodCapMarca('${E(f.id)}','${st.key}',${on?'false':'true'})" title="${on?'Clique para tirar deste setor':'Clique para colocar neste setor'}${su?' (sugerido pela função)':''}" style="font-family:inherit;font-size:.68rem;font-weight:700;white-space:nowrap;cursor:pointer;border-radius:999px;padding:4px 10px;${on?'background:#1d4ed8;color:#fff;border:1px solid #1d4ed8':(su?'background:#f0fdf4;color:#15803d;border:1px dashed #22c55e':'background:#fff;color:#64748b;border:1px solid #e2e8f0')}">${on?'✓ ':''}${E(st.label)}</button>`;}).join('')}</div></div>`;}).join('')||`<div style="padding:20px;text-align:center;color:#94a3b8;font-size:.78rem">Nenhum colaborador de produção no RH — marque "Mostrar todos do RH".</div>`}</div>
+      <div style="padding:12px 20px;border-top:1px solid #e2e8f0;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="font-size:.72rem;color:#64748b">Verde tracejado = sugerido pela função no RH. Terceirização não precisa de equipe (é o tempo do fornecedor).</span>
         <button type="button" onclick="_prodCapSalvar()" style="margin-left:auto;background:#0f766e;color:#fff;border:none;border-radius:10px;padding:10px 18px;font-weight:800;cursor:pointer">Salvar equipe</button></div></div>`;
     if(sc0){const sc=m.querySelector('.pcap-sc');if(sc)sc.scrollTop=sc0;}
   }
+  window._prodCapBusca=function(v){if(!rasc)return;rasc.busca=v;const q=String(v||'').trim().toLowerCase();document.querySelectorAll('#mo-prodcap .pcap-row').forEach(r=>{r.style.display=!q||(r.getAttribute('data-nome')||'').includes(q)?'grid':'none';});};
   window._prodCapSet=function(k,v){if(!rasc)return;if(k==='efic')rasc.efic=Math.max(30,Math.min(100,parseInt(v)||85));else rasc.todos=!!v;desenhar();};
   window._prodCapMarca=function(id,k,on){if(!rasc)return;const l=rasc.pessoas[id]=rasc.pessoas[id]||[];const i=l.indexOf(k);if(on&&i<0)l.push(k);if(!on&&i>=0)l.splice(i,1);desenhar();};
   window._prodCapSalvar=async function(){
