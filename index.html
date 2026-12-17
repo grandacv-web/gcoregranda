@@ -41,7 +41,7 @@
      arquivo de propósito — ver _checarNovaVersaoSistema() mais abaixo, que lê só os
      primeiros KB do HTML publicado (sem baixar o arquivo de 2MB+ inteiro) pra comparar com
      este valor e avisar quem estiver com o navegador aberto que tem versão nova. -->
-<script>const APP_BUILD_VERSION='2026-12-15.3';</script>
+<script>const APP_BUILD_VERSION='2026-12-17.1';</script>
 <script>
 // ══ Memória do navegador cheia ("exceeded the quota") nunca mais derruba uma ação (2026-12-10, Clabonde: "não deu certo
 // de abrir o chamado... deu um erro de quota exceeded") ══
@@ -10810,7 +10810,24 @@ const _cqgEscH=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;'
 function _cqgEhGarantia(p){try{return _pedTipoTxt(p)==='GARANTIA';}catch(e){return false;}}
 function _cqgPodeEditar(){try{return _getUserCat().isAdm||_isSetorUser('QUALIDADE');}catch(e){return false;}}
 function _cqgFornNome(v){if(!v)return'';const f=(cfg.fornecedores||[]).find(x=>x.id===v);return(f&&f.nome)||String(v);}
-function _cqgSetorLbl(p){const s=String(p.rncSetor||'').trim();if(!s)return'Não informado';if(s==='OUTRO')return'OUTRO'+(p.rncSetorOutro?' — '+String(p.rncSetorOutro).trim():'');return s;}
+// (2026-12-15, Clabonde) mais de um setor responsável pela Garantia/Retrabalho: p.rncSetores=[...]. p.rncSetor continua
+// sendo o 1º da lista (compatibilidade com tudo que já lia um setor só). Pedido antigo sem a lista = [p.rncSetor].
+function _rncSetoresDe(x){const a=Array.isArray(x&&x.rncSetores)?x.rncSetores.map(s=>String(s||'').trim()).filter(Boolean):[];if(a.length)return[...new Set(a)];const s=String(x&&x.rncSetor||'').trim();return s?[s]:[];}
+// chips de setor (seleção múltipla) — mesmo controle na emissão (aba RNC) e na Qualidade
+function _rncChipsHtml(pref,sel,outro,naEmissao){
+  const s=new Set(sel||[]);
+  return`<div id="${pref}-chips" style="display:flex;flex-wrap:wrap;gap:6px">${RNC_SETORES.map(k=>{const on=s.has(k);return`<button type="button" data-rs="${k}" data-on="${on?1:0}" onclick="_rncTog(this,'${pref}',${naEmissao?1:0})" style="font-family:inherit;font-size:.74rem;font-weight:700;padding:6px 12px;border-radius:999px;cursor:pointer;white-space:nowrap;${on?'background:#1a2b5e;color:#fff;border:1.5px solid #1a2b5e':'background:#fff;color:#475569;border:1.5px solid #e2e8f0'}">${on?'✓ ':''}${k}</button>`;}).join('')}</div>
+    <div id="${pref}-outro-wrap" style="margin-top:6px;${s.has('OUTRO')?'':'display:none'}"><input class="fc" id="${pref}-outro" value="${String(outro||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;')}" placeholder="Qual? Descreva o outro setor"${naEmissao?' oninput="ed.rncSetorOutro=this.value"':''}></div>
+    <div style="font-size:.66rem;color:var(--ink4);margin-top:4px">Pode marcar mais de um setor.</div>`;
+}
+function _rncLidos(pref){return[...document.querySelectorAll('#'+pref+'-chips [data-rs][data-on="1"]')].map(b=>b.getAttribute('data-rs'));}
+function _rncTog(b,pref,naEmissao){
+  const on=b.getAttribute('data-on')!=='1';b.setAttribute('data-on',on?'1':'0');const k=b.getAttribute('data-rs');
+  b.style.background=on?'#1a2b5e':'#fff';b.style.color=on?'#fff':'#475569';b.style.borderColor=on?'#1a2b5e':'#e2e8f0';b.textContent=(on?'✓ ':'')+k;
+  const l=_rncLidos(pref);const w=document.getElementById(pref+'-outro-wrap');if(w)w.style.display=l.includes('OUTRO')?'':'none';
+  if(naEmissao&&typeof ed!=='undefined'&&ed){ed.rncSetores=l;ed.rncSetor=l[0]||'';}
+}
+function _cqgSetorLbl(p){const l=_rncSetoresDe(p);if(!l.length)return'Não informado';return l.map(s=>s==='OUTRO'?'OUTRO'+(p.rncSetorOutro?' — '+String(p.rncSetorOutro).trim():''):s).join(' + ');}
 function _cqgEmIso(p){return _normPrazoIso(p.emissaoEm)||String(p.emissaoEm||'').slice(0,10);}
 // Pedido original (dentro do sistema ou só na planilha de vendas); null = pedido antigo de outro sistema.
 function _cqgOrigemInfo(p,rowsVenda){
@@ -10856,7 +10873,7 @@ function _cqgLinha(p,ctx){
   let marca='—';try{marca=_fatClienteGrupoNome({cl:p.cliente||_pedCliExib(p),job:p.job||'',p:p.os})||'—';}catch(e){}
   return{p,os:p.os||'',nome:_pedNome(p),em:_cqgEmIso(p),v,vPlan,qOver,prev,totalPrev,forn,total,lancado,noPlan,
     extrasLista:Array.isArray(fg.gastosExtras)?fg.gastosExtras:[],
-    origem:_cqgOrigemInfo(p,ctx.rowsVenda),setor:String(p.rncSetor||'').trim()||'',setorLbl:_cqgSetorLbl(p),
+    origem:_cqgOrigemInfo(p,ctx.rowsVenda),setor:_rncSetoresDe(p)[0]||'',setores:_rncSetoresDe(p),setorLbl:_cqgSetorLbl(p),
     marca,produtos:_cqgTiposProduto(p),prodInformado:!!(qc.material||qc.maoObra),qc,
     por:fg.atualizadoPor||'',atualizadoEm:fg.atualizadoEm||'',finalizado:!!(p.finalizacao&&p.finalizacao.dataFinalizacao),resp:p.responsavel||''};
 }
@@ -10910,8 +10927,8 @@ function _cqgAgrupar(L,chave,fixos){
   L.forEach(l=>{[].concat(chave(l)).filter(Boolean).forEach(k=>{
     const nome=typeof k==='string'?k:k.nome,sub=typeof k==='string'?'':(k.sub||'');
     if(!m.has(nome))m.set(nome,{nome,n:0,custo:0,subs:new Set()});
-    const g=m.get(nome);g.n++;g.custo+=l.total;if(sub)g.subs.add(sub);});});
-  return[...m.values()].filter(g=>g.n||!fixos).map(g=>({nome:g.nome,n:g.n,custo:g.custo,sub:[...g.subs].join(' · ')})).sort((a,b)=>b.custo-a.custo||b.n-a.n);
+    const g=m.get(nome);g.n++;const peso=(typeof k==='object'&&k.peso!=null)?k.peso:1;g.custo+=l.total*peso;if(sub)g.subs.add(sub);if(typeof k==='object'&&k.comp)g.comp=(g.comp||0)+1;});});
+  return[...m.values()].filter(g=>g.n||!fixos).map(g=>({nome:g.nome,n:g.n,custo:g.custo,sub:[...g.subs].concat(g.comp?[g.comp+' junto com outro setor']:[]).join(' · ')})).sort((a,b)=>b.custo-a.custo||b.n-a.n);
 }
 function _cqgIndHtml(L,T,ctx,totalGeral){
   const ind=_cqgView.ind;
@@ -10919,8 +10936,9 @@ function _cqgIndHtml(L,T,ctx,totalGeral){
     .map(([k,l])=>`<button type="button" class="gc-vend-tab${ind===k?' active':''}" onclick="cqgSetInd('${k}')">${l}</button>`).join('');
   let corpo='';
   if(ind==='setor'){
-    const g=_cqgAgrupar(L,l=>({nome:l.setor||'Não informado',sub:l.setor==='OUTRO'&&l.p.rncSetorOutro?String(l.p.rncSetorOutro).trim():''}),[...RNC_SETORES,'Não informado']);
-    corpo=_cqgTabelaGrupo('Custo por setor que gerou o retrabalho/garantia',g,totalGeral,'O setor é escolhido na emissão do pedido de Garantia/Retrabalho (aba RNC). Pedidos emitidos antes disso aparecem como "Não informado" — a Qualidade pode informar clicando no pedido.',L.length);
+    const g=_cqgAgrupar(L,l=>{const ss=l.setores&&l.setores.length?l.setores:[];if(!ss.length)return{nome:'Não informado'};return ss.map(s=>({nome:s,sub:s==='OUTRO'&&l.p.rncSetorOutro?String(l.p.rncSetorOutro).trim():'',peso:1/ss.length,comp:ss.length>1}));},[...RNC_SETORES,'Não informado']);
+    const nComp=L.filter(l=>(l.setores||[]).length>1).length;
+    corpo=_cqgTabelaGrupo('Custo por setor que gerou o retrabalho/garantia',g,totalGeral,'O setor é escolhido na emissão do pedido de Garantia/Retrabalho (aba RNC). Pedidos emitidos antes disso aparecem como "Não informado" — a Qualidade pode informar clicando no pedido.'+(nComp?' '+nComp+' '+_plural(nComp,'pedido tem','pedidos têm')+' mais de um setor: conta em cada setor e o custo é dividido igualmente entre eles.':''),L.length);
   }else if(ind==='origem'){
     const comSis=L.filter(l=>l.origem.tipo==='sistema'),ext=L.filter(l=>l.origem.tipo==='externo'),sem=L.filter(l=>l.origem.tipo==='sem');
     const sumC=a=>a.reduce((s,l)=>s+l.total,0);
@@ -10959,11 +10977,13 @@ function _cqgIndHtml(L,T,ctx,totalGeral){
 function _cqgSetoresPainelHtml(L){
   const n=L.length;
   const setores=[...RNC_SETORES];
-  const semInf=L.filter(l=>!l.setor).length;
+  const semInf=L.filter(l=>!(l.setores||[]).length).length;
   if(semInf)setores.push('Não informado');
-  const cont=k=>L.filter(l=>(l.setor||'Não informado')===k);
+  const sdo=l=>(l.setores&&l.setores.length)?l.setores:['Não informado'];
+  const cont=k=>L.filter(l=>sdo(l).includes(k));
+  const multi=L.filter(l=>(l.setores||[]).length>1);
   const max=Math.max(1,...setores.map(k=>cont(k).length));
-  const cards=setores.map(k=>{const g=cont(k),q=g.length,custo=g.reduce((s,l)=>s+l.total,0);
+  const cards=setores.map(k=>{const g=cont(k),q=g.length,custo=g.reduce((s,l)=>s+l.total/sdo(l).length,0),qComp=g.filter(l=>sdo(l).length>1).length;
     const outros=k==='OUTRO'?[...new Set(g.map(l=>String(l.p.rncSetorOutro||'').trim()).filter(Boolean))].join(' · '):'';
     const ni=k==='Não informado';
     return`<div style="background:${q?'#fff':'#f8fafc'};border:1.5px solid ${q?(ni?'#fde68a':'#fecaca'):'var(--border-lt)'};border-radius:12px;padding:12px 14px"${outros?` title="${_cqgEscH(outros)}"`:''}>
@@ -10972,10 +10992,14 @@ function _cqgSetoresPainelHtml(L){
       <div style="height:6px;border-radius:3px;background:#f1f5f9;margin-top:6px"><div style="height:6px;border-radius:3px;background:${ni?'#f59e0b':'#dc2626'};width:${q?Math.max(4,Math.round(q/max*100)):0}%"></div></div>
       <div style="font-size:.68rem;color:var(--ink4);margin-top:6px;white-space:nowrap">${q?'Custo '+fmtR(custo):'Nenhuma'}</div>
       ${outros?`<div style="font-size:.64rem;color:var(--ink4);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${_cqgEscH(outros)}</div>`:''}
-    </div>`;}).join('');
+      ${qComp?`<div style="font-size:.64rem;font-weight:700;color:#7c3aed;margin-top:2px;white-space:nowrap">🤝 ${qComp} junto com outro setor</div>`:''}
+    </div>`;}).join('')+(multi.length?`<div style="background:#faf5ff;border:1.5px solid #ddd6fe;border-radius:12px;padding:12px 14px">
+      <div style="font-size:.66rem;font-weight:800;letter-spacing:.4px;text-transform:uppercase;color:#7c3aed;white-space:nowrap">🤝 Mais de um setor</div>
+      <div style="display:flex;align-items:baseline;gap:8px;margin-top:4px"><span style="font-size:1.5rem;font-weight:800;color:#7c3aed">${multi.length}</span><span style="font-size:.95rem;font-weight:800;color:#0f172a">${n?Math.round(multi.length/n*100)+'%':'—'}</span></div>
+      <div style="font-size:.68rem;color:var(--ink4);margin-top:12px;white-space:nowrap">Custo ${fmtR(multi.reduce((s,l)=>s+l.total,0))}</div></div>`:'');
   return`<div class="dash-card" style="margin-bottom:14px"><div class="dash-sec-title">🏢 Garantias e retrabalhos por setor que gerou</div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-top:10px">${cards}</div>
-    <div style="font-size:.7rem;color:#94a3b8;margin-top:8px">Quantidade de pedidos de Garantia/Retrabalho do período e % sobre o total (${n} ${_plural(n,'pedido','pedidos')}).${semInf?' "Não informado" = emitidos antes do campo existir — a Qualidade informa clicando no pedido.':''}</div></div>`;
+    <div style="font-size:.7rem;color:#94a3b8;margin-top:8px">Quantidade de pedidos de Garantia/Retrabalho do período e % sobre o total (${n} ${_plural(n,'pedido','pedidos')}).${multi.length?' Pedido com mais de um setor conta em cada setor, e o custo é dividido igualmente entre eles.':''}${semInf?' "Não informado" = emitidos antes do campo existir — a Qualidade informa clicando no pedido.':''}</div></div>`;
 }
 function renderCustosQualidade(){
   const wrap=document.getElementById('cqg-body');if(!wrap)return;
@@ -11055,7 +11079,7 @@ function renderCustosQualidade(){
     <tbody>${L.map(l=>`<tr>
       <td><span onclick="cqgAbrirDetalhe('${l.p.id}')" class="cqx-nome">OS ${esc(l.os)} · ${esc(l.nome)}</span>
         <div class="cqx-sub">${l.resp?esc(l.resp)+' · ':''}emitido ${fmtD(l.em)}${l.origem&&l.origem.tipo!=='sem'?' · origem '+origemTxt(l.origem):''}</div></td>
-      <td style="${l.setor?'font-weight:700':'color:var(--ink4)'}"${l.setor==='OUTRO'&&l.p.rncSetorOutro?` title="${esc(l.p.rncSetorOutro)}"`:''}>${esc(l.setor||'Não informado')}${l.setor==='OUTRO'&&l.p.rncSetorOutro?`<div class="cqx-sub">${esc(l.p.rncSetorOutro)}</div>`:''}</td>
+      <td style="${l.setor?'font-weight:700':'color:var(--ink4)'}"${(l.setores||[]).includes('OUTRO')&&l.p.rncSetorOutro?` title="${esc(l.p.rncSetorOutro)}"`:''}>${(l.setores||[]).length?l.setores.map(s=>esc(s)).join('<br>'):'Não informado'}${(l.setores||[]).includes('OUTRO')&&l.p.rncSetorOutro?`<div class="cqx-sub">${esc(l.p.rncSetorOutro)}</div>`:''}</td>
       <td>${catsLinha(l)}</td>
       <td style="text-align:right"><div class="cqx-k">Prévia</div><div class="cqx-pv">${l.totalPrev>0.005?fmtR(l.totalPrev):'—'}</div>
         <div class="cqx-k">Realizado</div><div class="cqx-rv" style="color:${l.total>0.005?'#0f172a':'var(--ink4)'}">${fmtR(l.total)}</div>${difCel(l)}</td>
@@ -11094,9 +11118,8 @@ function cqgAbrirDetalhe(id){
     `OS ${esc(o.os)}${o.vendedor?' · vendedor '+esc(o.vendedor):''}${[o.instalador&&'instalador '+o.instalador,o.transportadora&&'transportadora '+o.transportadora,o.munque&&'munque '+o.munque].filter(Boolean).map(t=>' · '+esc(t)).join('')}`;
   const qualHtml=podeEd?`<div style="margin-top:16px;padding:14px;border:1.5px solid #e2e8f0;border-radius:12px;background:#f8fafc">
       <div style="font-weight:800;font-size:.82rem;margin-bottom:10px">✅ Preenchido pela Qualidade</div>
-      <div class="fg" style="margin-bottom:10px"><label style="font-size:.74rem;font-weight:700">Setor que gerou o retrabalho/garantia</label>
-        <select class="fc" id="cqg-ed-setor" onchange="document.getElementById('cqg-ed-outro-wrap').style.display=this.value==='OUTRO'?'':'none'"><option value="">Selecione o setor</option>${RNC_SETORES.map(s=>`<option${p.rncSetor===s?' selected':''}>${s}</option>`).join('')}</select>
-        <div id="cqg-ed-outro-wrap" style="margin-top:6px;${p.rncSetor==='OUTRO'?'':'display:none'}"><input class="fc" id="cqg-ed-outro" value="${esc(p.rncSetorOutro||'')}" placeholder="Qual? Descreva o setor"></div></div>
+      <div class="fg" style="margin-bottom:10px"><label style="font-size:.74rem;font-weight:700">Setores que geraram o retrabalho/garantia</label>
+        ${_rncChipsHtml('cqg-ed',_rncSetoresDe(p),p.rncSetorOutro||'',false)}</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
         <div class="fg"><label style="font-size:.74rem;font-weight:700">🏭 Material (R$)</label><input class="fc" id="cqg-ed-mat" inputmode="decimal" value="${esc(qc.material||'')}" placeholder="R$ 0,00"></div>
         <div class="fg"><label style="font-size:.74rem;font-weight:700">👷 Mão de obra da produção (R$)</label><input class="fc" id="cqg-ed-mo" inputmode="decimal" value="${esc(qc.maoObra||'')}" placeholder="R$ 0,00"></div>
@@ -11126,9 +11149,9 @@ function cqgAbrirDetalhe(id){
 async function cqgSalvarQualidade(id){
   if(!_cqgPodeEditar()){toast('Apenas Qualidade ou Administrador pode alterar','terr');return;}
   const p=pedidos.find(x=>x.id===id);if(!p){toast('Pedido não encontrado','terr');return;}
-  const setor=(document.getElementById('cqg-ed-setor')||{}).value||'';
+  const setores=_rncLidos('cqg-ed'),setor=setores[0]||'';
   const outro=((document.getElementById('cqg-ed-outro')||{}).value||'').trim();
-  if(setor==='OUTRO'&&!outro){toast('Informe qual é o outro setor','terr');return;}
+  if(setores.includes('OUTRO')&&!outro){toast('Informe qual é o outro setor','terr');return;}
   const matTxt=((document.getElementById('cqg-ed-mat')||{}).value||'').trim(),moTxt=((document.getElementById('cqg-ed-mo')||{}).value||'').trim();
   const mat=moneyToNum(matTxt),mo=moneyToNum(moTxt);
   if((matTxt&&!(mat>=0))||(moTxt&&!(mo>=0))){toast('Valor inválido','terr');return;}
@@ -11138,14 +11161,14 @@ async function cqgSalvarQualidade(id){
   if(realErr){toast('Valor inválido em '+realErr,'terr');return;}
   const btn=document.getElementById('cqg-ed-salvar');if(btn){btn.disabled=true;btn.textContent='Salvando...';}
   const quem=usuarioLogado?.nomeExibicao||usuarioLogado?.email||'';
-  const ant={s:p.rncSetor,o:p.rncSetorOutro,q:p.qualCustos};
-  p.rncSetor=setor;p.rncSetorOutro=setor==='OUTRO'?outro:'';
+  const ant={s:p.rncSetor,ss:p.rncSetores,o:p.rncSetorOutro,q:p.qualCustos};
+  p.rncSetor=setor;p.rncSetores=setores.slice();p.rncSetorOutro=setores.includes('OUTRO')?outro:'';
   const qcAnt=p.qualCustos||{};
   const mudouValor=String(qcAnt.material||'')!==(matTxt?fmtR(mat):'')||String(qcAnt.maoObra||'')!==(moTxt?fmtR(mo):'')||
     _CQG_EDIT_KEYS.some(k=>String((qcAnt.real||{})[k]||'')!==String(real[k]||''));
   p.qualCustos={material:matTxt?fmtR(mat):'',maoObra:moTxt?fmtR(mo):'',real,por:mudouValor?quem:(qcAnt.por||quem),em:mudouValor?new Date().toISOString():(qcAnt.em||new Date().toISOString())};
   try{await savePedidoFS(p);toast('Salvo ✅','tok');const m=document.getElementById('cqg-det-modal');if(m)m.remove();renderCustosQualidade();}
-  catch(e){console.error('cqgSalvarQualidade',e);p.rncSetor=ant.s;p.rncSetorOutro=ant.o;p.qualCustos=ant.q;toast('Não consegui salvar — tente de novo','terr');if(btn){btn.disabled=false;btn.textContent='💾 Salvar';}}
+  catch(e){console.error('cqgSalvarQualidade',e);p.rncSetor=ant.s;if(ant.ss===undefined)delete p.rncSetores;else p.rncSetores=ant.ss;p.rncSetorOutro=ant.o;p.qualCustos=ant.q;toast('Não consegui salvar — tente de novo','terr');if(btn){btn.disabled=false;btn.textContent='💾 Salvar';}}
 }
 function cqgExportarExcel(){
   const L=_cqgLinhas();if(!L.length){toast('Nada para exportar nesse período','terr');return;}
@@ -12011,6 +12034,20 @@ function _ocCobHtml(p,linkFin){
     p.responsavel?linha('Vendedor responsável',e(p.responsavel)):'',
     fin?linha('Relatório de finalização',linkFin?lnk(linkFin,finTxt):finTxt):''
   ].join('');
+  // (2026-12-15, Clabonde) a cobrança mostra a aprovação do cliente anexada na emissão (p.aprovCliente):
+  // imagem aparece no corpo do e-mail; PDF/e-mail/documento vai como link. Pedido sem aprovação: seção não aparece.
+  const eq=v=>e(v).replace(/"/g,'&quot;');
+  const aprov=(Array.isArray(p.aprovCliente)?p.aprovCliente:[]).filter(a=>a&&/^https:\/\//i.test(String(a.url||'')));
+  const aprovImgs=aprov.filter(a=>a.img),aprovArqs=aprov.filter(a=>!a.img);
+  const aprovSec=aprov.length?`<tr><td style="padding:16px 32px 4px">
+    <table width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #bbf7d0;border-radius:8px;background:#f0fdf4"><tr><td style="padding:16px 18px">
+      <p style="margin:0 0 4px;font-size:14px;font-weight:700;color:#166534">✅ Aprovação do pedido</p>
+      <p style="margin:0 0 12px;font-size:13px;color:#374151;line-height:1.6">Para referência, ${aprov.length>1?'estas são as aprovações que recebemos':'esta é a aprovação que recebemos'} de vocês para este pedido:</p>
+      ${aprovImgs.map(a=>`<a href="${eq(a.url)}" target="_blank" style="text-decoration:none"><img src="${eq(typeof _cldLeve==='function'?_cldLeve(a.url,1100):a.url)}" width="496" alt="${eq(a.nome||'Aprovação do pedido')}" style="display:block;width:100%;max-width:496px;height:auto;border:1px solid #d1d5db;border-radius:6px;margin:0 0 10px"></a>`).join('')}
+      ${aprovArqs.map(a=>`<p style="margin:0 0 6px;font-size:13px;line-height:1.5">📎 ${lnk(a.url,e(a.nome||'Aprovação do pedido'))}</p>`).join('')}
+      ${aprovImgs.length?'<p style="margin:2px 0 0;font-size:11px;color:#6b7280">Clique na imagem para ver em tamanho original.</p>':''}
+    </td></tr></table>
+  </td></tr>`:'';
   return`<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="margin:0;padding:0;background:#f3f4f6;font-family:Arial,Helvetica,sans-serif">
 <table width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4f6;padding:24px 16px 40px"><tr><td align="center">
@@ -12042,6 +12079,7 @@ function _ocCobHtml(p,linkFin){
       ${linkPed?`<table cellpadding="0" cellspacing="0" style="margin-top:14px"><tr><td style="background:#111827;border-radius:6px"><a href="${e(linkPed)}" target="_blank" style="display:inline-block;padding:10px 18px;font-size:13px;font-weight:700;color:#ffffff;text-decoration:none">📄 Ver o pedido</a></td></tr></table>`:''}
     </td></tr></table>
   </td></tr>
+  ${aprovSec}
   <tr><td style="padding:18px 32px 8px"><p style="margin:0;font-size:13px;color:#6b7280;line-height:1.6">Se a OC já foi enviada, é só responder este e-mail avisando que a gente atualiza aqui.</p></td></tr>
   <tr><td style="padding:16px 32px 26px">
     <p style="margin:0;font-size:14px;color:#374151">Obrigado!</p>
@@ -12838,8 +12876,8 @@ function toggleSidebar(){
 function _pedDocsHtml(p){
   const _vpOcUrl=p.ocUrl||p.arq_oc_url||'';
   return (p.arq_os_url||_vpOcUrl)?`<div class="vm-sec"><h4>📎 Documentos</h4><div class="vm-gr">
-      ${p.arq_os_url?`<div class="vf"><div class="l">Nossa Ordem de Serviço</div><div class="v"><a href="${cldDownload(p.arq_os_url)}" target="_blank" style="color:#e91e63;font-weight:700;text-decoration:underline">⬇️ Baixar OS GRANDA</a></div></div>`:`<div class="vf"><div class="l">Nossa Ordem de Serviço</div><div class="v" style="color:var(--ink4)">Não anexada</div></div>`}
-      ${_vpOcUrl?`<div class="vf"><div class="l">Ordem de Compra do Cliente</div><div class="v"><a href="${cldDownload(_vpOcUrl)}" target="_blank" style="color:#e91e63;font-weight:700;text-decoration:underline">⬇️ Baixar OC${p.numOC?' Nº '+p.numOC:''}</a></div></div>`:`<div class="vf"><div class="l">Ordem de Compra do Cliente</div><div class="v" style="color:var(--ink4)">Ainda não anexada</div></div>`}
+      ${p.arq_os_url?`<div class="vf"><div class="l">Nossa Ordem de Serviço</div><div class="v"><a href="${cldVer(p.arq_os_url)}" target="_blank" onclick="if(window._gcVerArquivo){event.preventDefault();window._gcVerArquivo(this.href,this.dataset.n||'');}" data-n="${_docNomeAttr(p.arq_os,'OS '+(p.os||'')+'.pdf')}" style="color:#e91e63;font-weight:700;text-decoration:underline">📄 Abrir OS GRANDA</a></div></div>`:`<div class="vf"><div class="l">Nossa Ordem de Serviço</div><div class="v" style="color:var(--ink4)">Não anexada</div></div>`}
+      ${_vpOcUrl?`<div class="vf"><div class="l">Ordem de Compra do Cliente</div><div class="v"><a href="${cldVer(_vpOcUrl)}" target="_blank" onclick="if(window._gcVerArquivo){event.preventDefault();window._gcVerArquivo(this.href,this.dataset.n||'');}" data-n="${_docNomeAttr(p.ocArquivoNome||p.arq_oc,'')}" style="color:#e91e63;font-weight:700;text-decoration:underline">📄 Abrir OC${p.numOC?' Nº '+p.numOC:''}</a></div></div>`:`<div class="vf"><div class="l">Ordem de Compra do Cliente</div><div class="v" style="color:var(--ink4)">Ainda não anexada</div></div>`}
     </div></div>`:`<div class="vm-sec"><h4>📎 Documentos</h4><div style="font-size:.78rem;color:var(--ink4)">Nenhum documento anexado ainda — nem nossa Ordem de Serviço, nem a Ordem de Compra do cliente.</div></div>`;
 }
 function viewP(id){
@@ -14060,7 +14098,7 @@ async function openEmissao(eid2){
       fend:fr['Endereço de Entrega']||'',fie:fr['Inscrição Estadual']||'',chumbador:p.chumbador||'',arq_chumb:p.arq_chumb_url?'Arquivo já enviado':'',arq_chumb_url:p.arq_chumb_url||'',os_chumb:p.os_chumb||'',temProducao:p.temProducao||'',dt_chumb:p.dt_chumb||'',_dtChumbOrig:p.dt_chumb||'',
       // RNC (Relatório de Não Conformidade, 2026-09-08) — mesmo padrão de restauração do
       // arq_chumb acima.
-      arq_rnc:p.arq_rnc_url?'Arquivo já enviado':'',arq_rnc_url:p.arq_rnc_url||'',rncOrigem:p.rncPedidoOrigem||null,rncSetor:p.rncSetor||'',rncSetorOutro:p.rncSetorOutro||'',
+      arq_rnc:p.arq_rnc_url?'Arquivo já enviado':'',arq_rnc_url:p.arq_rnc_url||'',rncOrigem:p.rncPedidoOrigem||null,rncSetor:p.rncSetor||'',rncSetores:_rncSetoresDe(p),rncSetorOutro:p.rncSetorOutro||'',
       // ftel lia 'Telefone Descarga' (nunca gravada; a chave real é 'Telefone da Descarga').
       facomp:fr['Quem Acompanhou a Descarga']||'',ftel:fr['Telefone da Descarga']||'',bases:p.bases||'',
       // Conselho de Pedidos (2026-08-07) — reconstrói a partir do que já foi salvo (rascunho
@@ -14075,7 +14113,7 @@ async function openEmissao(eid2){
       tem_oc:'',oc_quando:'',arq_oc:'',tem_ent:'Não tem entrada',vent:'',dent:'',fent:'',
       nparc:'Sem parcelamento',fparc:'',pdatas:[],pvals:[],nf:'',obsfin:'',art:'',cnpj_art:'',cnpj_art_url:'',arq_prod:'',layout_inst:'',fotos_orig:'',pasta_arquivos:'',laudo:'',
       iacomp:'',itel:'',icep:'',ilog:'',inum_e:'',icomp:'',ibairro:'',icidade:'',iuf:'',ihor:'Comercial',inum:'',idias:'',iinteg:'',iseg:'',vseg:'',ibloqenergia:'',pintubo:'',vpintub:'',icep_ok:false,
-      minfo:'',fcep:'',flog:'',fnum_e:'',fcomp:'',fbairro:'',fcidade:'',fuf:'',fend:'',fie:'',facomp:'',ftel:'',fdist:'',bases:'',chumbador:'',arq_chumb:'',os_chumb:'',dt_chumb:'',fcep_ok:false,arq_rnc:'',arq_rnc_url:'',rncOrigem:null,rncSetor:'',rncSetorOutro:''};
+      minfo:'',fcep:'',flog:'',fnum_e:'',fcomp:'',fbairro:'',fcidade:'',fuf:'',fend:'',fie:'',facomp:'',ftel:'',fdist:'',bases:'',chumbador:'',arq_chumb:'',os_chumb:'',dt_chumb:'',fcep_ok:false,arq_rnc:'',arq_rnc_url:'',rncOrigem:null,rncSetor:'',rncSetores:[],rncSetorOutro:''};
   }
   // (2026-11-16) Edição de pedido JÁ EMITIDO: guarda como o pedido estava ao abrir. O que já
   // estava faltando/antigo no pedido emitido (CEP, chumbador, prazo vencido etc.) não é pedido
@@ -14189,8 +14227,8 @@ function _validarAbaRaw(id){
   if(id==='rnc'&&ed.tipo==='Garantia / Retrabalho'){
     const _er=[];
     if(!(ed.rncOrigem&&ed.rncOrigem.os))_er.push('Informe o número da OS original desta Garantia/Retrabalho');
-    if(!ed.rncSetor)_er.push('Informe qual setor gerou este retrabalho/garantia');
-    else if(ed.rncSetor==='OUTRO'&&!String(ed.rncSetorOutro||'').trim())_er.push('Informe qual é o outro setor que gerou este retrabalho/garantia');
+    if(!_rncSetoresDe(ed).length)_er.push('Informe qual setor gerou este retrabalho/garantia');
+    else if(_rncSetoresDe(ed).includes('OUTRO')&&!String(ed.rncSetorOutro||'').trim())_er.push('Informe qual é o outro setor que gerou este retrabalho/garantia');
     if(_er.length)return _er;
   }
   const erros=[];
@@ -14567,6 +14605,10 @@ function _saveStBase(){
     ed.fie=gv('em-fi');ed.facomp=gv('em-fc');ed.ftel=gv('em-ft2');}
 }
 
+// (2026-12-15, Clabonde) link para ABRIR o arquivo (ver antes, baixar só se quiser) — padrão de todo arquivo
+// em e-mail e nas telas. Tira o fl_attachment, que força o download.
+function cldVer(url){if(!url)return url;return String(url).replace(/\/upload\/fl_attachment(:[^/]*)?\//,'/upload/');}
+function _docNomeAttr(n,sug){const v=(typeof n==='string'&&/\.[a-z0-9]{2,5}$/i.test(n))?n:(sug||'');return String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function cldDownload(url){
   // Adiciona fl_attachment na URL do Cloudinary para forçar download em vez de abrir inline
   if(!url)return url;
@@ -15355,11 +15397,8 @@ function _renderStepBase(id){
         <div id="em-rnc-origem-sel">${ed.rncOrigem?_rncOrigemOkHtml(ed.rncOrigem):''}</div>
         <div style="font-size:.68rem;color:var(--ink4);margin-top:4px">Obrigatório informar a OS original. Se o pedido for do sistema antigo e não aparecer na lista, digite só o número da OS.</div>
       </div>
-      <div class="fg"><label>Qual setor gerou este retrabalho/garantia? <span class="r">*</span></label>
-        <select class="fc" id="em-rnc-setor" onchange="ed.rncSetor=this.value;const _w=document.getElementById('em-rnc-setor-outro-wrap');if(_w)_w.style.display=this.value==='OUTRO'?'':'none';">
-          <option value="">Selecione o setor</option>${RNC_SETORES.map(s=>`<option${ed.rncSetor===s?' selected':''}>${s}</option>`).join('')}
-        </select>
-        <div id="em-rnc-setor-outro-wrap" style="margin-top:6px;${ed.rncSetor==='OUTRO'?'':'display:none'}"><input class="fc" id="em-rnc-setor-outro" value="${String(ed.rncSetorOutro||'').replace(/"/g,'&quot;')}" placeholder="Qual? Descreva o setor" oninput="ed.rncSetorOutro=this.value"></div>
+      <div class="fg"><label>Quais setores geraram este retrabalho/garantia? <span class="r">*</span></label>
+        ${_rncChipsHtml('em-rnc-setor',_rncSetoresDe(ed),ed.rncSetorOutro||'',true)}
         <div style="font-size:.68rem;color:var(--ink4);margin-top:4px">Vai para Qualidade → Custos Retrabalho/Garantias, que mostra o custo por setor.</div>
       </div>
       <div class="fg"><label>Inserir o Relatório de Não Conformidade <span class="r">*</span></label>
@@ -15972,7 +16011,7 @@ function buildEmissaoEmailContent(p){
                 ${infoHtml}`:`<div style="margin-top:10px;font-size:13px;color:#b91c1c;font-weight:700">Pedido de origem não informado.</div>`}
               </td>
               <td align="right" style="vertical-align:middle;padding-left:16px;white-space:nowrap">
-                ${p.arq_rnc_url?`<a href="${cldDownload(p.arq_rnc_url)}" target="_blank" style="display:inline-block;background:#ffffff;color:#b91c1c;border:1.5px solid #dc2626;font-size:12px;font-weight:700;text-decoration:none;border-radius:8px;padding:9px 14px">📄 Ver RNC (PDF)</a>`:`<span style="font-size:12px;color:#9ca3af;font-style:italic">Sem RNC anexado</span>`}
+                ${p.arq_rnc_url?`<a href="${cldVer(p.arq_rnc_url)}" target="_blank" style="display:inline-block;background:#ffffff;color:#b91c1c;border:1.5px solid #dc2626;font-size:12px;font-weight:700;text-decoration:none;border-radius:8px;padding:9px 14px">📄 Ver RNC (PDF)</a>`:`<span style="font-size:12px;color:#9ca3af;font-style:italic">Sem RNC anexado</span>`}
               </td>
             </tr></table>
           </td>
@@ -15994,11 +16033,11 @@ function buildEmissaoEmailContent(p){
       ${fmtSec('Pagamento',pagSemLiquido)}
       ${p.arq_os_url?`
       <tr style="background:#fafafa"><td style="padding:10px 16px 10px 0;color:#6b7280;font-size:13px;width:40%">Ordem de Serviço</td>
-        <td style="padding:10px 0;font-size:13px;font-weight:600"><a href="${cldDownload(p.arq_os_url)}" target="_blank" style="color:#e91e63;font-weight:700;text-decoration:underline">${/* 2026-09-23 (pedido do usuário): link mostra nº da OS + cliente/JOB/cidade, igual ao assunto, pra não precisar baixar o PDF pra saber qual é */''}📄 OS Nº ${p.os} · ${p.nomeFantasia||p.cliente||''}${p.job?' - '+p.job:''}${(()=>{const ci=(p.locCidade||'').toUpperCase(),uf=(p.locUf||'').toUpperCase();return ci&&uf?' - '+ci+'/'+uf:ci?' - '+ci:uf?' - '+uf:'';})()} ↗</a></td>
+        <td style="padding:10px 0;font-size:13px;font-weight:600"><a href="${cldVer(p.arq_os_url)}" target="_blank" style="color:#e91e63;font-weight:700;text-decoration:underline">${/* 2026-09-23 (pedido do usuário): link mostra nº da OS + cliente/JOB/cidade, igual ao assunto, pra não precisar baixar o PDF pra saber qual é */''}📄 OS Nº ${p.os} · ${p.nomeFantasia||p.cliente||''}${p.job?' - '+p.job:''}${(()=>{const ci=(p.locCidade||'').toUpperCase(),uf=(p.locUf||'').toUpperCase();return ci&&uf?' - '+ci+'/'+uf:ci?' - '+ci:uf?' - '+uf:'';})()} ↗</a></td>
       </tr>`:''}
       ${p.arq_oc_url?`
       <tr style="background:#ffffff"><td style="padding:10px 16px 10px 0;color:#6b7280;font-size:13px;width:40%">Ordem de Compra</td>
-        <td style="padding:10px 0;font-size:13px;font-weight:600"><a href="${cldDownload(p.arq_oc_url)}" target="_blank" style="color:#e91e63;font-weight:700;text-decoration:underline">ORDEM DE COMPRA DO CLIENTE ↗</a></td>
+        <td style="padding:10px 0;font-size:13px;font-weight:600"><a href="${cldVer(p.arq_oc_url)}" target="_blank" style="color:#e91e63;font-weight:700;text-decoration:underline">ORDEM DE COMPRA DO CLIENTE ↗</a></td>
       </tr>`:''}
 
       <!-- ELEVAÇÕES -->
@@ -16044,7 +16083,7 @@ function buildEmissaoEmailContent(p){
       ${p.chumbador==='Sim'?`<tr style="background:#fafafa"><td style="padding:10px 16px 10px 0;color:#6b7280;font-size:13px;width:40%">Chumbador</td><td style="padding:10px 0;color:#111827;font-size:13px;font-weight:600">SERÁ ENVIADO CHUMBADOR</td></tr>`:''}
       ${p.dt_chumb?`<tr style="background:#ffffff"><td style="padding:10px 16px 10px 0;color:#6b7280;font-size:13px;width:40%">Entrega do Chumbador no Cliente</td><td style="padding:10px 0;color:#111827;font-size:13px;font-weight:600">${(typeof _tlDataSem==='function')?_tlDataSem(p.dt_chumb):fmtD(p.dt_chumb)}</td></tr>`:''}
       ${p.os_chumb?`<tr style="background:#ffffff"><td style="padding:10px 16px 10px 0;color:#6b7280;font-size:13px;width:40%">OS do Chumbador</td><td style="padding:10px 0;color:#111827;font-size:13px;font-weight:600">${p.os_chumb}</td></tr>`:''}
-      ${p.arq_chumb_url?`<tr style="background:#fafafa"><td style="padding:10px 16px 10px 0;color:#6b7280;font-size:13px;width:40%">Pedido de Chumbador</td><td style="padding:10px 0;font-size:13px;font-weight:600"><a href="${cldDownload(p.arq_chumb_url)}" target="_blank" style="color:#e91e63;font-weight:700;text-decoration:underline">Clique aqui para baixar ↗</a></td></tr>`:''}
+      ${p.arq_chumb_url?`<tr style="background:#fafafa"><td style="padding:10px 16px 10px 0;color:#6b7280;font-size:13px;width:40%">Pedido de Chumbador</td><td style="padding:10px 0;font-size:13px;font-weight:600"><a href="${cldVer(p.arq_chumb_url)}" target="_blank" style="color:#e91e63;font-weight:700;text-decoration:underline">Clique aqui para abrir ↗</a></td></tr>`:''}
       `:`<tr><td colspan="2" style="padding:10px 0;color:#9ca3af;font-size:13px;font-style:italic">Não tem base neste pedido.</td></tr>`}
       ${obsAbaRow('bases')}
 
@@ -16058,7 +16097,7 @@ function buildEmissaoEmailContent(p){
       <tr style="background:#ffffff"><td colspan="2" style="padding:0 0 12px">${_emailCaminhoPastaHtml(proj.pasta_arquivos)}</td></tr>`:''}
       ${proj.art==='Sim'?`
       <tr style="background:#fafafa"><td style="padding:10px 16px 10px 0;color:#6b7280;font-size:13px;width:40%">ART</td><td style="padding:10px 0;color:#111827;font-size:13px;font-weight:600">SERÁ EMITIDA ART</td></tr>
-      ${proj.cnpj_art?`<tr style="background:#ffffff"><td style="padding:10px 16px 10px 0;color:#6b7280;font-size:13px;width:40%">Cartão CNPJ da Obra</td><td style="padding:10px 0;font-size:13px;font-weight:600">${proj.cnpj_art_url?`<a href="${cldDownload(proj.cnpj_art_url)}" target="_blank" style="color:#e91e63;font-weight:700;text-decoration:underline">Clique aqui para baixar ↗</a>`:`${proj.cnpj_art}`}</td></tr>`:''}
+      ${proj.cnpj_art?`<tr style="background:#ffffff"><td style="padding:10px 16px 10px 0;color:#6b7280;font-size:13px;width:40%">Cartão CNPJ da Obra</td><td style="padding:10px 0;font-size:13px;font-weight:600">${proj.cnpj_art_url?`<a href="${cldVer(proj.cnpj_art_url)}" target="_blank" style="color:#e91e63;font-weight:700;text-decoration:underline">Clique aqui para abrir ↗</a>`:`${proj.cnpj_art}`}</td></tr>`:''}
       `:''}
       ${obsAbaRow('projetos')}
     </table>
@@ -17228,8 +17267,9 @@ function _buildPedidoBaseDoEd(){
     // cidade/UF do assunto). Sempre com fallback pra string vazia — nunca undefined,
     // porque undefined no objeto quebra o savePedidoFS (ver [[project_firestore_undefined_fields]]).
     arq_os_url:ed.arq_os_url||'',arq_oc_url:ed.arq_oc_url||'',...(ed.oc_num?{numOC:ed.oc_num}:{}),...(ed.oc_valor?{ocValor:ed.oc_valor}:{}),...(ed.oc_original?{ocArquivoOriginal:ed.oc_original}:{}),arq_chumb_url:ed.arq_chumb_url||'',arq_rnc_url:ed.arq_rnc_url||'',
-    rncSetor:ed.tipo==='Garantia / Retrabalho'?(ed.rncSetor||''):'',
-    rncSetorOutro:(ed.tipo==='Garantia / Retrabalho'&&ed.rncSetor==='OUTRO')?String(ed.rncSetorOutro||'').trim():'',
+    rncSetor:ed.tipo==='Garantia / Retrabalho'?(_rncSetoresDe(ed)[0]||''):'',
+    rncSetores:ed.tipo==='Garantia / Retrabalho'?_rncSetoresDe(ed):[],
+    rncSetorOutro:(ed.tipo==='Garantia / Retrabalho'&&_rncSetoresDe(ed).includes('OUTRO'))?String(ed.rncSetorOutro||'').trim():'',
     rncPedidoOrigem:(ed.tipo==='Garantia / Retrabalho'&&ed.rncOrigem)?{id:ed.rncOrigem.id||'',os:ed.rncOrigem.os||'',cliente:ed.rncOrigem.cliente||'',job:ed.rncOrigem.job||'',externo:!!ed.rncOrigem.externo}:null,
     temProducao:ed.temProducao||'',chumbador:ed.chumbador||'',os_chumb:ed.os_chumb||'',dt_chumb:(ed.chumbador==='Sim'&&ed.dt_chumb)?ed.dt_chumb:'',
     // Congela a config de Etapas de Pedidos (percentuais/removidas/extras) NO MOMENTO da
@@ -17834,7 +17874,7 @@ async function submit(){
     return;
   }
   // Setor que gerou a Garantia/Retrabalho (2026-11-09) — obrigatório, vai pra Qualidade → Custos.
-  if(ed.tipo==='Garantia / Retrabalho'&&(!ed.rncSetor||(ed.rncSetor==='OUTRO'&&!String(ed.rncSetorOutro||'').trim()))&&!(_bEd&&!_bEd.rncSetor)){
+  if(ed.tipo==='Garantia / Retrabalho'&&(!_rncSetoresDe(ed).length||(_rncSetoresDe(ed).includes('OUTRO')&&!String(ed.rncSetorOutro||'').trim()))&&!(_bEd&&!_bEd.rncSetor)){
     toast('Informe na aba RNC qual setor gerou este retrabalho/garantia','terr');
     const tRnc=getTabs().findIndex(t=>t.id==='rnc');if(tRnc>=0){step=tRnc;renderEM();}
     return;
@@ -27746,7 +27786,7 @@ _ocAvisoHtml=function(p){
       ['Nº da OC',E(p.numOC||'não informado')],
       ['Valor da OC',E(p.ocValor||'')],
       ['Conferência',p.ocConferencia?(p.ocConferencia.status==='ok'?'✅ Bate com o valor bruto do pedido':p.ocConferencia.status==='diferente'?'<span style="color:#dc2626">⚠️ Diferente do valor bruto do pedido ('+fmtR(p.ocConferencia.br)+') — em revisão no Conselho</span>':'<span style="color:#b45309">⚠️ Valor não lido no arquivo — em conferência no Conselho</span>'):''],
-      ['Documento',_emailGrandaLink('ORDEM DE COMPRA DO CLIENTE ↗',p.ocUrl?(typeof cldDownload==='function'?cldDownload(p.ocUrl):p.ocUrl):'')],
+      ['Documento',_emailGrandaLink('ORDEM DE COMPRA DO CLIENTE ↗',p.ocUrl?(typeof cldDownload==='function'?cldVer(p.ocUrl):p.ocUrl):'')],
       ['Anexada por',E(p.ocAnexadaPor||'')],
       ['Anexada em',E(quando)]
     ])
@@ -28170,7 +28210,7 @@ function _ocEscolherComplementar(p){
   try{
     const comps=(p&&p.ocComplementares)||[];const temOC=!!(p&&(p.ocUrl||p.arq_oc_url));
     if(!temOC||!h.endsWith('</div></div>'))return h;
-    let extra=comps.map((c,i)=>`<div class="vf"><div class="l">OC complementar${comps.length>1?' '+(i+1):''}</div><div class="v">${c&&c.url?`<a href="${cldDownload(c.url)}" target="_blank" style="color:#e91e63;font-weight:700;text-decoration:underline;white-space:nowrap">⬇️ Baixar OC${c.numero?' Nº '+_ocEscH(c.numero):''}</a>`:'—'}${c&&c.valor?` <span style="white-space:nowrap">· ${_ocEscH(c.valor)}</span>`:''}</div></div>`).join('');
+    let extra=comps.map((c,i)=>`<div class="vf"><div class="l">OC complementar${comps.length>1?' '+(i+1):''}</div><div class="v">${c&&c.url?`<a href="${cldVer(c.url)}" target="_blank" onclick="if(window._gcVerArquivo){event.preventDefault();window._gcVerArquivo(this.href,this.dataset.n||'');}" data-n="${_docNomeAttr(c.nome||c.arquivoNome,'')}" style="color:#e91e63;font-weight:700;text-decoration:underline;white-space:nowrap">📄 Abrir OC${c.numero?' Nº '+_ocEscH(c.numero):''}</a>`:'—'}${c&&c.valor?` <span style="white-space:nowrap">· ${_ocEscH(c.valor)}</span>`:''}</div></div>`).join('');
     const br=_ocBrutoPedido(p),soma=_ocSoma(p),conf=p.ocConferencia;
     if(br>0&&(comps.length||p.ocParcial||conf)){
       let st;
@@ -55621,7 +55661,7 @@ function _plTogAssin(btn){
 // Registro antigo (sem a pergunta) continua mostrando só o link do documento, como antes.
 function _plAssinEmailRows(fin){
   const tr=(bg,rot,val)=>`<tr style="background:${bg}"><td style="padding:10px 16px 10px 0;color:#6b7280;font-size:13px;width:40%">${rot}</td><td style="padding:10px 0;font-size:13px;font-weight:600">${val}</td></tr>`;
-  const link=u=>`<a href="${cldDownload(u)}" target="_blank" style="color:#e91e63;font-weight:700;text-decoration:underline">Clique aqui para baixar ↗</a>`;
+  const link=u=>`<a href="${cldVer(u)}" target="_blank" style="color:#e91e63;font-weight:700;text-decoration:underline">Clique aqui para abrir ↗</a>`;
   if(!fin.precisaAssinatura)return fin.documentoUrl?tr('#fafafa','Documento de Finalização Assinado',link(fin.documentoUrl)):'';
   if(fin.precisaAssinatura==='Sim')return tr('#fafafa','Necessita Assinatura do Cliente?','SIM')+tr('#ffffff','Documento de Finalização Assinado',fin.documentoUrl?link(fin.documentoUrl):'—');
   return tr('#fafafa','Necessita Assinatura do Cliente?','NÃO')+tr('#ffffff','Motivo de Não Precisar de Assinatura',_plEsc(fin.motivoSemAssinatura||'—').replace(/\n/g,'<br>'));
@@ -56048,11 +56088,11 @@ function buildFinalizacaoEmailContent(p){
       ${_plAssinEmailRows(fin)}
       ${fin.temArt?`
       <tr style="background:#ffffff"><td style="padding:10px 16px 10px 0;color:#6b7280;font-size:13px;width:40%">ART</td>
-        <td style="padding:10px 0;font-size:13px;font-weight:600">${fin.temArt==='Sim'&&fin.artUrl?`<a href="${cldDownload(fin.artUrl)}" target="_blank" style="color:#e91e63;font-weight:700;text-decoration:underline">Clique aqui para baixar ↗</a>`:'Não'}</td>
+        <td style="padding:10px 0;font-size:13px;font-weight:600">${fin.temArt==='Sim'&&fin.artUrl?`<a href="${cldVer(fin.artUrl)}" target="_blank" style="color:#e91e63;font-weight:700;text-decoration:underline">Clique aqui para abrir ↗</a>`:'Não'}</td>
       </tr>`:''}
       ${fin.temLaudo?`
       <tr style="background:#fafafa"><td style="padding:10px 16px 10px 0;color:#6b7280;font-size:13px;width:40%">Laudo Técnico</td>
-        <td style="padding:10px 0;font-size:13px;font-weight:600">${fin.temLaudo==='Sim'&&fin.laudoUrl?`<a href="${cldDownload(fin.laudoUrl)}" target="_blank" style="color:#e91e63;font-weight:700;text-decoration:underline">Clique aqui para baixar ↗</a>`:'NÃO SE APLICA'}</td>
+        <td style="padding:10px 0;font-size:13px;font-weight:600">${fin.temLaudo==='Sim'&&fin.laudoUrl?`<a href="${cldVer(fin.laudoUrl)}" target="_blank" style="color:#e91e63;font-weight:700;text-decoration:underline">Clique aqui para abrir ↗</a>`:'NÃO SE APLICA'}</td>
       </tr>`:''}
       ${fin.pendenciasObs?`
       <tr><td colspan="2" style="padding:20px 0 8px;border-bottom:2px solid #e91e63">
@@ -60694,6 +60734,33 @@ function _fmtEmailStatus(p){
   if(p.emailStatus==='erro')return`<span style="color:#dc2626;font-weight:700">⚠️ Falhou</span> — ${p.emailErro||'erro desconhecido'}`;
   return`<span style="color:#94a3b8;font-weight:700">— Nunca enviado</span> (pedidos emitidos antes desse controle existir)`;
 }
+// (2026-12-15, Clabonde) "Ver detalhes" da Lista de Vendas mostra a aprovação do cliente anexada na emissão
+// (p.aprovCliente). Cada arquivo abre no leitor do sistema (baixa só se quiser, com o nome original).
+function _vvAprovHtml(p){
+  const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const L=(Array.isArray(p&&p.aprovCliente)?p.aprovCliente:[]).map((a,i)=>({a,i})).filter(x=>x.a&&/^https?:\/\//i.test(String(x.a.url||'')));
+  if(!L.length&&!(p&&p.tipo==='Venda'))return'';
+  if(!L.length)return`<div class="vm-sec"><h4>✅ Aprovação do cliente</h4><div style="font-size:.78rem;color:var(--ink4)">Nenhuma aprovação anexada a este pedido.</div></div>`;
+  const pid=esc(p.id);
+  const quando=a=>{const d=a.em?new Date(a.em):null;return(d&&!isNaN(d)?d.toLocaleDateString('pt-BR'):'')+(a.por?' · '+esc(a.por):'');};
+  const itens=L.map(({a,i})=>a.img
+    ?`<button type="button" class="vva-img" onclick="_vvAprovVer('${pid}',${i})" title="Abrir ${esc(a.nome||'')}"><img src="${esc(typeof _cldLeve==='function'?_cldLeve(a.url,480):a.url)}" alt="" loading="lazy"><span class="vva-nm">🖼️ ${esc(a.nome||'imagem')}</span><span class="vva-q">${quando(a)}</span></button>`
+    :`<button type="button" class="vva-arq" onclick="_vvAprovVer('${pid}',${i})" title="Abrir ${esc(a.nome||'')}"><span class="vva-nm">📄 ${esc(a.nome||'arquivo')}</span><span class="vva-q">${quando(a)}</span></button>`).join('');
+  return`<div class="vm-sec"><h4>✅ Aprovação do cliente</h4><div style="font-size:.72rem;color:var(--ink4);margin:-2px 0 8px">Clique para abrir — dá para baixar pelo leitor.</div><div class="vva-l">${itens}</div></div>`;
+}
+window._vvAprovVer=function(pid,i){
+  const p=(pedidos||[]).find(x=>x.id===pid);const a=p&&Array.isArray(p.aprovCliente)?p.aprovCliente[i]:null;if(!a||!a.url)return;
+  if(typeof window._gcVerArquivo==='function')window._gcVerArquivo(a.url,a.nome);else window.open(a.url,'_blank');
+};
+(function(){const st=document.createElement('style');st.textContent=`
+  .vva-l{display:flex;flex-wrap:wrap;gap:10px}
+  .vva-img,.vva-arq{display:flex;flex-direction:column;align-items:stretch;gap:3px;background:#fff;border:1px solid #bbf7d0;border-radius:10px;padding:6px;cursor:pointer;font-family:inherit;text-align:left;max-width:200px;min-width:0}
+  .vva-img:hover,.vva-arq:hover{border-color:#16a34a;box-shadow:0 2px 8px rgba(22,163,74,.15)}
+  .vva-img img{width:186px;max-width:100%;height:130px;object-fit:cover;border-radius:6px;display:block;background:#f1f5f9}
+  .vva-arq{padding:10px 12px;background:#f0fdf4}
+  .vva-nm{font-size:.72rem;font-weight:700;color:#166534;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:186px}
+  .vva-q{font-size:.64rem;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:186px}
+  @media(max-width:600px){.vva-img,.vva-arq{max-width:calc(50% - 5px)}.vva-img img{width:100%;height:110px}}`;document.head.appendChild(st);})();
 function verVendaDetalhe(os,pedidoId){
   const secHtml=(t,obj)=>{
     const ent=Object.entries(obj||{}).filter(([,v])=>v&&v!=='');
@@ -60746,6 +60813,7 @@ function verVendaDetalhe(os,pedidoId){
       ${p.rncPedidoOrigem&&p.rncPedidoOrigem.os?`<div class="vf" style="grid-column:span 2"><div class="l">RNC — Pedido de origem (venda)</div><div class="v">${_rncOrigemLabel(p.rncPedidoOrigem)}</div></div>`:''}
         </div></div>
         ${_pedDocsHtml(p)}
+        ${typeof _vvAprovHtml==='function'?_vvAprovHtml(p):''}
         ${secHtml('Valores',vBase)}${secHtml('Elevações',vElev)}
         ${parcRows.length?`<div class="vm-sec"><h4>Datas de Pagamento</h4><div class="vm-gr">${parcRows.map(r=>`<div class="vf"><div class="l">${r.l}</div><div class="v">${r.v}</div></div>`).join('')}</div></div>`:secHtml('Pagamento',pg)}
         ${secHtml('Instalação',inst)}${secHtml('Frete',fr)}
@@ -74334,7 +74402,7 @@ function _orcxHtmlOperacionais(){
         ${[1,2,3].map(n=>`<div class="orcx-campos orcx-el-row" id="orcx-el-row-${n}" style="margin-bottom:8px">
           ${_orcxCampo(n===1?'Tipo':'Tipo ('+n+'ª)',_orcxSel('orcx-el-tipo-'+n,ORCX_ELEVACOES.map(e=>e.nome),'onchange="orcxAoMudar()"'))}
           ${_orcxCampo('Quantidade',_orcxInp('orcx-el-qtd-'+n,'0','number','min="0"'))}
-          ${_orcxCampo('Diárias',_orcxInp('orcx-el-dias-'+n,'1','number','min="1"'),'','orcx-w-dias-'+n)}
+          ${_orcxCampo('Diárias <span class="oed-ast" style="color:#dc2626">*</span>',_orcxInp('orcx-el-dias-'+n,'0','number','min="1"'),'','orcx-w-dias-'+n)}
           ${_orcxCampo('Valor PTA — R$',_orcxInpMoeda('orcx-el-pta-'+n),'','orcx-w-pta-'+n)}
           ${n>1?`<button type="button" class="orcx-el-rm" title="Tirar esta elevação" onclick="orcxRemoverElevacao(${n})">✕</button>`:''}
         </div>`).join('')}
@@ -79690,6 +79758,12 @@ function _orcavTemOps(e){
 }
 function _orcavOpsItemAdd(e,volta){
   const p=_orcavPend;if(!p||!e||!_orcavTemOps(e))return;
+  // (2026-12-17, Clabonde) quem fez o orçamento não avalia os próprios operacionais — a pergunta não aparece pra ele
+  try{
+    const o=(_orc5OrcDoCard(e.id)||[])[0],eu=String((usuarioLogado&&usuarioLogado.nomeExibicao)||'').trim().toUpperCase();
+    const autores=[o&&o.por,o&&o.atualizadoPor].map(x=>String(x||'').trim().toUpperCase()).filter(Boolean);
+    if(eu&&autores.includes(eu))return;
+  }catch(x){}
   if(!Array.isArray(p.itens))p.itens=[];
   if(p.itens.some(x=>x&&x.txt===ORCAV_OPS_TXT))return;
   if(volta){
@@ -106777,6 +106851,7 @@ ${modelos()||'(nenhum)'}`;
     (e.timeline||[]).forEach(t=>{const m=t&&!t.sistema&&String(t.texto||'').match(/^↩️ Por que voltou para REVISÃO DE ORÇAMENTO: ([\s\S]+)$/);if(m)l.push({em:t.em,por:t.autor,texto:m[1]});});
     return l.sort((a,b)=>(Date.parse(a.em)||0)-(Date.parse(b.em)||0)).map((a,i)=>Object.assign(a,{n:i+1}));
   }
+  window._crmOrcAlteracoesLista=alteracoes;
   function altHtml(a,ult){
     let quando='';try{quando=_fmtDataHora(a.em);}catch(x){}
     const li=(t,c,v)=>(v||[]).length?`<div style="font-size:.76rem;color:#334155;margin-top:4px"><b style="color:${c}">${t}</b>${v.map(x=>`<div style="padding-left:10px;word-break:break-word">• ${esc(x)}</div>`).join('')}</div>`:'';
@@ -106867,6 +106942,45 @@ ${modelos()||'(nenhum)'}`;
       }else{try{renderCrmKanban();}catch(x){}}
     }
     return r;
+  };
+})();
+</script>
+<script>
+// ══ Fila de ORÇAMENTO: ALTERAÇÃO também entra na frente da fila + selo "✏️ ALTERAÇÃO N" (2026-12-15, Clabonde) ══
+// "quando algo é alteração eu quero que entre antes na fila pra não precisar rodar a fila toda, e ter um marcador no card
+// dizendo qual alteração é, o número". Substitui a regra de 26/11 (alteração = fila normal).
+// Ordem da fila de ORÇAMENTO: 1º devolvido da revisão (🔴 erro), 2º alteração (✏️), 3º os demais — dentro de cada grupo,
+// ordem de chegada. É alteração o card que voltou para ORÇAMENTO pela janela "O que vai alterar" nesta passagem pela
+// etapa (e.orcAlteracoes com data ≥ entrada na etapa − 1 min). O número é o mesmo do histórico "Alteração N" do card.
+// Saiu de ORÇAMENTO e voltou depois por outro motivo → fila normal. Nada é gravado a mais: tudo vem do que já existe.
+(function(){
+  'use strict';
+  function altAtual(e){
+    try{
+      if(!e||e.etapa!=='orcamento'||e.fechamento)return null;
+      const L=(Array.isArray(e.orcAlteracoes)?e.orcAlteracoes:[]).filter(a=>a&&a.em);if(!L.length)return null;
+      const u=L.reduce((x,y)=>(Date.parse(y.em)||0)>(Date.parse(x.em)||0)?y:x);
+      if(!((Date.parse(u.em)||0)>=_crmEtapaEntradaTs(e)-60000))return null;
+      let n=0;
+      try{const H=typeof window._crmOrcAlteracoesLista==='function'?window._crmOrcAlteracoesLista(e):[];const h=H.find(a=>a&&a.em===u.em&&a.texto===u.texto);if(h)n=h.n;}catch(x){}
+      if(!n)n=L.filter(a=>(Date.parse(a.em)||0)<=(Date.parse(u.em)||0)).length;
+      return{n,texto:u.texto||'',por:u.por||'',em:u.em};
+    }catch(x){return null;}
+  }
+  window._crmOrcAltAtiva=altAtual;
+  const grupo=e=>{try{if(_crmOrcPrioAtiva(e))return 0;}catch(x){}return altAtual(e)?1:2;};
+  window._crmFilaCmp=function(a,b){
+    const ga=grupo(a),gb=grupo(b);
+    if(ga!==gb)return ga-gb;
+    return _crmEtapaEntradaTs(a)-_crmEtapaEntradaTs(b);
+  };
+  const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const _selo=window._crmOrcPrioSelo;
+  window._crmOrcPrioSelo=function(e){
+    let h='';try{h=typeof _selo==='function'?_selo(e):'';}catch(x){}
+    const a=altAtual(e);
+    if(a)h+=(h?' ':'')+`<div style="display:inline-block;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;border-radius:999px;padding:2px 9px;font-size:.66rem;font-weight:800;margin:2px 4px 4px 0;white-space:nowrap" title="${esc('Alteração '+a.n+' — passa na frente da fila. O que vai alterar: '+a.texto)}">✏️ ALTERAÇÃO ${a.n}</div>`;
+    return h;
   };
 })();
 </script>
@@ -107949,6 +108063,58 @@ body.gc-ch-fab-on #nat-aviso{bottom:88px}
   if(typeof _orc5EnviarParaCrm==='function'){const _c=_orc5EnviarParaCrm;_orc5EnviarParaCrm=async function(d){try{if(d&&orc2&&orc2.doc===d&&pendente())return;}catch(e){}return _c.apply(this,arguments);};}
   document.addEventListener('input',ev=>{if(ev.target&&ev.target.id==='orcx-dias'){try{marcar();if(typeof _orc2AtualizarTotais==='function')_orc2AtualizarTotais();}catch(e){}}});
 })();
+// ══ ORÇAMENTO → DIÁRIAS DA ELEVAÇÃO OBRIGATÓRIAS PRA MOSTRAR VALORES (2026-12-15, Clabonde) ══
+// "a diária vinha preenchida com 1 e o usuário achava que já estava preenchido — deixar zerado e obrigar o usuário a
+// dizer o número de diárias, senão nem aparecem os valores operacionais". Campo Diárias nasce vazio. Com um equipamento
+// escolhido (menos PTA, que é valor fechado) e diárias vazias: o resultado dos operacionais e os valores da barra não
+// aparecem, e ficam bloqueados o 💰 Resumo, fechar os Operacionais, o PDF, virar pedido e o valor pro card do CRM.
+// Elevação por conta do cliente / não precisa: não cobra nada, então não trava. Salvamento automático continua normal.
+(function(){
+  'use strict';
+  function faltando(){
+    const d=typeof orc2!=='undefined'&&orc2&&orc2.doc;if(!d||d.tipo==='produto')return[];
+    const o=d.operacionais||{},e=o.escopo||{};
+    const el=e.elev==='sim'?'nossa':e.elev;if(el&&el!=='nossa')return[];
+    const cp=o.campos||{};
+    const val=id=>{const x=document.getElementById(id);return x?x.value:(cp[id]==null?'':String(cp[id]));};
+    const f=[];
+    [1,2,3].forEach(n=>{const t=val('orcx-el-tipo-'+n);if(!t||t==='NENHUM'||t==='PTA')return;
+      if(!(parseFloat(String(val('orcx-el-dias-'+n)||'').replace(',','.'))>=1))f.push(n);});
+    return f;
+  }
+  window._orcElevDiariasPendente=()=>faltando().length>0;
+  const MSG='Informe quantas diárias de elevação';
+  function marcar(){
+    const f=faltando();
+    [1,2,3].forEach(n=>{const el=document.getElementById('orcx-el-dias-'+n);if(!el)return;const p=f.includes(n);
+      el.style.borderColor=p?'#dc2626':'';el.style.boxShadow=p?'0 0 0 2px rgba(220,38,38,.15)':'';
+      let a=document.getElementById('oed-aviso-'+n);
+      if(p&&!a){a=document.createElement('div');a.id='oed-aviso-'+n;a.style.cssText='color:#b91c1c;font-size:.72rem;font-weight:700;margin-top:5px';a.textContent='⚠️ Obrigatório para ver os valores';el.after(a);}
+      if(!p&&a)a.remove();});
+  }
+  function barrar(onde){
+    const f=faltando();if(!f.length)return false;
+    toast('🏗️ '+MSG+' — obrigatório antes de '+onde,'terr');
+    try{marcar();const el=document.getElementById('orcx-el-dias-'+f[0]);if(el){el.scrollIntoView({behavior:'smooth',block:'center'});setTimeout(()=>{try{el.focus();}catch(e){}},300);}}catch(x){}
+    return true;
+  }
+  if(typeof orcxRenderResultado==='function'){const _r=orcxRenderResultado;orcxRenderResultado=function(){
+    const r=_r.apply(this,arguments);
+    try{marcar();if(faltando().length&&!(window._orcDiasInstPendente&&window._orcDiasInstPendente())){const box=document.getElementById('orcx-resultado');if(box)box.innerHTML='<div class="orcx-vazio">🏗️<br><b>'+MSG+'</b><br>Os valores dos operacionais aparecem assim que as diárias forem preenchidas.</div>';}}catch(e){console.warn('diárias da elevação',e);}
+    return r;};}
+  if(typeof _orc2AtualizarTotais==='function'){const _t=_orc2AtualizarTotais;_orc2AtualizarTotais=function(){
+    const r=_t.apply(this,arguments);
+    try{if(faltando().length){['orc2-k-op','orc2-k-total'].forEach(id=>{const el=document.getElementById(id);if(el){el.textContent='—';el.title=MSG;}});}}catch(e){}
+    return r;};}
+  if(typeof orc2SetAba==='function'){const _a=orc2SetAba;orc2SetAba=function(a){
+    try{const atual=orc2&&orc2.aba;const princ=orc2&&orc2.doc&&orc2.doc.tipo==='operacionais'?'operacionais':'produtos';
+      const saindoOps=atual==='operacionais'&&a!=='operacionais'&&princ!=='operacionais';
+      if((a==='resumo'||saindoOps)&&barrar(a==='resumo'?'abrir o Resumo/valores':'fechar os Operacionais'))return;}catch(e){console.warn('diárias da elevação',e);}
+    return _a.apply(this,arguments);};}
+  if(typeof orc2Pdf==='function'){const _p=orc2Pdf;orc2Pdf=async function(){try{_orc2PuxarOperacionais();}catch(e){}if(barrar('gerar o PDF'))return;return _p.apply(this,arguments);};}
+  if(typeof _orc5EnviarParaCrm==='function'){const _c=_orc5EnviarParaCrm;_orc5EnviarParaCrm=async function(d){try{if(d&&orc2&&orc2.doc===d&&faltando().length)return;}catch(e){}return _c.apply(this,arguments);};}
+  document.addEventListener('input',ev=>{if(ev.target&&/^orcx-el-dias-\d$/.test(ev.target.id||'')){try{marcar();if(typeof _orc2AtualizarTotais==='function')_orc2AtualizarTotais();}catch(e){}}});
+})();
 </script>
 <script>
 // ══ GOOGLE AGENDA — ANIVERSÁRIOS DOS CLIENTES (2026-11-30, Clabonde: "tem como vincular isso com meu google agenda? quando é
@@ -108383,11 +108549,11 @@ function calcGar(){
     const qc=l.qc||{},mat=moneyToNum(qc.material||0)||0,mo=moneyToNum(qc.maoObra||0)||0;
     const v=l.v||{},pv=l.prev||{};
     const terc=['inst','munque','medicao','art','laudo'];
-    const setor=l.setor||'';
-    const mot=setor==='OUTRO'?('Outro: '+(String(l.p.rncSetorOutro||'').trim()||'não descrito')):(SET_MOT[setor]||'Não informado');
+    const setor=l.setor||'',_ss=(l.setores&&l.setores.length)?l.setores:(setor?[setor]:[]);
+    const mot=_ss.length?_ss.map(s=>s==='OUTRO'?('Outro: '+(String(l.p.rncSetorOutro||'').trim()||'não descrito')):(SET_MOT[s]||s)).join(' + '):'Não informado';
     const o=l.origem||{};
     let resp='—';
-    if(o.tipo==='sistema')resp='OS original '+o.os+(o.vendedor?' · vendedor '+o.vendedor:'')+(setor==='PLANEJAMENTO'&&o.instalador?' · instalador '+o.instalador:'');
+    if(o.tipo==='sistema')resp='OS original '+o.os+(o.vendedor?' · vendedor '+o.vendedor:'')+(_ss.includes('PLANEJAMENTO')&&o.instalador?' · instalador '+o.instalador:'');
     else if(o.tipo==='externo')resp='OS original '+o.os+' (sistema antigo)';
     return{l,p:l.p,mat,mo,ter:{p:soma(terc,k=>pv[k]),r:soma(terc,k=>v[k])},desl:{p:pv.frete||0,r:v.frete||0},ext:v.extras||0,
       prev:l.totalPrev||0,real:l.total||0,setor:l.setorLbl||'Não informado',mot,resp,lancado:!!(l.lancado||l.prodInformado)};
@@ -111040,7 +111206,7 @@ function _ppSemAc(s){return String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,''
   window._revOpsMaisElev=function(){if(U){U.el=Math.min(3,U.el+1);pintar(true);}};
   window._revOpsSet=function(k,v,tudo){if(!U)return;const b0=contas(U.c1),k0=chaves(b0);U.c1['orcx-'+k]=String(v);
     const m=k.match(/^el-tipo-(\d)$/);
-    if(m){if(v==='NENHUM'){U.c1['orcx-el-qtd-'+m[1]]='';U.c1['orcx-el-dias-'+m[1]]='';}else{if(!N(U.c1['orcx-el-qtd-'+m[1]]))U.c1['orcx-el-qtd-'+m[1]]='1';if(!N(U.c1['orcx-el-dias-'+m[1]]))U.c1['orcx-el-dias-'+m[1]]='1';}}
+    if(m){if(v==='NENHUM'){U.c1['orcx-el-qtd-'+m[1]]='';U.c1['orcx-el-dias-'+m[1]]='';}else{if(!N(U.c1['orcx-el-qtd-'+m[1]]))U.c1['orcx-el-qtd-'+m[1]]='1';}}
     // passagem digitada à mão: o texto da cotação antiga deixa de valer
     if(k==='aereo-pass')U.c1['orcx-aereo-cot']=v===String(U.c0['orcx-aereo-pass']||'')?(U.c0['orcx-aereo-cot']||''):'valor informado por '+eu()+' na revisão';
     // valor digitado à mão só cai se a própria linha mudou com este campo
@@ -111052,7 +111218,8 @@ function _ppSemAc(s){return String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,''
     const at=document.activeElement;if(at&&at.dataset&&at.dataset.k&&document.getElementById('revops-prev').contains(at))window._revOpsValor(at);
     const atual=orc2.salvos[U.id];
     if(!atual||(atual.atualizadoEm||'')!==U.em){erro('O orçamento foi alterado por '+((atual&&atual.atualizadoPor)||'outra pessoa')+' enquanto você editava. Cancele e abra de novo.');return;}
-    for(const i of[1,2,3]){const t=U.c1['orcx-el-tipo-'+i];if(t&&t!=='NENHUM'&&N(U.c1['orcx-el-qtd-'+i])<=0){erro('Informe a quantidade de '+t+', ou escolha "Sem elevação".');return;}}
+    for(const i of[1,2,3]){const t=U.c1['orcx-el-tipo-'+i];if(t&&t!=='NENHUM'&&N(U.c1['orcx-el-qtd-'+i])<=0){erro('Informe a quantidade de '+t+', ou escolha "Sem elevação".');return;}
+      if(t&&t!=='NENHUM'&&t!=='PTA'&&!(N(U.c1['orcx-el-dias-'+i])>=1)){erro('Informe quantas diárias de '+t+', ou escolha "Sem elevação".');return;}}
     const L=juntar(),itens=L.map(x=>x.i),s=U.o.operacionais.resultado.itens||[],linhas=difLinhas(s,itens),campos=mudancas();
     if(!linhas.length&&!campos.length){window._revOpsCancelar();toast('Nada mudou nos operacionais','tinf');return;}
     if(!window._fbOrcSalvar){erro('Sem conexão para salvar agora. Tente de novo.');return;}
@@ -112724,6 +112891,7 @@ ${l}`;
     if(typeof _orc2CobrarProjeto==='function'&&!_orc2CobrarProjeto('virar pedido'))return false;
     try{if(!_getUserCat().isAdm&&!_orc2AprovOk(d)){toast('Este orçamento precisa de aprovação (desconto ou CMV acima do limite) antes de virar pedido','terr');return false;}}catch(e){}
     try{if(window._orcDiasInstPendente&&window._orcDiasInstPendente()){toast('📅 Informe quantos dias levará a instalação antes de virar pedido','terr');return false;}}catch(e){}
+    try{if(window._orcElevDiariasPendente&&window._orcElevDiariasPendente()){toast('🏗️ Informe quantas diárias de elevação antes de virar pedido','terr');return false;}}catch(e){}
     try{const f=window._orcElevPendencias&&window._orcElevPendencias();if(f&&f.length){toast('🏗️ '+f[0]+' — obrigatório antes de virar pedido','terr');return false;}}catch(e){}
     if(!(d.proposta&&d.proposta.pag&&d.proposta.pag.ok)){window._orcPagAbrir(()=>window.orcVirarPedido());toast('💳 Confirme a forma de pagamento — depois disso o pedido é montado','twar');return false;}
     return true;}
