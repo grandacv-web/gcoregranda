@@ -41,7 +41,7 @@
      arquivo de propósito — ver _checarNovaVersaoSistema() mais abaixo, que lê só os
      primeiros KB do HTML publicado (sem baixar o arquivo de 2MB+ inteiro) pra comparar com
      este valor e avisar quem estiver com o navegador aberto que tem versão nova. -->
-<script>const APP_BUILD_VERSION='2026-12-17.5';</script>
+<script>const APP_BUILD_VERSION='2026-12-17.6';</script>
 <script>
 // ══ Memória do navegador cheia ("exceeded the quota") nunca mais derruba uma ação (2026-12-10, Clabonde: "não deu certo
 // de abrir o chamado... deu um erro de quota exceeded") ══
@@ -4992,6 +4992,11 @@ ls.insertBefore(d,ls.firstChild);ls.classList.add('gc-shell');}catch(e){}})();</
   <div class="fg">
     <label id="pz-motivo-detalhe-label">Detalhe (opcional)</label>
     <textarea id="pz-motivo" class="fc" rows="3" placeholder="Explique melhor o que houve..." style="text-transform:none"></textarea>
+  </div>
+  <div class="fg" id="pz-cliente-wrap" style="display:none">
+    <label>Nome completo do cliente que pediu ou autorizou a alteração <span class="r">*</span></label>
+    <input type="text" id="pz-cliente-autorizou" class="fc" placeholder="Ex.: Maria Aparecida de Souza" style="text-transform:none" autocomplete="off">
+    <div style="font-size:.7rem;color:var(--ink3);margin-top:4px">Obrigatório quando a alteração é por causa do cliente. Fica registrado no histórico do pedido e vai no e-mail de aviso.</div>
   </div>
   <div id="pz-historico" style="font-size:.74rem;color:var(--ink4);margin-bottom:12px;max-height:160px;overflow-y:auto"></div>
   <button onclick="salvarAlteracaoPrazoObra()" style="width:100%;background:#1d4ed8;color:#fff;border:none;border-radius:9px;padding:11px;font-size:.85rem;font-weight:700;cursor:pointer">💾 Salvar Alteração</button>
@@ -55358,6 +55363,7 @@ function abrirAlterarPrazoObra(pedidoId){
   if(infoEl)infoEl.innerHTML=`OS Nº <strong>${p.os||'—'}</strong> · ${_pedNome(p)}<br>Prazo atual: <strong>${fmtD(p.prazo)||'—'}</strong>${p.prazoOriginal&&p.prazoOriginal!==p.prazo?` · Prazo original: <strong style="color:#e91e63">${fmtD(p.prazoOriginal)}</strong>`:''}`;
   const novoEl=document.getElementById('pz-novo-prazo');if(novoEl)novoEl.value=_normPrazoIso(p.prazo)||'';
   const motEl=document.getElementById('pz-motivo');if(motEl)motEl.value='';
+  const cliAutEl=document.getElementById('pz-cliente-autorizou');if(cliAutEl)cliAutEl.value='';
   const selEl=document.getElementById('pz-motivo-select');
   if(selEl){selEl.innerHTML='<option value="">Selecione...</option>'+getMotivosPrazoFinalizacao().map(m=>`<option value="${m}">${m}</option>`).join('');selEl.value='';}
   _pzMotivoSelChanged();
@@ -55375,6 +55381,14 @@ function _pzMotivoSelChanged(){
   const sel=document.getElementById('pz-motivo-select')?.value||'';
   const lbl=document.getElementById('pz-motivo-detalhe-label');
   if(lbl)lbl.innerHTML=sel==='OUTROS'?'Detalhe <span class="r">*</span>':'Detalhe (opcional)';
+  const wrap=document.getElementById('pz-cliente-wrap');
+  if(wrap)wrap.style.display=_pzMotivoCulpaCliente(sel)?'':'none';
+}
+// (2026-12-17, Clabonde) Alteração de prazo por causa do cliente exige o nome completo de quem do
+// cliente pediu/autorizou. "Culpa do cliente" = motivo cadastrado que tem a palavra CLIENTE
+// (ex.: "OBRA DO CLIENTE ATRASADA"); vale também pra motivos novos criados em Configurações.
+function _pzMotivoCulpaCliente(m){
+  return /\bCLIENTE\b/.test(String(m||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase());
 }
 async function salvarAlteracaoPrazoObra(){
   if(!_isPlanejamentoUser()){toast('Só Planejamento ou administrador pode alterar o prazo.','terr');return;}
@@ -55387,12 +55401,18 @@ async function salvarAlteracaoPrazoObra(){
   if(!novoPrazo){toast('Informe o novo prazo','terr');return;}
   if(!motivoSel){toast('Selecione o motivo da alteração','terr');return;}
   if(motivoSel==='OUTROS'&&!detalhe){toast('Detalhe o motivo "Outros"','terr');return;}
-  const motivo=detalhe?`${motivoSel} — ${detalhe}`:motivoSel;
+  const culpaCliente=_pzMotivoCulpaCliente(motivoSel);
+  const clienteAutorizou=culpaCliente?(document.getElementById('pz-cliente-autorizou')?.value||'').replace(/\s+/g,' ').trim():'';
+  if(culpaCliente){
+    if(!clienteAutorizou){toast('Informe o nome completo do cliente que pediu ou autorizou a alteração','terr');try{document.getElementById('pz-cliente-autorizou').focus();}catch(e){}return;}
+    if(clienteAutorizou.split(' ').filter(x=>x.replace(/[^A-Za-zÀ-ÿ]/g,'').length>=2).length<2){toast('Informe o nome completo (nome e sobrenome) do cliente','terr');try{document.getElementById('pz-cliente-autorizou').focus();}catch(e){}return;}
+  }
+  const motivo=(detalhe?`${motivoSel} — ${detalhe}`:motivoSel)+(clienteAutorizou?` — Pedido/autorizado pelo cliente: ${clienteAutorizou}`:'');
   if(novoPrazo===p.prazo){toast('O novo prazo é igual ao atual','terr');return;}
   let _antesReprog=null;try{_antesReprog=_pzSnapEtapasPlan(p);}catch(e){}
   if(!p.prazoOriginal)p.prazoOriginal=p.prazo||novoPrazo;
   p.historicoPrazo=p.historicoPrazo||[];
-  p.historicoPrazo.push({de:p.prazo||'',para:novoPrazo,motivo,alteradoPor:usuarioLogado?.nomeExibicao||usuarioLogado?.email||'',alteradoEm:new Date().toISOString()});
+  p.historicoPrazo.push({de:p.prazo||'',para:novoPrazo,motivo,...(clienteAutorizou?{clienteAutorizou}:{}),alteradoPor:usuarioLogado?.nomeExibicao||usuarioLogado?.email||'',alteradoEm:new Date().toISOString()});
   p.prazo=novoPrazo;
   await savePedidoFS(p);
   toast('Prazo de Finalização atualizado','tok');
@@ -106376,7 +106396,10 @@ function _gcConfirmaPerigo(mensagem,titulo){
       subtitulo:E('OS '+(p.os||'—')+(loc?' · '+loc:'')),
       info:[['Prazo anterior',E(dt(h.de))],['Novo prazo',E(dt(h.para)),true],['Diferença',E(duTxt(du)+' a mais')]],
       corpo:alerta
-        +_emailGrandaSecao('Alteração',[['Motivo',prod?`<span style="color:#b91c1c">${E(h.motivo)}</span>`:E(h.motivo)],['Alterado por',E(h.alteradoPor)],['Alterado em',E(quando)]])
+        +_emailGrandaSecao('Alteração',(()=>{const mot=h.clienteAutorizou?String(h.motivo||'').replace(' — Pedido/autorizado pelo cliente: '+h.clienteAutorizou,''):h.motivo;
+          const l=[['Motivo',prod?`<span style="color:#b91c1c">${E(mot)}</span>`:E(mot)]];
+          if(h.clienteAutorizou)l.push(['Pedido/autorizado pelo cliente',`<b>${E(h.clienteAutorizou)}</b>`]);
+          return l.concat([['Alterado por',E(h.alteradoPor)],['Alterado em',E(quando)]]);})())
         +_emailGrandaSecao('Pedido',[['Cliente',E(_pedNome(p))],['Vendedor',E(p.responsavel)],['Setores com etapa em aberto',E(setores.map(s=>SETOR_LBL[s]||s).join(', '))]])
         +(mudou.length?_emailGrandaSecao('Etapas que mudaram de data',mudou)+_emailGrandaTexto('<br>As outras etapas continuam com a mesma data.'):'')
         +_emailGrandaTexto('<br>Entre no GCORE → <b>Histórico de Pedidos</b> para ver tudo o que aconteceu com este pedido.')
