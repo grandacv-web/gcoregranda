@@ -41,7 +41,7 @@
      arquivo de propósito — ver _checarNovaVersaoSistema() mais abaixo, que lê só os
      primeiros KB do HTML publicado (sem baixar o arquivo de 2MB+ inteiro) pra comparar com
      este valor e avisar quem estiver com o navegador aberto que tem versão nova. -->
-<script>const APP_BUILD_VERSION='2026-12-17.1';</script>
+<script>const APP_BUILD_VERSION='2026-12-17.5';</script>
 <script>
 // ══ Memória do navegador cheia ("exceeded the quota") nunca mais derruba uma ação (2026-12-10, Clabonde: "não deu certo
 // de abrir o chamado... deu um erro de quota exceeded") ══
@@ -78267,7 +78267,10 @@ async function orc2Pdf(){
     if(l2)doc.text(doc.splitTextToSize(l2,CW-22)[0],M,H-7.2);
     fonte('bold',7.5);cor(ORC4_NAVY);doc.text(i+'/'+n,W-M,H-10.8,{align:'right'});
   }
-  const _nomePdf='Proposta_'+num+'_'+(_orc4Txt(p.empresa)||'cliente').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^\w]+/g,'_').slice(0,40)+'.pdf';let _blobPdf=null;try{_blobPdf=doc.output('blob');}catch(err){}
+  // (2026-12-17, Clabonde) "GRANDA 636 - CLIENTE - CIDADE-UF"
+  const _nomePdf=(()=>{let c=_orc4Txt(p.empresa||'CLIENTE').replace(/[\\/:*?"<>|]+/g,' ').replace(/\s+/g,' ').trim().toUpperCase()||'CLIENTE';if(c.length>40){c=c.slice(0,40);const k=c.lastIndexOf(' ');if(k>15)c=c.slice(0,k);}
+    const loc=[String(p.cidade||'').trim(),String(p.uf||'').trim()].filter(Boolean).join('-').toUpperCase();
+    return('GRANDA '+num+' - '+c.trim()+(loc?' - '+loc:'')).replace(/[\\/:*?"<>|]+/g,' ').replace(/\s+/g,' ').trim()+'.pdf';})();let _blobPdf=null;try{_blobPdf=doc.output('blob');}catch(err){}
   doc.save(_nomePdf);
   toast('PDF da proposta gerado 📄','tok');
   _orc8AposPdf(d,_blobPdf,_nomePdf);
@@ -92841,7 +92844,7 @@ ${lista}`;};
       return{sel:true,ref:String(it.referencia||''),descricao:String(it.descricao||''),ambiente:String(it.ambiente||''),qtd:Math.max(1,parseInt(it.quantidade)||1),lpu:x?x.id:'',preco:'',conf:['alta','media','baixa'].includes(it.confianca)?it.confianca:'baixa',onde:String(it.onde||''),obs:String(it.observacao||''),medida:l&&a?String(l).replace('.',',')+' × '+String(a).replace('.',',')+' m':'',larg:l,alt:a,img:(parseInt(it.imagem)||0)>0&&imgs[parseInt(it.imagem)-1]?parseInt(it.imagem):0};});
     if(!itens.length){toast('Nenhum móvel nessa leitura','terr');return false;}
     const U=v=>String(v||'').toUpperCase().trim();
-    GM.doc=novoDoc({cliente:U(p.cliente),cidade:U(p.cidade),uf:U(p.uf).slice(0,2),crmId:p.crmId||''});
+    GM.doc=novoDoc({cliente:U(p.cliente),cidade:U(p.cidade),uf:U(p.uf).slice(0,2),crmId:''}); // (2026-12-17) móveis não têm card no CRM
     GM.doc.leituraIA=[{em:agora(),por:quem(),arquivo:p.arquivo||'',modelo:p.modelo||'',itens:itens.length,origem:'Leitura do orçamento de comunicação visual'+(p.orcNumero?' '+p.orcNumero:'')}];
     GM.ia={status:'ok',arquivo:p.arquivo||'',resumo:'Móveis separados na leitura do orçamento de comunicação visual'+(p.orcNumero?' '+p.orcNumero:'')+' — confira e clique em Adicionar.',itens,imgs,paginas:p.paginas||0,seg:0,cliente:p.cliente,cidade:p.cidade,uf:p.uf};
     GM.aba='orc';
@@ -92849,6 +92852,34 @@ ${lista}`;};
     setTimeout(()=>{try{render();window.scrollTo&&window.scrollTo(0,0);}catch(e){}},50);
     toast('🪑 Granda Mob: '+itens.length+' '+pl(itens.length,'móvel','móveis')+' da leitura pra conferir — nada foi lido de novo','tok');
     return true;
+  };
+  // (2026-12-17, Clabonde) orçamento de fachada lido com IA que achou móveis → cria SOZINHO um orçamento RASCUNHO no Granda Mob,
+  // com os móveis já adicionados (mesmo jeito do "Adicionar" da conferência), sem card no CRM (móveis não têm card) e sem sair
+  // da tela da fachada. Só nesse sentido: orçamento começado no Granda Mob não cria nada na fachada.
+  window._gmCriarRascunhoDaLeitura=async function(p){
+    try{watch();}catch(e){}
+    const U=v=>String(v||'').toUpperCase().trim();
+    const mv=(p.moveis||[]);if(!mv.length)return null;
+    const d=novoDoc({cliente:U(p.cliente),cidade:U(p.cidade),uf:U(p.uf).slice(0,2),crmId:'',
+      origemFachada:{orcId:p.orcId||'',orcNumero:p.orcNumero||'',em:agora(),por:quem()}});
+    delete d._novo;
+    mv.forEach(it=>{const x=cadItem(String(it.lpu_id||''));const l=Number(it.largura_m)||0,a=Number(it.altura_m)||0;
+      const m2=ehM2(x)?{larg:l||x.larg,alt:a||x.alt}:{};
+      d.itens.push({id:uid('i'),lpu:x?x.id:'',codigo:x?x.codigo:'',nome:x?x.nome:String(it.descricao||'').toUpperCase(),desc:x?'':String(it.observacao||''),
+        qtd:Math.max(1,parseInt(it.quantidade)||1),...m2,preco:ehM2(x)?precoM2(x,m2):x?N(x.preco):0,ref:String(it.referencia||''),
+        ambiente:String(it.ambiente||''),onde:String(it.onde||''),daIa:true});});
+    d.leituraIA=[{em:agora(),por:quem(),arquivo:p.arquivo||'',modelo:p.modelo||'',itens:mv.length,origem:'Leitura do orçamento de fachada'+(p.orcNumero?' '+p.orcNumero:'')}];
+    d.numero=await seq('gmobOrcSeq','GM-',GM.orcs);
+    try{const t=totais(d);d.totalCache={bruto:t.bruto,ops:t.ops,desc:t.desc,total:t.total,liquido:t.liquido};}catch(e){}
+    const salvo=await gravar(COL_ORC,d);
+    try{if(typeof currentSection!=='undefined'&&currentSection==='cat:GRANDA_MOB'&&!GM.doc)render();}catch(e){}
+    return{id:salvo.id,numero:salvo.numero,n:mv.length,semLpu:mv.filter(it=>!cadItem(String(it.lpu_id||''))).length};
+  };
+  window._gmAbrirOrcamento=function(id){
+    try{watch();}catch(e){}
+    if(!GM.orcs[id]){toast('Orçamento do Granda Mob não encontrado (pode ter sido excluído)','terr');return;}
+    try{setSection('cat:GRANDA_MOB');}catch(e){}
+    GM.aba='orc';setTimeout(()=>{try{gmOrcAbrir(id);}catch(e){}},50);
   };
   window.gmIaAdicionar=function(){const ia=GM.ia;if(!ia||!GM.doc)return;const sel=ia.itens.filter(i=>i.sel);
     if(!sel.length){toast('Marque pelo menos um item','terr');return;}
@@ -92965,7 +92996,10 @@ ${lista}`;};
     doc.setTextColor(255,255,255);doc.setFont('helvetica','bold');doc.setFontSize(6.5);doc.text('GRANDA COMUNICAÇÃO VISUAL- PENSE GRANDE, SEJA GRANDA!',ML+7+(TW-7)/2,yF+2.9,{align:'center'});
     // (2026-12-11, Clabonde: "não deixar tão grande o nome do arquivo") nº do orçamento + cliente curto (sem o que está entre parênteses)
     const _cliArq=(()=>{let c=String(d.cliente||'CLIENTE').replace(/\([^)]*\)/g,' ').replace(/[\\/:*?"<>|]+/g,' ').replace(/\s+/g,' ').trim()||'CLIENTE';if(c.length>32){c=c.slice(0,32);const k=c.lastIndexOf(' ');if(k>15)c=c.slice(0,k);}return c.trim();})();
-    const nomeArq=(String(d.numero||'ORÇAMENTO')+' - '+_cliArq).replace(/[\\/:*?"<>|]+/g,' ').replace(/\s+/g,' ').trim()+'.pdf';
+    // (2026-12-17, Clabonde) "MOBILIÁRIO 0014 - CLIENTE - CIDADE-UF" (no lugar de GM-0014)
+    const _numArq='MOBILIÁRIO'+(d.numero?' '+String(d.numero).replace(/^GM-/i,''):'');
+    const _locArq=[String(d.cidade||'').trim(),String(d.uf||'').trim()].filter(Boolean).join('-').toUpperCase();
+    const nomeArq=(_numArq+' - '+_cliArq+(_locArq?' - '+_locArq:'')).replace(/[\\/:*?"<>|]+/g,' ').replace(/\s+/g,' ').trim()+'.pdf';
     doc.save(nomeArq);toast('PDF gerado: '+nomeArq,'tok');
     try{const o2=GM.orcs[d.id];if(o2){o2.pdfEm=agora();o2.pdfPor=quem();}}catch(e){}
   };
@@ -115210,6 +115244,92 @@ function _prodHorasSetFil(k,v){const f=window._prodHorasFil;f[k]=v||'';if(k==='m
 })();
 </script>
 <script>
+// ── APROVAÇÃO SEM ANEXAR PDF QUANDO O ORÇAMENTO FOI FEITO NO SISTEMA (2026-12-17, Clabonde) ─────────────────────────────
+// "quando o orçamento é feito dentro do sistema, não precisa anexar um PDF externo". Se a proposta atual do card veio de um
+// orçamento do GCore (última entrada da proposta = esse orçamento, com líquido > 0 e sem aprovação de desconto/CMV pendente),
+// o card é aprovado direto com os valores desse orçamento: nada de janela de anexo. O CMV normal sai do próprio orçamento
+// (custo dos produtos ÷ preço dos produtos); se não der pra calcular (item tabelado sem custo), pede só o CMV, sem o PDF.
+// Proposta de fora do sistema (PDF/planilha anexados por último) continua pedindo o anexo como antes.
+(function(){
+  if(typeof _orcavPedirPropostaAprovada!=='function')return;
+  const _orig=_orcavPedirPropostaAprovada;
+  function doSistema(e){
+    try{
+      const h=(e.propostaHistorico||[]),ult=h[h.length-1];
+      if(!ult||ult.origem!=='gcore'||!ult.orcId||!(Number(ult.valorLiquido)>0))return null;
+      const o=(orc2&&orc2.salvos||{})[ult.orcId];if(!o)return null;
+      if(typeof _orc2AprovOk==='function'&&!_orc2AprovOk(o))return null;
+      return{o,ult};
+    }catch(x){return null;}
+  }
+  function cmvDoOrc(o){
+    try{const at=_orc8Ativos(o);if(at.some(p=>_orc2PrecoFixo(p)))return null;
+      const t=orc2Totais(o);if(!(t.precoProd>0)||!(t.custoProd>0))return null;
+      const v=Math.round(t.custoProd/t.precoProd*10000)/100;return v>0&&v<100?v:null;}catch(x){return null;}
+  }
+  _orcavPedirPropostaAprovada=async function(e){
+    const r=doSistema(e);if(!r)return _orig.apply(this,arguments);
+    const{o,ult}=r;e=_orcavAtual(e);
+    const agora=new Date().toISOString(),por=(usuarioLogado&&usuarioLogado.nomeExibicao)||'—';
+    const b=Number(ult.valorBruto)||0,op=Number(ult.valorOperacionais)||0,d=Number(ult.valorDesconto)||0,l=Number(ult.valorLiquido)||0;
+    const item={id:'ppz_'+Date.now()+'_'+Math.random().toString(36).slice(2,7),origem:'gcore',orcId:o.id,orcRev:o.rev||0,arquivoNome:ult.arquivoNome||'🧮 Orçamento do GCore',arquivoUrl:'',
+      anexadoEm:agora,anexadoPor:por,valorBruto:b,valorOperacionais:op,valorDesconto:d,valorLiquido:l,confiavel:true,motivoAtualizacao:'Aprovado',aprovada:true};
+    const cmv=cmvDoOrc(o),cmvReg=cmv!=null?_cmvRegistro(cmv,l,d,por,agora,item.id):null;
+    if(cmvReg){item.cmvPct=cmvReg.pct;item.cmvPctFinal=cmvReg.pctFinal;item.cmvCusto=cmvReg.custo;}
+    const antes={h:(e.propostaHistorico||[]).slice(),c:e.cmvAprov||null,t:(e.timeline||[]).length};
+    e.propostaHistorico=(e.propostaHistorico||[]).concat([item]);
+    if(cmvReg)e.cmvAprov=cmvReg;
+    e.timeline=e.timeline||[];
+    e.timeline.push({id:'pcm_'+Date.now()+'_'+Math.random().toString(36).slice(2,7),texto:'✅ Proposta aprovada: '+item.arquivoNome+' (feita no sistema, sem anexo) — Bruto R$ '+_fmtValorPdf(b)+(op?', Operacionais R$ '+_fmtValorPdf(op):'')+(d?', Desconto R$ '+_fmtValorPdf(d):'')+', Líquido R$ '+_fmtValorPdf(l)+(cmvReg?' · '+_cmvTxt(cmvReg)+' (do orçamento)':''),autor:por,em:agora,sistema:true});
+    e.atualizadoEm=agora;
+    try{await _crmSalvarEmpresaObj(e);}
+    catch(err){console.error('aprovação sem anexo',err);e.propostaHistorico=antes.h;e.cmvAprov=antes.c;e.timeline=e.timeline.slice(0,antes.t);toast('Não consegui salvar a aprovação no card — tente de novo','terr');return false;}
+    try{if(_crmCardAtualId===e.id)_crmRenderCard(e);}catch(x){}
+    toast('✅ Proposta do sistema aprovada (Líquido R$ '+_fmtValorPdf(l)+')'+(cmvReg?' · CMV '+_cmvPctTxt(cmvReg.pct):''),'tok');
+    if(!cmvReg){const id=e.id;setTimeout(()=>{try{if(_orcavIsAdm())_cmvEditar(id);}catch(x){}},400);}
+    return true;
+  };
+})();
+</script>
+<script>
+// ── MOVER ITEM DO ORÇAMENTO ▲ ▼ (2026-12-17, Clabonde) ───────────────────────────────────────────────────────────────────
+// "o usuário possa mover os itens… colocar um item mais pra cima, outro mais pra baixo, pra deixar a apresentação melhor,
+// que um item fique próximo do outro". Setas ▲ ▼ em cada item (ao lado do ⧉ e do 🗑️) trocam o item de lugar com o vizinho.
+// A ordem da lista é a ordem da proposta em PDF (itens de opção continuam no bloco das opções).
+(function(){
+  window.orc2MoverItem=function(id,dir){
+    const d=orc2&&orc2.doc;if(!d||!Array.isArray(d.produtos))return;
+    const l=d.produtos,i=l.findIndex(x=>x&&x.id===id);if(i<0)return;
+    const j=i+(dir<0?-1:1);if(j<0||j>=l.length)return;
+    const t=l[i];l[i]=l[j];l[j]=t;
+    _orc2DepoisDeMudarProdutos();
+    setTimeout(()=>{try{const el=[...document.querySelectorAll('#orc2-lista-prod .orc2-item')].find(x=>x.innerHTML.indexOf("orc2RemoverProduto('"+id+"')")>=0);
+      if(el){el.scrollIntoView({behavior:'smooth',block:'nearest'});el.style.transition='box-shadow .2s';el.style.boxShadow='0 0 0 3px #93c5fd';setTimeout(()=>{el.style.boxShadow='';},700);}}catch(e){}},30);
+  };
+  function setas(){
+    try{const box=document.getElementById('orc2-lista-prod');if(!box)return;
+      const l=(orc2&&orc2.doc&&orc2.doc.produtos)||[];
+      box.querySelectorAll('button[onclick^="orc2RemoverProduto("]').forEach(b=>{
+        const pai=b.parentNode;if(!pai||pai.querySelector('[data-mov]'))return;
+        const m=(b.getAttribute('onclick')||'').match(/orc2RemoverProduto\('([^']+)'\)/);if(!m)return;
+        const i=l.findIndex(x=>x&&x.id===m[1]);if(i<0)return;
+        const antes=pai.querySelector('[data-dup]')||b;
+        [[-1,'▲','Subir item'],[1,'▼','Descer item']].forEach(([dir,txt,tit])=>{
+          const x=document.createElement('button');x.type='button';x.className=b.className||'orc2-ic';x.dataset.mov=String(dir);x.title=tit;x.textContent=txt;
+          const fim=dir<0?i===0:i===l.length-1;
+          if(fim){x.disabled=true;x.style.opacity='.3';x.style.cursor='default';}
+          x.addEventListener('click',ev=>{ev.stopPropagation();if(!fim)orc2MoverItem(m[1],dir);});
+          pai.insertBefore(x,antes);
+        });
+      });
+    }catch(e){console.warn('setas mover item',e);}
+  }
+  if(typeof _orc2RenderListaProdutos==='function'){const _l=_orc2RenderListaProdutos;_orc2RenderListaProdutos=function(){const r=_l.apply(this,arguments);setas();return r;};}
+  if(typeof _orc2ReRenderProdutos==='function'){const _r=_orc2ReRenderProdutos;_orc2ReRenderProdutos=function(){const r=_r.apply(this,arguments);setas();return r;};}
+  if(typeof _orc2HtmlProdutos==='function'){const _h=_orc2HtmlProdutos;_orc2HtmlProdutos=function(){const r=_h.apply(this,arguments);setTimeout(setas,0);return r;};}
+})();
+</script>
+<script>
 // ── REFERÊNCIA DO PROJETO EM CADA ITEM — IGUAL AO GRANDA MOB (2026-12-14, Clabonde) ─────────────────────────────────────
 // "quero o mesmo estilo lá em orçamentos normal igual tá no granda mob… tirar aquele comentário… preenchendo automático pela
 // IA quando ler projeto". Substitui o comentário do item (it.comentCli, que sai da tela e da proposta).
@@ -115230,7 +115350,7 @@ function _prodHorasSetFil(k,v){const f=window._prodHorasFil;f[k]=v||'';if(k==='m
     try{const box=document.getElementById('orc2-lista-prod');if(!box)return;
       box.querySelectorAll('button[onclick^="orc2RemoverProduto("]').forEach(b=>{
         const m=(b.getAttribute('onclick')||'').match(/orc2RemoverProduto\('([^']+)'\)/);if(!m)return;
-        const card=b.closest('.orc2-item');if(!card||card.querySelector(':scope > .orc2-ref'))return;
+        const card=b.closest('.orc2-item');if(!card||card.querySelector('.orc2-ref'))return;
         const it=item(m[1]);if(!it)return;
         const onde=String(it.ondeIA||'');
         const d=document.createElement('div');d.className='orc2-ref';d.style.cssText='margin:2px 0 0;max-width:560px';
@@ -115417,15 +115537,37 @@ function _prodHorasSetFil(k,v){const f=window._prodHorasFil;f[k]=v||'';if(k==='m
   if(typeof orc2IaLerArquivo==='function'){const _l=orc2IaLerArquivo;orc2IaLerArquivo=async function(){
     const r=await _l.apply(this,arguments);
     try{const ia=orc2&&orc2.ia;if(ia&&ia.status==='ok'&&ia.bruto&&Array.isArray(ia.bruto.moveis)&&!ia.moveis){ia.moveis=ia.bruto.moveis;if(ia.moveis.length&&temMob())_orc2ReRenderProdutos();}}catch(e){console.warn('móveis da leitura',e);}
+    try{await criarRascAuto();}catch(e){console.warn('móveis → rascunho Granda Mob',e);}
     return r;};}
+  // (2026-12-17, Clabonde) a leitura da fachada já deixa o orçamento dos móveis pronto no Granda Mob, como rascunho
+  async function criarRascAuto(){
+    const ia=orc2&&orc2.ia,d=orc2&&orc2.doc;if(!ia||ia.status!=='ok'||!d||!temMob()||!window._gmCriarRascunhoDaLeitura)return;
+    const mv=ia.moveis||(ia.bruto&&ia.bruto.moveis)||[];if(!mv.length)return;
+    const gm=(window._gm&&window._gm.orcs)||{};
+    // já existe rascunho desta fachada? não cria outro (leitura repetida / reaproveitada)
+    let ja=d.gmobRasc&&gm[d.gmobRasc.id]?d.gmobRasc:null;
+    if(!ja&&d.id){const o=Object.values(gm).find(x=>x&&x.origemFachada&&x.origemFachada.orcId===d.id);if(o)ja={id:o.id,numero:o.numero};}
+    if(ja){ia.mobRasc=ja;d.gmobRasc=ja;_orc2ReRenderProdutos();return;}
+    if(ia._criandoMob)return;ia._criandoMob=true;
+    const pj=d.projeto||{};let num='';try{num=d.id?_orc4Numero(d):'';}catch(e){}
+    try{
+      const r=await window._gmCriarRascunhoDaLeitura({moveis:mv,arquivo:ia.arquivo,modelo:ia.modelo,cliente:pj.empresa||ia.cliente||'',cidade:pj.cidade||ia.cidade||'',uf:pj.uf||ia.uf||'',orcId:d.id||'',orcNumero:num});
+      if(!r)return;
+      ia.mobRasc={id:r.id,numero:r.numero};d.gmobRasc={id:r.id,numero:r.numero,em:new Date().toISOString()};
+      try{_orc2GuardarRascunho();}catch(e){}
+      _orc2ReRenderProdutos();
+      toast('🪑 Rascunho '+r.numero+' criado no Granda Mob com '+r.n+(r.n===1?' móvel':' móveis')+(r.semLpu?' ('+r.semLpu+' sem item da LPU, com preço zero)':'')+' — termine a fachada e depois revise lá','tok');
+    }catch(e){console.error('móveis → Granda Mob',e);ia.mobErro=true;_orc2ReRenderProdutos();toast('Não consegui criar o orçamento dos móveis no Granda Mob — use o botão no quadro do mobiliário','terr');}
+    finally{ia._criandoMob=false;}
+  }
   function quadro(){
     const ia=orc2&&orc2.ia;if(!ia||ia.status!=='ok'||!temMob())return'';
     const mv=ia.moveis||(ia.bruto&&ia.bruto.moveis)||[];if(!mv.length)return'';
     const n=mv.reduce((s,m)=>s+Math.max(1,parseInt(m.quantidade)||1),0);
     return`<div class="orc2-mob-card" style="margin-top:14px;border:1.5px solid #c7d2fe;background:#f5f7ff;border-radius:12px;padding:12px 14px">
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:220px"><b style="font-size:.86rem;color:#243e80">🪑 Mobiliário → Granda Mob</b>
-        <div style="font-size:.74rem;color:#475569;margin-top:2px">A mesma leitura achou <b>${mv.length} ${mv.length===1?'móvel':'móveis'}</b> (${n} ${n===1?'peça':'peças'}). Eles não entram neste orçamento de comunicação visual — vão pra um orçamento do Granda Mob, já relacionados com a LPU.</div></div>
-        ${ia.mobEnviado?`<span style="font-size:.74rem;font-weight:800;color:#047857">✅ Enviado ao Granda Mob</span> <button type="button" class="orc2-btn" onclick="orc2IaMobEnviar()">Abrir de novo</button>`:`<button type="button" class="orc2-btn pri" style="background:#243e80" onclick="orc2IaMobEnviar()">🪑 Abrir no Granda Mob</button>`}</div>
+        <div style="font-size:.74rem;color:#475569;margin-top:2px">A mesma leitura achou <b>${mv.length} ${mv.length===1?'móvel':'móveis'}</b> (${n} ${n===1?'peça':'peças'}). Eles não entram neste orçamento de comunicação visual${ia.mobRasc?' — já estão num orçamento rascunho do Granda Mob, pra você revisar depois de terminar a fachada.':' — vão pra um orçamento do Granda Mob, já relacionados com a LPU.'}</div></div>
+        ${ia.mobRasc?`<span style="font-size:.74rem;font-weight:800;color:#047857">✅ Rascunho ${E(ia.mobRasc.numero||'')} criado no Granda Mob</span> <button type="button" class="orc2-btn" onclick="_gmAbrirOrcamento('${E(ia.mobRasc.id)}')">Abrir no Granda Mob</button>`:ia._criandoMob?`<span style="font-size:.74rem;font-weight:800;color:#475569">⏳ Criando o rascunho no Granda Mob…</span>`:ia.mobEnviado?`<span style="font-size:.74rem;font-weight:800;color:#047857">✅ Enviado ao Granda Mob</span> <button type="button" class="orc2-btn" onclick="orc2IaMobEnviar()">Abrir de novo</button>`:`<button type="button" class="orc2-btn pri" style="background:#243e80" onclick="orc2IaMobEnviar()">🪑 Abrir no Granda Mob</button>`}</div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px">${mv.slice(0,12).map(m=>`<div style="font-size:.74rem;color:#334155">• ${E(m.descricao||'Móvel')}${(parseInt(m.quantidade)||1)>1?' <b>×'+(parseInt(m.quantidade)||1)+'</b>':''}${m.ambiente?' <span style="color:#94a3b8">· '+E(m.ambiente)+'</span>':''}${m.lpu_id?' <span style="color:#4f46e5;font-weight:700">· '+E(String(m.lpu_id).toUpperCase().replace(/^OJM(\d+)$/,'OJM-$1'))+'</span>':' <span style="color:#b45309">· fora da LPU</span>'}</div>`).join('')}${mv.length>12?`<div style="font-size:.72rem;color:#64748b">… e mais ${mv.length-12}</div>`:''}</div></div>`;
   }
   if(typeof _orc2IaHtmlBox==='function'){const _b=_orc2IaHtmlBox;_orc2IaHtmlBox=function(){
@@ -115438,7 +115580,7 @@ function _prodHorasSetFil(k,v){const f=window._prodHorasFil;f[k]=v||'';if(k==='m
     try{_orc2PuxarOperacionais();}catch(e){}try{_orc2GuardarRascunho();}catch(e){}
     let num='';try{num=d&&d.id?_orc4Numero(d):'';}catch(e){}
     const ok=window._gmReceberLeitura({moveis:mv,imgs:ia.imgs||[],arquivo:ia.arquivo,modelo:ia.modelo,paginas:ia.paginas,
-      cliente:pj.empresa||ia.cliente||'',cidade:pj.cidade||ia.cidade||'',uf:pj.uf||ia.uf||'',crmId:(d&&d.crm&&d.crm.id)||'',orcNumero:num});
+      cliente:pj.empresa||ia.cliente||'',cidade:pj.cidade||ia.cidade||'',uf:pj.uf||ia.uf||'',crmId:'',orcNumero:num});
     if(ok)ia.mobEnviado=true;
   };
 })();
