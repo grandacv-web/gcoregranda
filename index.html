@@ -41,7 +41,7 @@
      arquivo de propósito — ver _checarNovaVersaoSistema() mais abaixo, que lê só os
      primeiros KB do HTML publicado (sem baixar o arquivo de 2MB+ inteiro) pra comparar com
      este valor e avisar quem estiver com o navegador aberto que tem versão nova. -->
-<script>const APP_BUILD_VERSION='2026-12-24.2';
+<script>const APP_BUILD_VERSION='2026-12-26.1';
 // (2026-12-24, Clabonde: comissão só pra admins e Financeiro) Campos que saíram do config e moram em sistema/comissoes,
 // documento que só admin e Financeiro leem; os de _GC_COM_ADM ficam em sistema/comissoesAdmin, só admin (regra do banco). Na memória continuam em cfg.<campo>, mas escondidos: não vão pra cópia local
 // deste computador nem pra gravação do config.
@@ -6839,12 +6839,13 @@ window._fbComIniciar=(ehAdm)=>{
   return _comIniciado=(async()=>{
     if(_comEhAdm){
       if(_comNoConfig)await _comMigrar();
-      await new Promise((res,rej)=>onSnapshot(doc(db,'sistema','comissoesAdmin'),s=>{
+    }
+    // (2026-12-26) os dois documentos são pedidos ao mesmo tempo (antes, um só depois do outro)
+    const _admP=!_comEhAdm?null:new Promise((res,rej)=>onSnapshot(doc(db,'sistema','comissoesAdmin'),s=>{
         if(!s.exists()&&s.metadata&&s.metadata.fromCache)return;
         const x=s.exists()?s.data():{};_comAdm={};_comAdmSet.forEach(k=>{if(k in x)_comAdm[k]=x[k];});
         Object.assign(window._gcCom.d,_fbClone(_comAdm));if(_comBase)Object.assign(_comBase,_fbClone(_comAdm));res();},rej));
-    }
-    await new Promise((res,rej)=>{
+    await Promise.all([_admP,new Promise((res,rej)=>{
       onSnapshot(_comRef(),snap=>{
         if(!snap.exists()){if(!(snap.metadata&&snap.metadata.fromCache))rej(new Error('sistema/comissoes não existe'));return;}
         const x=snap.data();
@@ -6854,7 +6855,7 @@ window._fbComIniciar=(ehAdm)=>{
         try{window._comChegou&&window._comChegou();}catch(e){console.error('comissões',e);}
         res();
       },rej);
-    });
+    })]);
   })().catch(e=>{console.error('comissões não carregaram',e);window._gcCom.erro=String(e&&e.message||e);_comIniciado=null;throw e;});
 };
 // O que a tela mudou direto em cfg.<campo> e pediu pra salvar com _fbSaveCfg(cfg): grava só o que mudou.
@@ -8368,7 +8369,11 @@ function _planAplicar(d){
   _FG_SEED_PEDIDOS_HISTORICO.length=0;(d.fornecedores||[]).forEach(x=>_FG_SEED_PEDIDOS_HISTORICO.push(x));
   _invalidateDashCache();
 }
+// Avisa que as configurações chegaram (ou que desistiu delas) — ver initAuth.
+let _gcCfgChegou=null;const _gcCfgChegouP=new Promise(r=>{_gcCfgChegou=r;});
 async function load(){
+  let _comP=null;
+  const _logado=_temLogin();
   // Carrega config do Firestore (compartilhada entre todos os usuários)
   if(window._fbLoadCfg){
     // Listener em tempo real: se alguém mudar as configs, todos atualizam automaticamente
@@ -8384,12 +8389,17 @@ async function load(){
     let _cfgOk=false;
     if(window._fbCfgPrimeiraEWatch){
       try{
-        const remoteCfg=await window._fbCfgPrimeiraEWatch(_cbCfg);
+        const _cfgP=window._fbCfgPrimeiraEWatch(_cbCfg);
+        // (2026-12-26) produtos e planilha são pedidos JUNTO com as configurações. Antes entravam na fila depois
+        // de tudo, e num computador lento a tela ficava presa esperando por eles.
+        if(_logado){try{_prodIniciarWatch();}catch(e){console.warn('produtos',e);}try{_planIniciar();}catch(e){console.warn('planilha',e);}}
+        const remoteCfg=await _cfgP;
         if(remoteCfg) cfg=Object.assign(cfg,remoteCfg);
         if(remoteCfg)_prodAoReceberCfg(remoteCfg);
         _cfgSemAvisoPrazo();
         _cfgOk=true;
         if(window._fbCfgMarcarCarregada)window._fbCfgMarcarCarregada();
+        if(_logado){_comP=_comIniciarSeAdmin();_gcCfgChegou();} // comissões antes dos pedidos na fila
       }catch(e){console.warn('cfg: leitura única falhou, usando o caminho antigo',e);}
     }
     if(!_cfgOk)try{
@@ -8409,9 +8419,10 @@ async function load(){
     if(cfg2) cfg=Object.assign(cfg,JSON.parse(cfg2));
   }
   if(cfg.k)(function _ini(n){if(window.emailjs){try{emailjs.init(cfg.k)}catch(e){}}else if(n<150)setTimeout(()=>_ini(n+1),100);})(0); // EmailJS carrega em segundo plano (2026-12-11)
+  if(_logado){if(!_comP)_comP=_comIniciarSeAdmin();_gcCfgChegou();}
   // produtos já fora do config: espera a lista chegar (até 15 s) antes de liberar a tela
   if(_prodColAtiva&&!_prodSrvM)await Promise.race([_prodSrvProntoP,new Promise(r=>setTimeout(r,15000))]);
-  await Promise.all([_comIniciarSeAdmin(),_planIniciar()]);
+  await Promise.all([_comP||_comIniciarSeAdmin(),_planIniciar()]);
   _tgAplicarArquivo();
   try{_tgIniciarArquivo();}catch(e){console.warn('arquivo de tarefas',e);}
   // Pedidos vêm do Firestore via listener em tempo real (configurado após login)
@@ -9138,6 +9149,13 @@ function setupRealtimeSync(){
     // Comissões continuavam mostrando os dados antigos até um F5. Achado 2026-07-16 (usuário
     // trocou a OS de um pedido de 86 pra 94 e o Financeiro continuou mostrando 86).
     if(typeof _invalidateDashCache==='function')_invalidateDashCache();
+    // (2026-12-26) tela de carregamento ainda na frente: não desenha nada escondido; desenha uma vez ao liberar.
+    if(_gcAbrindo()){window._gcDesenhoPendente=true;return;}
+    _gcDesenharPedidos();
+  });
+}
+function _gcDesenharPedidos(){
+    window._gcDesenhoPendente=false;
     renderAll();
     // Pedidos chegam do Firestore de forma assíncrona — se o usuário já estiver numa
     // tela que depende deles (Gráficos é a tela padrão ao abrir o sistema, então quase
@@ -9162,7 +9180,6 @@ function setupRealtimeSync(){
       // sistema já aberto por alguém da equipe.
       if(typeof verificarComemoracoesMetas==='function')verificarComemoracoesMetas();
     }catch(e){}
-  });
 }
 // Mesmo padrão de setupRealtimeSync() (pedidos), só que pra Contas a Pagar — coleção
 // separada porque o volume é alto (importação de PDF traz centenas de lançamentos por mês).
@@ -10149,7 +10166,20 @@ function _atualizarLinkAvisosLidos(){
   const n=_avisosLidosParaUsuarioAtual().length;
   el.textContent=n>0?' ('+n+')':'';
 }
+// (2026-12-26) Durante a abertura o número do sino era recalculado a cada dado que chegava, atrás da tela de
+// carregamento. Agora espera a tela liberar; nos primeiros 30 s junta os pedidos seguidos num cálculo só.
+let _badgeAvT=null;
 function _atualizarBadgeAvisos(){
+  if(_gcAbrindo())return;
+  if(window._gcLiberadoEm&&Date.now()-window._gcLiberadoEm<30000){
+    if(!_badgeAvT)_badgeAvT=setTimeout(()=>{_badgeAvT=null;try{_badgeAvisosCalc();}catch(e){console.warn('sino de avisos',e);}},700);
+    return;
+  }
+  _badgeAvisosCalc();
+}
+// true enquanto a tela de carregamento cobre o sistema de quem já está logado
+function _gcAbrindo(){return !!window._gcAbrindoFlag;}
+function _badgeAvisosCalc(){
   const n=_avisosNaoLidosCount();
   ['geral','cat'].forEach(suf=>{
     const btn=document.getElementById('btn-avisos-'+suf);
@@ -19417,17 +19447,20 @@ function initAuth(tries){
         // (_gcRefreshDadosTardios). Quem abre direto no Financeiro ou no RH baixa tudo junto, como antes.
         // Nenhum dado, gravação ou regra muda — só a ordem do download.
         ['_fbWatchPedidos','_fbWatchCrmEmpresas','_fbWatchProspEmpresas','_fbWatchContasPagar','_fbWatchContasReceberManual','_fbWatchFinx','_fbWatchRhPonto','_fbWatchRhAtestadosAnexos'].forEach(n=>{try{_gcMarcarWatch(n);}catch(e){}});
+        window._gcAbrindoFlag=true;window._gcLiberadoEm=0; // ver _gcAbrindo()
         const _gcLoadP=load();
-        setupRealtimeSync();
-        setupProspSync();
-        setupCrmSync();
-        setupSimReservasSync();
+        // (2026-12-26) Ordem da fila: configurações, produtos, planilha, comissões e só então pedidos, prospecção e
+        // CRM (os mais pesados). Se as configurações demorarem mais de 2,5 s, não espera por elas.
+        const _gcSyncP=Promise.race([_gcCfgChegouP,new Promise(r=>setTimeout(r,2500))]).then(()=>{
+          [setupRealtimeSync,setupProspSync,setupCrmSync,setupSimReservasSync].forEach(f=>{try{f();}catch(e){console.error('sincronização',e);}});
+          if(/FINANCEIRO|cat:RH/.test(_gcLand))_gcIniciarDadosTardios();
+        });
         // Lixeira (2026-10-26): baixada só por admin, depois que a categoria é conhecida (ver abaixo).
         let _gcLand='';try{_gcLand=localStorage.getItem('gcore_lastSection')||'';}catch(e){}
-        if(/FINANCEIRO|cat:RH/.test(_gcLand))_gcIniciarDadosTardios();
-        setTimeout(_gcIniciarDadosTardios,8000); // segurança: nunca fica sem os dados da 2ª etapa
-        _gcLoadP.then(()=>_gcEsperarPrimeiraEtapa(10000)).then(()=>_gcEsperarLibs(6000)).then(()=>{
-          _gcIniciarDadosTardios();
+        // segurança: nunca fica sem os dados da 2ª etapa. (2026-12-26) Era 8 s: em computador lento o Contas a Pagar
+        // entrava na frente do que a tela ainda esperava e a abertura passava de 30 s.
+        setTimeout(_gcIniciarDadosTardios,40000);
+        Promise.all([_gcLoadP,_gcSyncP]).then(()=>_gcEsperarPrimeiraEtapa(10000)).then(()=>_gcEsperarLibs(6000)).then(()=>{
           const nomeMap=cfg.usuarioNomes||{};
           const catMap=cfg.usuarioCats||{};
           const nome=nomeMap[user.email.toLowerCase()]||nomeMap[user.email]||user.displayName||user.email.split('@')[0].replace(/[._]/g,' ').toUpperCase();
@@ -19535,10 +19568,17 @@ function initAuth(tries){
           usuarioLogado.nomeExibicao=user.email.split('@')[0].replace(/[._]/g,' ').toUpperCase();
         }).finally(()=>{
           if(ls){ls.style.display='none';ls.classList.remove('gc-shell');}
+          window._gcAbrindoFlag=false;window._gcLiberadoEm=Date.now();
           _gcSyncIndicador();
+          // depois que a tela aparece: sino, listas que ficaram pra desenhar e os dados da 2ª etapa
+          setTimeout(()=>{
+            _gcIniciarDadosTardios();
+            try{_atualizarBadgeAvisos();}catch(e){}
+            if(window._gcDesenhoPendente)setTimeout(()=>{if(window._gcDesenhoPendente)try{_gcDesenharPedidos();}catch(e){console.error('desenhar pedidos',e);}},400);
+          },120);
         });
       } else {
-        usuarioLogado=null;
+        usuarioLogado=null;window._gcAbrindoFlag=false;
         try{localStorage.removeItem('gcore_teveSessao');}catch(e){}
         if(ls){ls.classList.remove('gc-shell');ls.style.display='flex';}
         // Troca do spinner neutro pro formulário de login de verdade — só chega aqui quando
@@ -37854,8 +37894,11 @@ function getFeriadosComNome(ano){
   lista.forEach(([iso,nome])=>{map[iso]=nome;});
   return map;
 }
+// (2026-12-26, "a tela inicial trava") a lista de cada ano é montada uma vez só: antes era refeita a cada DIA
+// contado, milhares de vezes por abertura. Quem chama só consulta (.has) — nunca alterar o Set devolvido.
+const _feriadosAno={};
 function getFeriadosTodos(ano){
-  return new Set(Object.keys(getFeriadosComNome(ano)));
+  return _feriadosAno[ano]||(_feriadosAno[ano]=new Set(Object.keys(getFeriadosComNome(ano))));
 }
 // Puxa/empurra uma data (ISO) pro dia útil mais próximo — fábrica não trabalha sábado,
 // domingo nem feriado. Regra do usuário: sábado PUXA pra sexta-feira anterior; domingo
